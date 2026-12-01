@@ -9,6 +9,7 @@ import { ArrowLeft, Clock, Calendar, Tag, ExternalLink, BookOpen, Pencil } from 
 import { markdownToHtml } from "@/lib/markdown";
 import MicroFeedback from "@/components/micro-feedback";
 import { cleanUapLinks, publicUrl } from "@/lib/site/sites";
+import { questionSlugsInMarkdown, resolveUfoQuestions } from "@/lib/site/ufo-questions";
 
 export const revalidate = 86400; // ISR: revalidate once per day
 
@@ -164,6 +165,24 @@ export default async function UapBlogPostPage({
         // Not logged in — no edit button
     }
 
+    // UFO questions have no pages of their own: point question links at the
+    // article that answers them, or an archive search (src/lib/site/ufo-questions.ts).
+    const questionTargets = await resolveUfoQuestions(
+        [
+            ...(post.source_question_slug ? [post.source_question_slug] : []),
+            ...(post.related_question_slugs ?? []),
+            ...questionSlugsInMarkdown(post.body_mdx ?? ""),
+        ],
+        { excludePostSlug: post.slug },
+    );
+    const questionHrefs = Object.fromEntries(
+        Object.entries(questionTargets).map(([k, v]) => [k, v.href]),
+    );
+    const sourceQuestion = post.source_question_slug ? questionTargets[post.source_question_slug] : undefined;
+    const relatedQuestions = (post.related_question_slugs ?? [])
+        .map((s) => questionTargets[s])
+        .filter((q): q is NonNullable<typeof q> => Boolean(q));
+
     const date = new Date(post.published_at).toLocaleDateString("en-US", {
         year: "numeric", month: "long", day: "numeric",
     });
@@ -314,14 +333,17 @@ export default async function UapBlogPostPage({
                             </p>
                         )}
 
-                        {/* Cross-link: link to UAP question summary page */}
-                        {post.source_question_slug && (
+                        {/* Cross-link: this article answers its source question, so
+                            point readers at related videos in the archive. */}
+                        {sourceQuestion && (
                             <Link
-                                href={`/questions/${post.source_question_slug}`}
+                                href={sourceQuestion.href}
                                 className="inline-flex items-center gap-2 text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors mt-2"
                             >
                                 <BookOpen className="w-3.5 h-3.5" />
-                                See a short answer and related videos →
+                                {sourceQuestion.kind === "article"
+                                    ? "Read the short answer →"
+                                    : "Find related videos in the archive →"}
                             </Link>
                         )}
                     </header>
@@ -359,7 +381,7 @@ export default async function UapBlogPostPage({
                                     prose-blockquote:border-green-500/40 prose-blockquote:bg-green-50/30 dark:prose-blockquote:bg-green-500/10
                                     prose-strong:text-slate-900 dark:prose-strong:text-slate-100"
                                 style={{ fontFamily: "'Crimson Pro', Georgia, serif" }}
-                                dangerouslySetInnerHTML={{ __html: markdownToHtml(cleanUapLinks(cleaned)) }}
+                                dangerouslySetInnerHTML={{ __html: markdownToHtml(cleanUapLinks(cleaned, questionHrefs)) }}
                             />
                         );
                     })()}
@@ -434,19 +456,19 @@ export default async function UapBlogPostPage({
                     )}
 
                     {/* Related questions — link to UAP questions */}
-                    {post.related_question_slugs && post.related_question_slugs.length > 0 && (
+                    {relatedQuestions.length > 0 && (
                         <section className="mt-10">
                             <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-3">
                                 Explore Related Questions
                             </h3>
                             <div className="flex flex-wrap gap-2">
-                                {post.related_question_slugs.map((slug) => (
+                                {relatedQuestions.map((q) => (
                                     <Link
-                                        key={slug}
-                                        href={`/questions/${slug}`}
+                                        key={q.href}
+                                        href={q.href}
                                         className="text-sm px-3 py-1.5 rounded-lg bg-green-50 dark:bg-green-500/20 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-500/30 transition-colors"
                                     >
-                                        {slug.replace(/-/g, " ")}
+                                        {q.question}
                                     </Link>
                                 ))}
                             </div>

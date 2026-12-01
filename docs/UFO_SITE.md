@@ -73,10 +73,18 @@ and open `http://ufo.localhost:3000` (browsers resolve `*.localhost` to your own
 
 ## Known follow-ups
 
-- Internal links in UFO pages still say `/uap/...`. They work, because they 308
-  to the clean URL, but each one costs a redirect hop. Sweep them to clean paths
-  when convenient.
+- Internal links in UFO pages use clean paths (2026-12). `tests/lib/ufo-clean-links.test.ts`
+  fails if a `/uap/...` link is added to a UFO-only file; use clean paths there, and
+  `publicUrl('/uap/...')` / `ogImage('/uap/...')` only where an internal route is meant.
+  UFO blog markdown stored with `/uap/...` links is rewritten at render time (`cleanUapLinks`).
 - Logo files (mark, lockups, favicon, app icon) are in `public/brand/`, and the
   header/footer version is `src/components/site/ufo-wordmark.tsx`.
 - profoundufo.com is DNS-only (grey cloud), so Cloudflare doesn't cache or
   proxy it.
+
+## Rolling back
+
+Since the UFO pages link with clean paths, they assume they are served from
+profoundufo.com. Setting `UFO_SITE_LIVE` back to `"false"` would bring
+projectprofound.org/uap/... back with broken internal links. To roll back the split,
+revert the link cleanup commit as well, not just the flag.
