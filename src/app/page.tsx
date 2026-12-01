@@ -9,15 +9,25 @@ import { CrossDomainPreview } from "@/app/home-new/CrossDomainPreview";
 import { ForResearchers, ForExplorers } from "@/app/home-new/SectionCards";
 import { LatestResearch } from "@/app/home-new/LatestResearch";
 import { InlineNewsletterCTA } from "@/components/InlineNewsletterCTA";
+import { getSiteConfig } from "@/lib/site/sites";
 
 export const revalidate = 86400;
 
+// Once the UFO site is its own site (UFO_SITE_LIVE, src/lib/site/sites.ts),
+// this homepage is NDE-only: UFO/UAP content and links live on profoundufo.com,
+// and the footer links it as the sister site.
+const ndeOnly = getSiteConfig().ufoLive;
+
 const ogTitle = "Project Profound — Consciousness Research Platform";
-const ogDescription = "AI-powered analysis of Near-Death and UFO/UAP contact experiences. 7,000+ testimonies. Cross-domain discoveries.";
+const ogDescription = ndeOnly
+  ? "AI-powered analysis of thousands of first-person near-death experience accounts, scored on validated research scales."
+  : "AI-powered analysis of Near-Death and UFO/UAP contact experiences. 7,000+ testimonies. Cross-domain discoveries.";
 
 export const metadata: Metadata = {
   title: "Consciousness Research Platform | Project Profound",
-  description: "Exploring the boundaries of human experience through AI-powered analysis of 7,000+ NDE and UFO/UAP firsthand testimonies. Cross-domain phenomenology, validated research scales, and transparent methodology.",
+  description: ndeOnly
+    ? "Exploring the boundaries of human experience through AI-powered analysis of thousands of first-person near-death experience accounts. Validated research scales and transparent methodology."
+    : "Exploring the boundaries of human experience through AI-powered analysis of 7,000+ NDE and UFO/UAP firsthand testimonies. Cross-domain phenomenology, validated research scales, and transparent methodology.",
   ...ogImage('/', { title: ogTitle, description: ogDescription }),
 };
 
@@ -25,10 +35,10 @@ export default async function HomePage() {
   const [stats, highlights, posts] = await Promise.all([
     fetchHomepageStats(),
     fetchOverlapHighlights(),
-    fetchLatestPosts(6),
+    fetchLatestPosts(6, ndeOnly ? 'nde' : undefined),
   ]);
 
-  const totalVideos = stats.ndeVideos + stats.uapVideos;
+  const totalVideos = ndeOnly ? stats.ndeVideos : stats.ndeVideos + stats.uapVideos;
 
   return (
     <div className="min-h-screen bg-background">
@@ -83,7 +93,7 @@ export default async function HomePage() {
             Research
           </h1>
           <p className="max-w-2xl mx-auto text-slate-600 dark:text-slate-400 text-lg md:text-xl mb-10 leading-relaxed">
-            Exploring the boundaries of human experience through AI-powered analysis of {totalVideos.toLocaleString()}+ firsthand testimonies spanning near-death experiences and UFO and UAP contact encounters.
+            Exploring the boundaries of human experience through AI-powered analysis of {totalVideos.toLocaleString()}+ {ndeOnly ? "firsthand near-death experience accounts." : "firsthand testimonies spanning near-death experiences and UFO and UAP contact encounters."}
           </p>
 
           <div className="flex flex-wrap justify-center gap-4 mb-12">
@@ -93,12 +103,14 @@ export default async function HomePage() {
             >
               <Brain className="w-5 h-5" /> Explore Near-Death Experiences
             </Link>
+            {!ndeOnly && (
             <Link 
               href="/uap"
               className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-emerald-600 text-white font-medium hover:bg-emerald-700 transition-colors shadow-lg shadow-emerald-600/20"
             >
               <Telescope className="w-5 h-5" /> Explore UFO/UAP Encounters
             </Link>
+            )}
           </div>
 
           <div className="flex flex-wrap justify-center gap-8 md:gap-16 text-sm">
@@ -107,11 +119,13 @@ export default async function HomePage() {
               <span className="font-bold text-slate-900 dark:text-slate-100">{stats.ndeVideos.toLocaleString()}+</span>
               <span className="text-slate-600 dark:text-slate-400">NDE Accounts</span>
             </div>
+            {!ndeOnly && (
             <div className="flex items-center gap-2">
               <Telescope className="w-5 h-5 text-green-500" />
               <span className="font-bold text-slate-900 dark:text-slate-100">{stats.uapVideos.toLocaleString()}+</span>
               <span className="text-slate-600 dark:text-slate-400">UFO/UAP Videos</span>
             </div>
+            )}
             <div className="flex items-center gap-2">
               <Cpu className="w-5 h-5 text-violet-500" />
               <span className="font-bold text-slate-900 dark:text-slate-100">AI-Powered</span>
@@ -127,13 +141,13 @@ export default async function HomePage() {
           className="text-3xl md:text-4xl font-bold text-slate-900 dark:text-slate-50"
           style={{ fontFamily: "'Crimson Pro', Georgia, serif" }}
         >
-          Two Domains, One Question
+          {ndeOnly ? "Near-Death Experiences, Analyzed" : "Two Domains, One Question"}
         </h2>
         <p className="text-lg text-slate-600 dark:text-slate-400 mt-4">
           What happens when consciousness encounters the extraordinary? We&apos;re analyzing thousands of testimonies to find out.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
+        <div className={`grid grid-cols-1 ${ndeOnly ? "" : "md:grid-cols-2"} gap-6 mt-8`}>
           <div className="rounded-2xl border border-slate-200/60 dark:border-white/10 bg-white dark:bg-white/[0.02] p-6 md:p-8 hover:shadow-lg transition-shadow border-l-2 border-l-violet-500/50">
             <div className="w-12 h-12 rounded-xl flex items-center justify-center bg-violet-100 dark:bg-violet-900/30 mb-6">
               <Brain className="w-6 h-6 text-violet-600 dark:text-violet-400" />
@@ -170,6 +184,7 @@ export default async function HomePage() {
             </Link>
           </div>
 
+          {!ndeOnly && (
           <div className="rounded-2xl border border-slate-200/60 dark:border-white/10 bg-white dark:bg-white/[0.02] p-6 md:p-8 hover:shadow-lg transition-shadow border-l-2 border-l-green-500/50">
             <div className="w-12 h-12 rounded-xl flex items-center justify-center bg-green-100 dark:bg-green-900/30 mb-6">
               <Telescope className="w-6 h-6 text-green-600 dark:text-green-400" />
@@ -205,6 +220,7 @@ export default async function HomePage() {
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
+          )}
         </div>
       </div>
 
@@ -215,27 +231,32 @@ export default async function HomePage() {
 
       {/* Section 4: ConsciousnessStats */}
       <ConsciousnessStats stats={[
-        { label: "Total Testimonies", value: stats.ndeVideos + stats.uapVideos, suffix: "+", icon: <Search className="w-5 h-5 text-violet-500" /> },
-        { label: "Experiencer Profiles", value: stats.experiencerProfiles + stats.contacteeProfiles, suffix: "+", icon: <Brain className="w-5 h-5 text-blue-500" /> },
-        { label: "Analysis Dimensions", value: 22, suffix: "", icon: <Cpu className="w-5 h-5 text-emerald-500" /> },
+        { label: ndeOnly ? "NDE Accounts" : "Total Testimonies", value: totalVideos, suffix: "+", icon: <Search className="w-5 h-5 text-violet-500" /> },
+        { label: "Experiencer Profiles", value: ndeOnly ? stats.experiencerProfiles : stats.experiencerProfiles + stats.contacteeProfiles, suffix: "+", icon: <Brain className="w-5 h-5 text-blue-500" /> },
+        ndeOnly
+          ? { label: "Validated Research Scales", value: 3, suffix: "", icon: <Cpu className="w-5 h-5 text-emerald-500" /> }
+          : { label: "Analysis Dimensions", value: 22, suffix: "", icon: <Cpu className="w-5 h-5 text-emerald-500" /> },
         { label: "Overlapping Phenomena", value: 10, suffix: "", icon: <Telescope className="w-5 h-5 text-amber-500" /> },
       ]} />
 
       {/* Section 5: ForResearchers */}
       <div className="container mx-auto px-4 max-w-5xl">
-        <ForResearchers />
+        <ForResearchers showUap={!ndeOnly} />
       </div>
 
       {/* Section 5.5: LatestResearch */}
       {posts.length > 0 && (
         <div className="container mx-auto px-4 max-w-5xl">
-          <LatestResearch posts={posts} />
+          <LatestResearch
+            posts={posts}
+            {...(ndeOnly ? { subtitle: "Recent articles on near-death experience research" } : {})}
+          />
         </div>
       )}
 
       {/* Section 6: ForExplorers */}
       <div className="container mx-auto px-4 max-w-5xl">
-        <ForExplorers />
+        <ForExplorers showUap={!ndeOnly} />
       </div>
 
       {/* Section 7: Bottom CTA */}
@@ -258,9 +279,9 @@ export default async function HomePage() {
             Start Exploring
           </Link>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-10 max-w-3xl mx-auto">
+          <div className={`grid grid-cols-1 ${ndeOnly ? "max-w-md" : "md:grid-cols-2 max-w-3xl"} gap-4 mt-10 mx-auto`}>
             <InlineNewsletterCTA domain="nde" />
-            <InlineNewsletterCTA domain="uap" />
+            {!ndeOnly && <InlineNewsletterCTA domain="uap" />}
           </div>
         </div>
       </div>
