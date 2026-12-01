@@ -8,7 +8,7 @@ import type { Metadata } from "next";
 import { ArrowLeft, Clock, Calendar, Tag, ExternalLink, BookOpen, Pencil } from "lucide-react";
 import { markdownToHtml } from "@/lib/markdown";
 import MicroFeedback from "@/components/micro-feedback";
-import { publicUrl } from "@/lib/site/sites";
+import { cleanUapLinks, publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400; // ISR: revalidate once per day
 
@@ -249,7 +249,7 @@ export default async function UapBlogPostPage({
                 <div className="border-b border-slate-200/60 dark:border-white/10 bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm">
                     <div className="container mx-auto px-4 max-w-4xl py-4 flex items-center gap-4">
                         <Link
-                            href="/uap/blog"
+                            href="/blog"
                             className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-green-600 dark:hover:text-green-400 transition-colors"
                         >
                             <ArrowLeft className="w-3.5 h-3.5" />
@@ -317,7 +317,7 @@ export default async function UapBlogPostPage({
                         {/* Cross-link: link to UAP question summary page */}
                         {post.source_question_slug && (
                             <Link
-                                href={`/uap/questions/${post.source_question_slug}`}
+                                href={`/questions/${post.source_question_slug}`}
                                 className="inline-flex items-center gap-2 text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors mt-2"
                             >
                                 <BookOpen className="w-3.5 h-3.5" />
@@ -359,7 +359,7 @@ export default async function UapBlogPostPage({
                                     prose-blockquote:border-green-500/40 prose-blockquote:bg-green-50/30 dark:prose-blockquote:bg-green-500/10
                                     prose-strong:text-slate-900 dark:prose-strong:text-slate-100"
                                 style={{ fontFamily: "'Crimson Pro', Georgia, serif" }}
-                                dangerouslySetInnerHTML={{ __html: markdownToHtml(cleaned) }}
+                                dangerouslySetInnerHTML={{ __html: markdownToHtml(cleanUapLinks(cleaned)) }}
                             />
                         );
                     })()}
@@ -443,7 +443,7 @@ export default async function UapBlogPostPage({
                                 {post.related_question_slugs.map((slug) => (
                                     <Link
                                         key={slug}
-                                        href={`/uap/questions/${slug}`}
+                                        href={`/questions/${slug}`}
                                         className="text-sm px-3 py-1.5 rounded-lg bg-green-50 dark:bg-green-500/20 text-green-700 dark:text-green-300 hover:bg-green-100 dark:hover:bg-green-500/30 transition-colors"
                                     >
                                         {slug.replace(/-/g, " ")}
@@ -465,7 +465,7 @@ export default async function UapBlogPostPage({
                     {/* Back link */}
                     <div className="mt-12 pt-6 border-t border-slate-100 dark:border-white/10">
                         <Link
-                            href="/uap/blog"
+                            href="/blog"
                             className="inline-flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 hover:text-green-600 dark:hover:text-green-400 transition-colors"
                         >
                             <ArrowLeft className="w-4 h-4" />

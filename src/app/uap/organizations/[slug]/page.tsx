@@ -108,7 +108,7 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ slug
           style={{ background: 'linear-gradient(135deg, var(--domain-accent-light, #DCFCE7)08, var(--background) 40%, var(--domain-accent-light, #DCFCE7)04)' }}
         >
           <div className="max-w-4xl mx-auto px-4 py-8 sm:py-12">
-            <Link href="/uap/organizations" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-[var(--domain-accent)] transition-colors mb-6">
+            <Link href="/organizations" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-[var(--domain-accent)] transition-colors mb-6">
               <ArrowLeft className="w-3 h-3" /> All Organizations
             </Link>
             <div className="flex items-start gap-4">

@@ -6,6 +6,7 @@ import logoNewDark from "../../public/logo-new-dark.png";
 import logoNewLight from "../../public/logo-new-light.png";
 import { useSiteId } from "@/components/site/use-site";
 import UfoWordmark from "@/components/site/ufo-wordmark";
+import { stripUapPrefix } from "@/lib/site/sites";
 
 /**
  * Site footer. Before the site split (UFO_SITE_LIVE) it links both verticals.
@@ -23,6 +24,8 @@ export default function SiteFooter({
   const showUfoLinks = isUfo || !ufoLive;
   // Pages that only exist on projectprofound.org are absolute links on the UFO site.
   const ndeUrl = (path: string) => (isUfo ? `${ndeOrigin}${path}` : path);
+  // UFO pages: clean URLs on the UFO site, /uap/... routes anywhere else.
+  const ufoUrl = (path: string) => (isUfo ? stripUapPrefix(path) : path);
 
   return (
     <footer className="border-t border-slate-200/60 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-900/80 mt-auto">
@@ -87,13 +90,13 @@ export default function SiteFooter({
               </Link>
               </>)}
               {showUfoLinks && (<>
-              <Link href="/uap" className={linkClass}>
+              <Link href={ufoUrl("/uap")} className={linkClass}>
                 UFO/UAP Home
               </Link>
-              <Link href="/uap/channels" className={linkClass}>
+              <Link href={ufoUrl("/uap/channels")} className={linkClass}>
                 UFO/UAP Channels
               </Link>
-              <Link href="/uap/video-explore" className={linkClass}>
+              <Link href={ufoUrl("/uap/video-explore")} className={linkClass}>
                 Browse UFO/UAP Videos
               </Link>
               </>)}
@@ -118,10 +121,10 @@ export default function SiteFooter({
               </Link>
               </>)}
               {showUfoLinks && (<>
-              <Link href="/uap/blog" className={linkClass}>
+              <Link href={ufoUrl("/uap/blog")} className={linkClass}>
                 UFO/UAP Blog
               </Link>
-              <Link href="/uap/chat" className={linkClass}>
+              <Link href={ufoUrl("/uap/chat")} className={linkClass}>
                 UFO/UAP Chat
               </Link>
               </>)}

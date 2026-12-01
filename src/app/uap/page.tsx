@@ -134,7 +134,7 @@ export default async function UapLandingPage() {
 
             <div className="flex flex-wrap items-center gap-4">
               <Link
-                href="/uap/video-explore"
+                href="/video-explore"
                 className="group flex items-center gap-2 px-8 py-4 bg-green-600 hover:bg-green-500 text-white font-semibold rounded-xl transition-all shadow-[0_0_20px_rgba(22,163,74,0.3)] hover:shadow-[0_0_30px_rgba(22,163,74,0.5)]"
               >
                 Start Exploring
@@ -193,7 +193,7 @@ export default async function UapLandingPage() {
           </div>
 
           <div className="grid md:grid-cols-3 gap-6">
-            <Link href="/uap/video-explore" className="group flex flex-col p-8 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all duration-300">
+            <Link href="/video-explore" className="group flex flex-col p-8 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all duration-300">
               <div className="w-14 h-14 rounded-2xl bg-green-500/10 flex items-center justify-center mb-6 group-hover:bg-green-500/20 group-hover:scale-110 transition-all duration-300">
                 <LayoutGrid className="w-7 h-7 text-green-400" />
               </div>
@@ -206,7 +206,7 @@ export default async function UapLandingPage() {
               </span>
             </Link>
 
-            <Link href="/uap/search" className="group flex flex-col p-8 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-emerald-500/40 hover:shadow-xl dark:hover:shadow-none hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all duration-300">
+            <Link href="/search" className="group flex flex-col p-8 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-emerald-500/40 hover:shadow-xl dark:hover:shadow-none hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all duration-300">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 flex items-center justify-center mb-6 group-hover:bg-emerald-500/20 group-hover:scale-110 transition-all duration-300">
                 <Search className="w-7 h-7 text-emerald-400" />
               </div>
@@ -219,7 +219,7 @@ export default async function UapLandingPage() {
               </span>
             </Link>
 
-            <Link href="/uap/channels" className="group flex flex-col p-8 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-teal-500/40 hover:shadow-xl dark:hover:shadow-none hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all duration-300">
+            <Link href="/channels" className="group flex flex-col p-8 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-teal-500/40 hover:shadow-xl dark:hover:shadow-none hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all duration-300">
               <div className="w-14 h-14 rounded-2xl bg-teal-500/10 flex items-center justify-center mb-6 group-hover:bg-teal-500/20 group-hover:scale-110 transition-all duration-300">
                 <Tv className="w-7 h-7 text-teal-400" />
               </div>
@@ -266,7 +266,7 @@ export default async function UapLandingPage() {
                   </p>
                   
                   <div className="flex flex-col sm:flex-row gap-4">
-                    <Link href="/uap/experiencer" className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/20 text-slate-900 dark:text-white font-medium rounded-xl transition-colors">
+                    <Link href="/experiencer" className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/20 text-slate-900 dark:text-white font-medium rounded-xl transition-colors">
                       View All Experiencers
                     </Link>
                   </div>
@@ -274,21 +274,21 @@ export default async function UapLandingPage() {
 
                 <div className="w-full md:w-64 space-y-3">
                   <p className="text-xs font-bold text-slate-500 uppercase tracking-wider px-2">Discover by Metrics</p>
-                  <Link href="/uap/video-explore?tier=1&sort=veridical_score" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group/link border border-transparent hover:border-slate-200 dark:hover:border-white/10">
+                  <Link href="/video-explore?tier=1&sort=veridical_score" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group/link border border-transparent hover:border-slate-200 dark:hover:border-white/10">
                     <TrendingUp className="w-4 h-4 text-emerald-400" />
                     <div>
                       <div className="text-sm font-semibold text-slate-900 dark:text-white group-hover/link:text-emerald-600 dark:group-hover/link:text-emerald-400 transition-colors">Evidence Strength</div>
                       <div className="text-xs text-slate-500">Highly credible witnesses</div>
                     </div>
                   </Link>
-                  <Link href="/uap/video-explore?tier=1&sort=greyson_score" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group/link border border-transparent hover:border-slate-200 dark:hover:border-white/10">
+                  <Link href="/video-explore?tier=1&sort=greyson_score" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group/link border border-transparent hover:border-slate-200 dark:hover:border-white/10">
                     <Brain className="w-4 h-4 text-blue-400" />
                     <div>
                       <div className="text-sm font-semibold text-slate-900 dark:text-white group-hover/link:text-blue-600 dark:group-hover/link:text-blue-400 transition-colors">Experience Depth</div>
                       <div className="text-xs text-slate-500">Profound encounters</div>
                     </div>
                   </Link>
-                  <Link href="/uap/video-explore?tier=1&sort=transformation_score" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group/link border border-transparent hover:border-slate-200 dark:hover:border-white/10">
+                  <Link href="/video-explore?tier=1&sort=transformation_score" className="flex items-center gap-3 p-3 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 transition-colors group/link border border-transparent hover:border-slate-200 dark:hover:border-white/10">
                     <Heart className="w-4 h-4 text-rose-400" />
                     <div>
                       <div className="text-sm font-semibold text-slate-900 dark:text-white group-hover/link:text-rose-600 dark:group-hover/link:text-rose-400 transition-colors">Life Impact</div>
@@ -301,7 +301,7 @@ export default async function UapLandingPage() {
 
             {/* Sub-Entities Grid */}
             <div className="md:col-span-12 lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
-              <Link href="/uap/persons" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
+              <Link href="/persons" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
                 <div className="p-3 rounded-xl bg-slate-800 text-slate-300 group-hover:bg-slate-700 group-hover:text-white transition-colors mr-4">
                   <Globe className="w-5 h-5" />
                 </div>
@@ -311,7 +311,7 @@ export default async function UapLandingPage() {
                 </div>
               </Link>
 
-              <Link href="/uap/events" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
+              <Link href="/events" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
                 <div className="p-3 rounded-xl bg-slate-800 text-slate-300 group-hover:bg-slate-700 group-hover:text-white transition-colors mr-4">
                   <Calendar className="w-5 h-5" />
                 </div>
@@ -321,7 +321,7 @@ export default async function UapLandingPage() {
                 </div>
               </Link>
 
-              <Link href="/uap/organizations" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
+              <Link href="/organizations" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
                 <div className="p-3 rounded-xl bg-slate-800 text-slate-300 group-hover:bg-slate-700 group-hover:text-white transition-colors mr-4">
                   <Building2 className="w-5 h-5" />
                 </div>
@@ -331,7 +331,7 @@ export default async function UapLandingPage() {
                 </div>
               </Link>
 
-              <Link href="/uap/programs" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
+              <Link href="/programs" className="group flex items-center p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:border-green-500/40 hover:shadow-xl dark:hover:shadow-none dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
                 <div className="p-3 rounded-xl bg-slate-800 text-slate-300 group-hover:bg-slate-700 group-hover:text-white transition-colors mr-4">
                   <Shield className="w-5 h-5" />
                 </div>
@@ -360,7 +360,7 @@ export default async function UapLandingPage() {
 
           <div className="grid md:grid-cols-2 gap-6">
             {/* AI Assistant */}
-            <Link href="/uap/chat" className="group relative overflow-hidden p-8 rounded-3xl bg-white dark:bg-gradient-to-b dark:from-slate-800/50 dark:to-slate-900/50 border border-slate-200 dark:border-slate-700 hover:shadow-xl dark:hover:shadow-none hover:border-green-500/50 transition-all duration-500">
+            <Link href="/chat" className="group relative overflow-hidden p-8 rounded-3xl bg-white dark:bg-gradient-to-b dark:from-slate-800/50 dark:to-slate-900/50 border border-slate-200 dark:border-slate-700 hover:shadow-xl dark:hover:shadow-none hover:border-green-500/50 transition-all duration-500">
               <div className="absolute top-0 right-0 p-8 opacity-10 group-hover:opacity-20 group-hover:scale-110 transition-all duration-500">
                 <MessageSquare className="w-32 h-32 text-green-400" />
               </div>
@@ -380,7 +380,7 @@ export default async function UapLandingPage() {
             </Link>
 
             {/* Intelligence Dashboards */}
-            <Link href="/uap/intelligence" className="group relative overflow-hidden p-8 rounded-3xl bg-white dark:bg-gradient-to-b dark:from-slate-800/50 dark:to-slate-900/50 border border-slate-200 dark:border-slate-700 hover:shadow-xl dark:hover:shadow-none hover:border-emerald-500/50 transition-all duration-500">
+            <Link href="/intelligence" className="group relative overflow-hidden p-8 rounded-3xl bg-white dark:bg-gradient-to-b dark:from-slate-800/50 dark:to-slate-900/50 border border-slate-200 dark:border-slate-700 hover:shadow-xl dark:hover:shadow-none hover:border-emerald-500/50 transition-all duration-500">
               <div className="absolute top-0 right-0 p-8 opacity-10 group-hover:opacity-20 group-hover:scale-110 transition-all duration-500">
                 <BarChart3 className="w-32 h-32 text-emerald-400" />
               </div>
@@ -410,7 +410,7 @@ export default async function UapLandingPage() {
             </Link>
 
             {/* Blog */}
-            <Link href="/uap/blog" className="group flex flex-col sm:flex-row items-center gap-6 p-6 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:shadow-xl dark:hover:shadow-none hover:border-amber-500/30 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
+            <Link href="/blog" className="group flex flex-col sm:flex-row items-center gap-6 p-6 rounded-3xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 hover:shadow-xl dark:hover:shadow-none hover:border-amber-500/30 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-all">
               <div className="p-5 rounded-2xl bg-amber-500/10 text-amber-400 group-hover:bg-amber-500/20 transition-colors">
                 <BookOpen className="w-8 h-8" />
               </div>

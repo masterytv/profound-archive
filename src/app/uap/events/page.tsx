@@ -56,7 +56,7 @@ function buildUrl(o: Record<string, string | null>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) { if (v != null) p.set(k, v); }
   const s = p.toString();
-  return `/uap/events${s ? `?${s}` : ""}`;
+  return `/events${s ? `?${s}` : ""}`;
 }
 
 async function getEvents(): Promise<UapEvent[]> {
@@ -81,7 +81,7 @@ async function getEvents(): Promise<UapEvent[]> {
 function EventCard({ event }: { event: UapEvent }) {
   const typeConfig = EVENT_TYPE_CONFIG[event.event_type] || EVENT_TYPE_CONFIG.unknown;
   return (
-    <Link href={`/uap/events/${event.slug}`}
+    <Link href={`/events/${event.slug}`}
       className="group flex flex-col p-5 rounded-2xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 hover:border-green-300 dark:hover:border-green-700 hover:shadow-lg hover:shadow-green-500/5 transition-all duration-200">
       <div className="flex items-center justify-between gap-2 mb-2">
         <span className="text-sm font-semibold text-green-600 dark:text-green-400">{event.event_date || event.year || "Date Unknown"}</span>
@@ -177,7 +177,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       {/* Controls + Grid */}
       <section className="max-w-5xl mx-auto px-4 pb-16">
         <div className="mb-4 flex items-center gap-4">
-          <Suspense><UapDirectorySearch basePath="/uap/events" /></Suspense>
+          <Suspense><UapDirectorySearch basePath="/events" /></Suspense>
           <span className="text-sm text-slate-400 dark:text-slate-500 whitespace-nowrap hidden sm:block">
             {totalCount} events{totalPages > 1 ? ` · Page ${currentPage}/${totalPages}` : ''}
           </span>
@@ -226,7 +226,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
         <UapPagination
           currentPage={currentPage}
           totalPages={totalPages}
-          basePath="/uap/events"
+          basePath="/events"
           searchParams={preservedParams}
         />
       </section>

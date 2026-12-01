@@ -126,7 +126,7 @@ export function UapDailyFactCard() {
             {fact.related_video_ids.slice(0, 3).map(id => (
               <Link
                 key={id}
-                href={`/uap/video/${id}`}
+                href={`/video/${id}`}
                 className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-white/40 hover:text-white/70 transition-colors font-mono"
               >
                 {id.slice(0, 7)}…

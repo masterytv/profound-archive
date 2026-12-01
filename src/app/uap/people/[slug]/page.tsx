@@ -167,7 +167,7 @@ export default async function PersonPage({
       {/* Breadcrumb */}
       <div className="max-w-4xl mx-auto px-4 pt-6 pb-2">
         <Link
-          href="/uap"
+          href="/"
           className="inline-flex items-center gap-1.5 text-sm text-green-600 dark:text-green-400 hover:text-green-700 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -210,7 +210,7 @@ export default async function PersonPage({
           {data.videos.map((video) => (
             <Link
               key={video.video_id}
-              href={`/uap/${video.tier === 1 ? 'encounters' : 'programs'}/${video.video_id}`}
+              href={`/${video.tier === 1 ? 'encounters' : 'programs'}/${video.video_id}`}
               className="group flex items-start gap-3 p-3 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 hover:border-green-300 dark:hover:border-green-700 transition-colors"
             >
               <div className="relative w-28 h-16 rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-700 flex-shrink-0">

@@ -75,7 +75,7 @@ export default function TransformationPage() {
       >
         <div className="max-w-4xl mx-auto px-4 pt-20 pb-12 relative">
           <Link
-            href="/uap/methodology"
+            href="/methodology"
             className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-[var(--domain-accent)] transition-colors mb-8"
           >
             <ArrowLeft className="w-3 h-3" />
@@ -236,10 +236,10 @@ export default function TransformationPage() {
         </div>
 
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link href="/uap/methodology/contact-depth" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border">
+          <Link href="/methodology/contact-depth" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border">
             ← Contact Depth Scale
           </Link>
-          <Link href="/uap/methodology/credibility" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border">
+          <Link href="/methodology/credibility" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border">
             Credibility Scoring →
           </Link>
         </div>

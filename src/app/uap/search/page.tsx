@@ -170,7 +170,7 @@ function UapSearchContent() {
       const params = new URLSearchParams();
       params.set("q", searchQuery);
       params.set("mode", searchMode);
-      router.replace(`/uap/search?${params.toString()}`, { scroll: false });
+      router.replace(`/search?${params.toString()}`, { scroll: false });
 
       try {
         const res = await fetch("/api/uap/search", {
@@ -230,7 +230,7 @@ function UapSearchContent() {
       <div className="border-b border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-white/[0.03] backdrop-blur-sm sticky top-0 z-20">
         <div className="container mx-auto px-4 max-w-5xl py-4">
           <nav className="text-sm text-slate-400 dark:text-slate-500 mb-3">
-            <Link href="/uap" className="hover:text-green-600 dark:hover:text-green-400 transition-colors">UAP</Link>
+            <Link href="/" className="hover:text-green-600 dark:hover:text-green-400 transition-colors">UAP</Link>
             <span className="mx-1.5">›</span>
             <span className="text-slate-600 dark:text-slate-300">Search</span>
           </nav>

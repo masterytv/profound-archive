@@ -16,14 +16,14 @@ export default function ChannelMethodologyPage() {
         <div className="container mx-auto px-4 max-w-4xl">
           <nav className="flex items-center gap-1.5 text-sm text-slate-400 dark:text-slate-500 py-3">
             <Link
-              href="/uap"
+              href="/"
               className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
             >
               UAP
             </Link>
             <ChevronRight className="w-3.5 h-3.5" />
             <Link
-              href="/uap/channels"
+              href="/channels"
               className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
             >
               Channels
@@ -339,7 +339,7 @@ export default function ChannelMethodologyPage() {
           <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-4">
             The scatter plot on each channel page (and on the{" "}
             <Link
-              href="/uap/channels/universe"
+              href="/channels/universe"
               className="text-green-600 dark:text-green-400 hover:underline"
             >
               full universe map
@@ -465,7 +465,7 @@ export default function ChannelMethodologyPage() {
 
         <div className="text-center py-6 border-t border-slate-200 dark:border-slate-800">
           <Link
-            href="/uap/channels"
+            href="/channels"
             className="inline-flex items-center gap-1 text-sm text-green-600 dark:text-green-400 hover:underline font-medium"
           >
             ← Back to All Channels

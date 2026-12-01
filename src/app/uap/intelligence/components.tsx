@@ -103,7 +103,7 @@ export function DailyFactCard({ fact }: { fact: { text: string; category: string
   if (!fact) return null;
 
   const handleShare = async () => {
-    const shareText = `UFO/UAP Research Fact: ${fact.text}\n\nExplore more at projectprofound.org/uap/intelligence`;
+    const shareText = `UFO/UAP Research Fact: ${fact.text}\n\nExplore more at profoundufo.com/intelligence`;
     if (navigator.share) {
       await navigator.share({ text: shareText });
     } else {

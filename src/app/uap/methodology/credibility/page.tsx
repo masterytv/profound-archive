@@ -112,7 +112,7 @@ export default function CredibilityMethodologyPage() {
       <section className="relative overflow-hidden border-b border-border/60" style={{ background: 'linear-gradient(135deg, var(--domain-accent-light, #DCFCE7)08, var(--background) 40%, var(--domain-accent-light, #DCFCE7)04)' }}>
         <div className="max-w-4xl mx-auto px-4 pt-20 pb-12 relative">
           <Link
-            href="/uap/methodology"
+            href="/methodology"
             className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-[var(--domain-accent)] transition-colors mb-8"
           >
             <ArrowLeft className="w-3 h-3" />
@@ -421,14 +421,14 @@ export default function CredibilityMethodologyPage() {
           </div>
           <div className="flex gap-3">
             <Link
-              href="/uap/persons"
+              href="/persons"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-medium transition-colors"
             >
               <Users className="w-4 h-4" />
               Browse Persons
             </Link>
             <Link
-              href="/uap/methodology"
+              href="/methodology"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border"
             >
               Full Methodology

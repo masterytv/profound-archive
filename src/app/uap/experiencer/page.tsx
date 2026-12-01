@@ -51,7 +51,7 @@ function buildUrl(overrides: Record<string, string | null>): string {
     if (v !== null && v !== undefined) params.set(k, v);
   }
   const str = params.toString();
-  return `/uap/experiencer${str ? `?${str}` : ""}`;
+  return `/experiencer${str ? `?${str}` : ""}`;
 }
 
 // ─── Page ───────────────────────────────────────────────────────────────────
@@ -346,7 +346,7 @@ export default async function UapExperiencerPage({
                 {activeSearch ? (
                   <>
                     Try a different search term or{" "}
-                    <Link href="/uap/experiencer" className="text-green-600 dark:text-green-400 hover:underline">
+                    <Link href="/experiencer" className="text-green-600 dark:text-green-400 hover:underline">
                       view all profiles
                     </Link>.
                   </>

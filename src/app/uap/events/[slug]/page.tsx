@@ -201,7 +201,7 @@ export default async function EventDetailPage({
         <div className="max-w-4xl mx-auto px-4 py-12 md:py-16 relative">
           {/* Breadcrumb */}
           <Link
-            href="/uap/events"
+            href="/events"
             className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-green-600 dark:hover:text-green-400 mb-6 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -305,7 +305,7 @@ export default async function EventDetailPage({
               {linkedContactees.map((c) => (
                 <Link
                   key={c.id}
-                  href={`/uap/experiencer/${c.slug}`}
+                  href={`/experiencer/${c.slug}`}
                   className="group flex items-center gap-3 p-3 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 hover:border-green-300 dark:hover:border-green-700 transition-colors"
                 >
                   <div className="w-10 h-10 rounded-lg overflow-hidden bg-gradient-to-br from-green-500/20 to-emerald-500/20 flex-shrink-0 flex items-center justify-center">
@@ -402,7 +402,7 @@ export default async function EventDetailPage({
                 return (
                   <Link
                     key={e.id}
-                    href={`/uap/events/${e.slug}`}
+                    href={`/events/${e.slug}`}
                     className="group p-3 rounded-xl bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 hover:border-green-300 dark:hover:border-green-700 transition-colors"
                   >
                     <div className="flex items-center justify-between mb-1">

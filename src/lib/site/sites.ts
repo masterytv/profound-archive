@@ -112,6 +112,15 @@ export function publicUrl(pathname: string, cfg: SiteConfig = getSiteConfig()): 
     return pathname === '/' ? cfg.ndeOrigin : `${cfg.ndeOrigin}${pathname}`;
 }
 
+/**
+ * Markdown stored before the site split (UFO blog posts) links to /uap/...
+ * pages. Rendered on profoundufo.com, point those links at the clean URLs
+ * directly instead of going through a redirect.
+ */
+export function cleanUapLinks(markdown: string): string {
+    return markdown.replace(/\]\(\/uap(?=[/)?#])\/?/g, '](/');
+}
+
 export type RouteDecision =
     | { kind: 'next' }
     | { kind: 'rewrite'; pathname: string }

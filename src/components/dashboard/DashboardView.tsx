@@ -8,6 +8,8 @@ import type { User } from '@supabase/supabase-js';
 import { Loader2, Search, Folder, Trash2, ChevronRight, LayoutDashboard, Cpu, Radio } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useIsUapRoute } from '@/components/site/use-site';
+import { stripUapPrefix } from '@/lib/site/sites';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import {
   AlertDialog,
@@ -119,6 +121,9 @@ function DomainSection({
   onDeleteCollection: (id: number) => void;
 }) {
   const config = DOMAIN_CONFIG[domain];
+  // On profoundufo.com (the /uap route tree) UFO links use clean URLs.
+  const isUapRoute = useIsUapRoute();
+  const route = (path: string) => (isUapRoute ? stripUapPrefix(path) : path);
   const Icon = config.icon;
 
   return (
@@ -200,7 +205,7 @@ function DomainSection({
                     {col.favorites && col.favorites.length > 0 ? (
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pt-4">
                         {col.favorites.map(fav => {
-                          const videoUrl = `${config.videoRoute(fav.video_id)}${fav.start_time ? `?t=${fav.start_time}` : ''}`;
+                          const videoUrl = `${route(config.videoRoute(fav.video_id))}${fav.start_time ? `?t=${fav.start_time}` : ''}`;
                           return (
                             <Link href={videoUrl} key={fav.id} className="group">
                               <div className="aspect-video bg-muted rounded-xl overflow-hidden relative">
@@ -246,7 +251,7 @@ function DomainSection({
             <div className="space-y-2">
               {savedSearches.map(search => (
                 <Link
-                  href={`${config.searchRoute}?q=${encodeURIComponent(search.search_term)}&${domain === 'nde' ? `type=${search.search_type || 'keyword'}&sort=${search.sort_by || 'viewCount'}&dir=${search.sort_direction || 'desc'}&sim=${search.similarity_threshold || 0.50}` : `mode=${search.search_type || 'keyword'}`}`}
+                  href={`${route(config.searchRoute)}?q=${encodeURIComponent(search.search_term)}&${domain === 'nde' ? `type=${search.search_type || 'keyword'}&sort=${search.sort_by || 'viewCount'}&dir=${search.sort_direction || 'desc'}&sim=${search.similarity_threshold || 0.50}` : `mode=${search.search_type || 'keyword'}`}`}
                   key={search.id}
                   className={`flex items-center justify-between p-3 bg-muted/30 rounded-xl border border-transparent transition-all cursor-pointer ${config.accentHover}`}
                 >

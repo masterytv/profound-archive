@@ -437,7 +437,7 @@ export function ChannelUniverseMapWithLinks({
             .map((c) => (
               <Link
                 key={c.channel_id}
-                href={`/uap/channels/${c.channel_id}`}
+                href={`/channels/${c.channel_id}`}
                 className="group flex items-center gap-2 p-2 rounded-lg hover:bg-green-50 dark:hover:bg-green-900/10 transition-colors border border-transparent hover:border-green-200 dark:hover:border-green-800"
               >
                 <span
