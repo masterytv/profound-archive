@@ -69,6 +69,7 @@ and open `http://ufo.localhost:3000` (browsers resolve `*.localhost` to your own
 - Internal links in UFO pages still say `/uap/...`. They work, because they 308
   to the clean URL, but each one costs a redirect hop. Sweep them to clean paths
   when convenient.
-- The final logo replaces the text placeholder in `src/components/site/ufo-wordmark.tsx`.
+- Logo files (mark, lockups, favicon, app icon) are in `public/brand/`, and the
+  header/footer version is `src/components/site/ufo-wordmark.tsx`.
 - profoundufo.com is DNS-only (grey cloud), so Cloudflare doesn't cache or
   proxy it.
