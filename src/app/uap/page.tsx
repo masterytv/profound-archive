@@ -26,20 +26,21 @@ import {
   ArrowRight
 } from "lucide-react";
 import { InlineNewsletterCTA } from "@/components/InlineNewsletterCTA";
+import { publicUrl } from "@/lib/site/sites";
 
 export const metadata: Metadata = {
-  title: "UFO & UAP Encounters — AI-Powered Analysis | Project Profound",
+  title: "UFO & UAP Encounters — AI-Powered Analysis | Profound UFO",
   description:
     "Explore first-person UFO and UAP contact accounts, government disclosure analysis, and investigative research. AI-powered evidence scoring, semantic search, and researcher chat across 500+ analyzed encounters.",
   openGraph: {
-    title: "UFO & UAP Encounters — AI-Powered Analysis | Project Profound",
+    title: "UFO & UAP Encounters — AI-Powered Analysis | Profound UFO",
     description:
       "Explore first-person UFO and UAP contact accounts, government disclosure analysis, and investigative research through AI-powered search and analysis.",
     type: "website",
-    url: "https://projectprofound.org/uap",
+    url: publicUrl("/uap"),
   },
   alternates: {
-    canonical: "https://projectprofound.org/uap",
+    canonical: publicUrl("/uap"),
   },
 };
 
@@ -89,7 +90,7 @@ export default async function UapLandingPage() {
             "@type": "WebPage",
             name: "UFO & UAP Encounters — AI-Powered Analysis",
             description: `AI-analyzed archive of ${stats.totalVideos.toLocaleString()} UFO and UAP encounter videos with ${stats.totalEncounters.toLocaleString()} individual encounters classified by Hynek type, credibility score, and contact depth.`,
-            url: "https://projectprofound.org/uap",
+            url: publicUrl("/uap"),
             isPartOf: {
               "@type": "WebSite",
               name: "Project Profound",

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { usePathname } from "next/navigation";
+import { useIsUapRoute } from "@/components/site/use-site";
 import { Music, Play } from "lucide-react";
 import {
     Dialog,
@@ -21,9 +22,12 @@ import { FeaturedVideoPlayer } from "./FeaturedVideoPlayer";
  */
 export function MusicVideoBanner() {
     const pathname = usePathname() ?? "";
+    // On profoundufo.com UFO pages have clean URLs like /blog, which would
+    // match the NDE prefixes, so check the route tree too.
+    const isUapRoute = useIsUapRoute();
     const [dialogOpen, setDialogOpen] = useState(false);
 
-    if (!FEATURED_VIDEO.enabled || !isNdeSectionPath(pathname)) return null;
+    if (!FEATURED_VIDEO.enabled || isUapRoute || !isNdeSectionPath(pathname)) return null;
 
     return (
         <div className="bg-gradient-to-r from-violet-700 to-indigo-700 text-white text-sm">

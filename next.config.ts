@@ -47,23 +47,47 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async rewrites() {
+    // Browsers request /favicon.ico on their own (src/proxy.ts skips it), so
+    // serve the Profound UFO icon there on the UFO host. Host pattern mirrors
+    // UFO_HOST_PATTERN in src/lib/site/sites.ts; behind App Hosting the public
+    // host arrives in x-forwarded-host, so match either.
+    const ufoHost = "(?:(?:www\\.|staging\\.)?profoundufo\\.com|ufo\\.localhost)(?::\\d+)?";
+    const favicon = "/brand/profound-ufo-favicon.ico";
+    return {
+      beforeFiles: [
+        { source: "/favicon.ico", has: [{ type: "host" as const, value: ufoHost }], destination: favicon },
+        { source: "/favicon.ico", has: [{ type: "header" as const, key: "x-forwarded-host", value: ufoHost }], destination: favicon },
+      ],
+    };
+  },
   async redirects() {
+    // These are NDE-site redirects. profoundufo.com has its own /chat,
+    // /experiencer, ... (served from /uap by src/proxy.ts), so skip it there.
+    // Pattern mirrors UFO_HOST_PATTERN in src/lib/site/sites.ts (next.config
+    // can't import from src/).
+    // Behind App Hosting the public host arrives in x-forwarded-host, so check both.
+    const ufoHost = "(?:(?:www\\.|staging\\.)?profoundufo\\.com|ufo\\.localhost)(?::\\d+)?";
+    const notUfoHost = [
+      { type: "host" as const, value: ufoHost },
+      { type: "header" as const, key: "x-forwarded-host", value: ufoHost },
+    ];
     return [
-      { source: "/quiz", destination: "/compass", permanent: true },
+      { source: "/quiz", destination: "/compass", permanent: true, missing: notUfoHost },
       // Share Your Experience: "My stories" was renamed "My experiences" (links in sent emails).
-      { source: "/share/my-stories", destination: "/share/my-experiences", permanent: true },
-      { source: "/share/my-stories/:id", destination: "/share/my-experiences/:id", permanent: true },
-      { source: "/quiz/types", destination: "/compass/types", permanent: true },
+      { source: "/share/my-stories", destination: "/share/my-experiences", permanent: true, missing: notUfoHost },
+      { source: "/share/my-stories/:id", destination: "/share/my-experiences/:id", permanent: true, missing: notUfoHost },
+      { source: "/quiz/types", destination: "/compass/types", permanent: true, missing: notUfoHost },
       // The old webhook-backed chat pages were removed; every inbound link
       // (footer, header, video page, EndCard) lands on the native chat instead.
-      { source: "/chat", destination: "/chat-compassionate", permanent: true },
-      { source: "/chat-2", destination: "/chat-compassionate", permanent: true },
-      { source: "/chat-test", destination: "/chat-compassionate", permanent: true },
+      { source: "/chat", destination: "/chat-compassionate", permanent: true, missing: notUfoHost },
+      { source: "/chat-2", destination: "/chat-compassionate", permanent: true, missing: notUfoHost },
+      { source: "/chat-test", destination: "/chat-compassionate", permanent: true, missing: notUfoHost },
       // Dr. Chase Skylar DeMayo had three duplicate experiencer profiles (one
       // under a caption misspelling). They were merged into the profile whose
       // slug he asked for; the retired slugs keep working via these redirects.
-      { source: "/experiencer/chase-skyler-deo", destination: "/experiencer/chase-skylar-demayo", permanent: true },
-      { source: "/experiencer/chase-demayo", destination: "/experiencer/chase-skylar-demayo", permanent: true },
+      { source: "/experiencer/chase-skyler-deo", destination: "/experiencer/chase-skylar-demayo", permanent: true, missing: notUfoHost },
+      { source: "/experiencer/chase-demayo", destination: "/experiencer/chase-skylar-demayo", permanent: true, missing: notUfoHost },
     ];
   },
   typescript: {

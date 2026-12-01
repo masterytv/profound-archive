@@ -9,13 +9,14 @@ import { serializeJsonLd } from '@/lib/json-ld';
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Zap, ArrowLeft, AlertTriangle } from "lucide-react";
+import { publicUrl } from "@/lib/site/sites";
 
 export const metadata: Metadata = {
-  title: "Contact Transformation Index (CTI) | UFO/UAP Methodology | Project Profound",
+  title: "Contact Transformation Index (CTI) | UFO/UAP Methodology | Profound UFO",
   description:
     "The UAP Contact Transformation Index measures self-reported aftereffects and life changes across 12 domains (8 shared with NDE-TI + 2 adapted + 2 UAP-specific) each scored 0–5 for a total range of 0–60.",
   openGraph: {
-    title: "UAP Contact Transformation Index (CTI) | Project Profound",
+    title: "UAP Contact Transformation Index (CTI) | Profound UFO",
     description:
       "12-domain rubric measuring life changes after UAP contact. Score range 0–60. Cross-comparable with NDE-TI.",
   },
@@ -252,7 +253,7 @@ export default function TransformationPage() {
             "@type": "WebPage",
             name: "UAP Contact Transformation Index (CTI)",
             description: "12-domain rubric measuring life changes after UAP contact. Score range 0–60. Cross-comparable with NDE-TI.",
-            url: "https://projectprofound.org/uap/methodology/transformation",
+            url: publicUrl("/uap/methodology/transformation"),
             isPartOf: { "@type": "WebSite", name: "Project Profound", url: "https://projectprofound.org" },
           }),
         }}

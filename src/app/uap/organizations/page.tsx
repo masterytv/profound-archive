@@ -12,7 +12,7 @@ import { Suspense } from 'react';
 const PAGE_SIZE = 48;
 
 export const metadata: Metadata = {
-  title: 'Organizations | UFO/UAP Research | Project Profound',
+  title: 'Organizations | UFO/UAP Research | Profound UFO',
   description: 'Browse government agencies, research institutions, and organizations connected to UFO/UAP phenomena.',
 };
 export const revalidate = 86400; // ISR: revalidate once per day

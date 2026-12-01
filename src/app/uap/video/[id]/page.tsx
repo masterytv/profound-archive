@@ -34,6 +34,7 @@ import { KnowledgePanel, type KnowledgeData } from "@/components/uap/KnowledgePa
 import { UapProgramIntelCard } from "@/components/uap/program-intel/UapProgramIntelCard";
 import { UapProgramIntelSummaryCard } from "@/components/uap/program-intel/UapProgramIntelSummaryCard";
 import type { UapProgramIntelResult } from "@/lib/ai/uap-program-intel";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400; // ISR: revalidate once per day
 
@@ -224,11 +225,11 @@ async function getUapVideo(videoId: string) {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
   const result = await getUapVideo(id);
-  if (!result) return { title: "Video Not Found | Project Profound" };
+  if (!result) return { title: "Video Not Found | Profound UFO" };
 
   const { video } = result;
   const tierLabel = video.tier === 1 ? "UFO/UAP Encounter" : "UFO/UAP Research";
-  const title = `${video.title} | ${tierLabel} | Project Profound`;
+  const title = `${video.title} | ${tierLabel} | Profound UFO`;
   const description = video.analysis_uap_summary
     ? video.analysis_uap_summary.slice(0, 160)
     : `Explore this ${tierLabel.toLowerCase()} on Project Profound.`;
@@ -344,8 +345,8 @@ export default async function UapVideoDetailPage({ params, searchParams }: PageP
             "@context": "https://schema.org",
             "@type": "BreadcrumbList",
             itemListElement: [
-              { "@type": "ListItem", position: 1, name: "UAP", item: "https://projectprofound.org/uap" },
-              { "@type": "ListItem", position: 2, name: "Videos", item: "https://projectprofound.org/uap/video-explore" },
+              { "@type": "ListItem", position: 1, name: "UAP", item: publicUrl("/uap") },
+              { "@type": "ListItem", position: 2, name: "Videos", item: publicUrl("/uap/video-explore") },
               { "@type": "ListItem", position: 3, name: video.title || "Video" },
             ],
           }),
@@ -450,8 +451,8 @@ export default async function UapVideoDetailPage({ params, searchParams }: PageP
               })()}
 
               <SocialShareButton
-                url={`https://projectprofound.org/uap/video/${video.video_id}`}
-                title={`${video.title} — ${tierLabel} | Project Profound`}
+                url={publicUrl(`/uap/video/${video.video_id}`)}
+                title={`${video.title} — ${tierLabel} | Profound UFO`}
                 description={`Explore this ${tierLabel.toLowerCase()} on Project Profound.`}
               />
             </div>

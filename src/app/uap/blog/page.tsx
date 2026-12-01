@@ -6,7 +6,7 @@ import { BookOpen, Clock, ArrowRight, Tag } from "lucide-react";
 export const revalidate = 86400; // ISR: revalidate once per day
 
 export const metadata: Metadata = {
-    title: "Blog — UFO/UAP Research & Insights | Project Profound",
+    title: "Blog — UFO/UAP Research & Insights | Profound UFO",
     description:
         "In-depth articles on UFO and UAP encounters, UFO research, and the contact phenomenon. Data-driven analysis from the Project Profound archive.",
     openGraph: {

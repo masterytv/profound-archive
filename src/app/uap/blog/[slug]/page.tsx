@@ -8,6 +8,7 @@ import type { Metadata } from "next";
 import { ArrowLeft, Clock, Calendar, Tag, ExternalLink, BookOpen, Pencil } from "lucide-react";
 import { markdownToHtml } from "@/lib/markdown";
 import MicroFeedback from "@/components/micro-feedback";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400; // ISR: revalidate once per day
 
@@ -94,7 +95,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
     const { slug } = await params;
     const post = await getPost(slug);
-    if (!post) return { title: "Article Not Found | Project Profound" };
+    if (!post) return { title: "Article Not Found | Profound UFO" };
 
     const title = post.seo_title ?? `${post.title} | UFO/UAP Research — Project Profound`;
     const description = post.seo_description ?? post.lead_paragraph ?? "";
@@ -185,8 +186,8 @@ export default async function UapBlogPostPage({
         },
         "datePublished": post.published_at,
         "dateModified": post.updated_at,
-        "url": `https://projectprofound.org/uap/blog/${post.slug}`,
-        "mainEntityOfPage": `https://projectprofound.org/uap/blog/${post.slug}`,
+        "url": publicUrl(`/uap/blog/${post.slug}`),
+        "mainEntityOfPage": publicUrl(`/uap/blog/${post.slug}`),
     };
 
     return (
@@ -226,8 +227,8 @@ export default async function UapBlogPostPage({
                         "@context": "https://schema.org",
                         "@type": "BreadcrumbList",
                         itemListElement: [
-                            { "@type": "ListItem", position: 1, name: "UAP Blog", item: "https://projectprofound.org/uap/blog" },
-                            { "@type": "ListItem", position: 2, name: post.category.replace("-", " "), item: `https://projectprofound.org/uap/blog/category/${post.category}` },
+                            { "@type": "ListItem", position: 1, name: "UAP Blog", item: publicUrl("/uap/blog") },
+                            { "@type": "ListItem", position: 2, name: post.category.replace("-", " "), item: publicUrl(`/uap/blog/category/${post.category}`) },
                             { "@type": "ListItem", position: 3, name: post.title },
                         ],
                     }),

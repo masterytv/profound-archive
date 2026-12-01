@@ -139,9 +139,9 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const data = await getPersonData(slug);
-  if (!data) return { title: "Person Not Found | Project Profound" };
+  if (!data) return { title: "Person Not Found | Profound UFO" };
 
-  const title = `${data.name} — UAP Research Figure | Project Profound`;
+  const title = `${data.name} — UAP Research Figure | Profound UFO`;
   const description = `${data.name} is mentioned in ${data.videos.length} video${data.videos.length !== 1 ? 's' : ''} across the Project Profound UAP archive. ${data.roles.length > 0 ? `Roles: ${data.roles.join(', ')}.` : ''}`;
 
   return {

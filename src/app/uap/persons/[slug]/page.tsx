@@ -64,7 +64,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   const { person } = result;
   return {
-    title: `${person.canonical_name} | UFO/UAP Person of Interest | Project Profound`,
+    title: `${person.canonical_name} | UFO/UAP Person of Interest | Profound UFO`,
     description: person.bio || `Profile of ${person.canonical_name} — ${person.total_mentions} mentions across ${person.linked_video_ids?.length || 0} UFO/UAP research videos.`,
     openGraph: {
       title: `${person.canonical_name} | UFO/UAP Research`,

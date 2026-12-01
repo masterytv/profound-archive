@@ -9,8 +9,12 @@ runConfig:
   # Pipeline timing (Apr 2026): 300-465s per video (7 parallel AI passes + embeddings).
   # Firebase App Hosting max is 3600s. The scanner tick processes 1 video at a time.
   timeoutSeconds: 600
-  # 2 CPUs ensures AI inference calls aren't CPU-throttled
-  cpu: 2
+  # 1 CPU (Dec 2026). It was 2 for the AI analysis pipeline, but that now runs on
+  # Oracle and in GitHub Actions; this host mostly serves pages, and the AI calls it
+  # still makes are network waits, not CPU work. Cloud Run bills per CPU-second, so
+  # 2 CPUs doubled the cost of every page view (~$15/month in Nov 2026, all of it
+  # page traffic: ~2M requests reaching Cloud Run, ~2.6 billable hours a day).
+  cpu: 1
 
 # Environment variables that will be available to your application at runtime.
 env:
@@ -30,6 +34,17 @@ env:
   # Canonical production URL — used by auth redirects (login/callback)
   - variable: NEXT_PUBLIC_SITE_URL
     value: "https://projectprofound.org"
+
+  # Two sites, one app (src/lib/site/sites.ts): profoundufo.com serves the
+  # /uap pages on clean URLs. UFO_SITE_LIVE="true" turns the split on: NDE
+  # pages drop the UFO menus, footers cross-link the sister site, and
+  # projectprofound.org/uap/... 308-redirects to profoundufo.com.
+  # Flip to "true" only once profoundufo.com shows "Connected" on this
+  # (production) backend in Firebase App Hosting -> Settings -> Domains.
+  - variable: UFO_SITE_URL
+    value: "https://profoundufo.com"
+  - variable: UFO_SITE_LIVE
+    value: "false"
 
   # Supabase Configuration
   - variable: NEXT_PUBLIC_SUPABASE_URL

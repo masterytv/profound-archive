@@ -19,13 +19,14 @@ import {
   Users,
   FileText,
 } from "lucide-react";
+import { publicUrl } from "@/lib/site/sites";
 
 export const metadata: Metadata = {
-  title: "Credibility Score Methodology | UFO/UAP Research | Project Profound",
+  title: "Credibility Score Methodology | UFO/UAP Research | Profound UFO",
   description:
     "How Project Profound calculates the AI-generated credibility score for persons of interest in UFO/UAP research, including the rubric, process, strengths, and limitations.",
   openGraph: {
-    title: "UFO/UAP Credibility Score Methodology | Project Profound",
+    title: "UFO/UAP Credibility Score Methodology | Profound UFO",
     description:
       "Understanding the 0-100 credibility score applied to persons of interest in UFO/UAP video analysis.",
     type: "website",
@@ -446,7 +447,7 @@ export default function CredibilityMethodologyPage() {
             name: "UFO/UAP Credibility Score Methodology",
             description:
               "How Project Profound calculates the AI-generated credibility score for persons of interest in UFO/UAP research.",
-            url: "https://projectprofound.org/uap/methodology/credibility",
+            url: publicUrl("/uap/methodology/credibility"),
             isPartOf: {
               "@type": "WebSite",
               name: "Project Profound",

@@ -1,12 +1,40 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { getSiteConfig, routeRequest } from "@/lib/site/sites";
 
 export async function proxy(request: NextRequest) {
     // S-9: no per-request logging here — session-cookie fragments and user
     // emails must never be written to hosting logs.
-    let supabaseResponse = NextResponse.next({
-        request,
-    });
+
+    // ── Two sites, one app (src/lib/site/sites.ts) ───────────────────────
+    // profoundufo.com serves the /uap route tree on clean URLs; NDE-only
+    // paths there bounce to projectprofound.org, and (once UFO_SITE_LIVE)
+    // projectprofound.org/uap/... moves to profoundufo.com.
+    const publicHost =
+        request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host;
+    const route = routeRequest(
+        { host: publicHost, pathname: request.nextUrl.pathname, search: request.nextUrl.search },
+        getSiteConfig(),
+    );
+    if (route.kind === "redirect") {
+        const proto = (request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "")).split(",")[0];
+        const location = route.location.startsWith("/")
+            ? `${proto}://${publicHost}${route.location}`
+            : route.location;
+        return NextResponse.redirect(location, route.status);
+    }
+    // Clone nextUrl (Next's documented pattern for host-based rewrites) so the
+    // rewrite is always recognised as internal to this server.
+    let rewriteUrl: URL | null = null;
+    if (route.kind === "rewrite") {
+        const url = request.nextUrl.clone();
+        url.pathname = route.pathname;
+        rewriteUrl = url;
+    }
+    const passOn = () =>
+        rewriteUrl ? NextResponse.rewrite(rewriteUrl, { request }) : NextResponse.next({ request });
+
+    let supabaseResponse = passOn();
 
     const supabase = createServerClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -20,9 +48,7 @@ export async function proxy(request: NextRequest) {
                     cookiesToSet.forEach(({ name, value }) =>
                         request.cookies.set(name, value)
                     );
-                    supabaseResponse = NextResponse.next({
-                        request,
-                    });
+                    supabaseResponse = passOn();
                     cookiesToSet.forEach(({ name, value, options }) =>
                         supabaseResponse.cookies.set(name, value, options)
                     );

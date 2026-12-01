@@ -17,17 +17,18 @@ import {
 import { UapChannelSearch } from "@/components/uap/UapChannelSearch";
 import { ArchetypePill } from "@/components/uap/ChannelIdentity";
 import { Suspense } from "react";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400;
 
 // ─── SEO ────────────────────────────────────────────────────────────────────
 
 export const metadata: Metadata = {
-  title: "UFO/UAP Channels | Project Profound",
+  title: "UFO/UAP Channels | Profound UFO",
   description:
     "Browse YouTube channels covering UFO encounters, UAP disclosure, and consciousness research — analyzed by Project Profound.",
   openGraph: {
-    title: "UFO/UAP Channels | Project Profound",
+    title: "UFO/UAP Channels | Profound UFO",
     description:
       "Browse UFO/UAP content channels — sorted by subscribers, views, and archive depth.",
     type: "website",
@@ -209,7 +210,7 @@ export default async function UapChannelsPage({
     name: "UFO/UAP Channels",
     description:
       "YouTube channels covering UFO/UAP research analyzed by Project Profound",
-    url: "https://projectprofound.org/uap/channels",
+    url: publicUrl("/uap/channels"),
     numberOfItems: totalCount,
   };
 

@@ -15,6 +15,7 @@ import ConsentGatedScripts from '@/components/consent-gated-scripts';
 import { MusicVideoBanner } from '@/components/featured-video/MusicVideoBanner';
 import ShareBanner from '@/components/share/ShareBanner';
 import { isShareEnabled } from '@/lib/share/config';
+import { getSiteConfig } from '@/lib/site/sites';
 
 const siteTitle = 'Project Profound: Near Death Experiences and Consciousness';
 const siteDescription = 'Search and Chat with 5000+ First-Person Accounts of Near Death Experiences.';
@@ -43,6 +44,9 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // NDE site vs UFO site chrome (src/lib/site/sites.ts). Env only — no
+  // headers() here, so pages can stay statically rendered.
+  const site = getSiteConfig();
   return (
     // suppressHydrationWarning is required by next-themes — it adds the theme
     // class via an inline script before React hydrates, causing an intentional
@@ -64,11 +68,11 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           {/* Share Your Experience: site-wide, above the music-video bar on NDE pages */}
-          {isShareEnabled() && <ShareBanner />}
+          {isShareEnabled() && <ShareBanner hideOnUfoSite={site.ufoLive} />}
           <MusicVideoBanner />
-          <SiteHeader shareEnabled={isShareEnabled()} />
+          <SiteHeader shareEnabled={isShareEnabled()} ufoLive={site.ufoLive} ndeOrigin={site.ndeOrigin} />
           <main className="flex-grow">{children}</main>
-          <SiteFooter />
+          <SiteFooter ufoLive={site.ufoLive} ndeOrigin={site.ndeOrigin} ufoOrigin={site.ufoOrigin} />
           <ChatPopup />
           {/* CES feedback widget — Suspense required because it reads useSearchParams */}
           <Suspense fallback={null}>

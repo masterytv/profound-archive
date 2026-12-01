@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { ChevronRight, FlaskConical, Shield, Zap, Brain } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Channel Analytics Methodology — UAP Archive | Project Profound",
+  title: "Channel Analytics Methodology — UAP Archive | Profound UFO",
   description:
     "How we calculate Intelligence Value, Speaker Credibility, Encounter Depth, and Impact scores for UAP channels. Full methodology and scoring breakdown.",
 };

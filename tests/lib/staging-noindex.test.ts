@@ -6,12 +6,18 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
+const hdr = vi.hoisted(() => ({ host: 'projectprofound.org' }));
+vi.mock('next/headers', () => ({
+    headers: async () => new Headers({ host: hdr.host }),
+}));
+
 import { shouldNoindex } from '@/lib/seo/indexing';
 import robots from '@/app/robots';
 import { AI_BOTS } from '@/lib/seo/ai-bots';
 
 afterEach(() => {
     vi.unstubAllEnvs();
+    hdr.host = 'projectprofound.org';
 });
 
 describe('shouldNoindex()', () => {
@@ -34,9 +40,9 @@ describe('shouldNoindex()', () => {
 });
 
 describe('robots.txt', () => {
-    it('blocks AI bots, allows everyone else, and advertises the sitemap in production', () => {
+    it('blocks AI bots, allows everyone else, and advertises the sitemap in production', async () => {
         delete process.env.NOINDEX_SITE;
-        expect(robots()).toEqual({
+        expect(await robots()).toEqual({
             rules: [
                 { userAgent: AI_BOTS, disallow: '/' },
                 { userAgent: '*', allow: '/' },
@@ -45,9 +51,15 @@ describe('robots.txt', () => {
         });
     });
 
-    it('disallows everything and omits the sitemap on staging', () => {
+    it('advertises its own sitemap on profoundufo.com', async () => {
+        delete process.env.NOINDEX_SITE;
+        hdr.host = 'profoundufo.com';
+        expect((await robots()).sitemap).toBe('https://profoundufo.com/sitemap.xml');
+    });
+
+    it('disallows everything and omits the sitemap on staging', async () => {
         vi.stubEnv('NOINDEX_SITE', 'true');
-        const result = robots();
+        const result = await robots();
         expect(result.rules).toEqual({ userAgent: '*', disallow: '/' });
         expect(result.sitemap).toBeUndefined();
     });
