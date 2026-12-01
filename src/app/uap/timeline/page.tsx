@@ -17,6 +17,7 @@ import {
   Building2,
 } from "lucide-react";
 import { UfoIcon } from "@/components/icons/UfoIcon";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400;
 
@@ -32,11 +33,11 @@ function buildClient() {
 // ─── Metadata ───────────────────────────────────────────────────────────────
 
 export const metadata: Metadata = {
-  title: "UFO/UAP Timeline | Project Profound",
+  title: "UFO/UAP Timeline | Profound UFO",
   description:
     "A chronological timeline of major UFO and UAP events — from Roswell (1947) to Congressional hearings (2023). Sightings, abductions, military encounters, and disclosure milestones.",
   openGraph: {
-    title: "UFO/UAP Timeline | Project Profound",
+    title: "UFO/UAP Timeline | Profound UFO",
     description: "Chronological timeline of major UFO/UAP events, sightings, and disclosure milestones.",
     type: "website",
   },
@@ -443,7 +444,7 @@ export default async function TimelinePage() {
             "@type": "CollectionPage",
             name: "UFO/UAP Timeline",
             description: "Chronological timeline of major UFO/UAP events, sightings, and disclosure milestones.",
-            url: "https://projectprofound.org/uap/timeline",
+            url: publicUrl("/uap/timeline"),
             isPartOf: { "@type": "WebSite", name: "Project Profound", url: "https://projectprofound.org" },
             numberOfItems: totalEvents,
           }),

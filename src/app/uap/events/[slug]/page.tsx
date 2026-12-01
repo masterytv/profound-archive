@@ -28,6 +28,7 @@ import {
   findLinkedExperiencers,
   findLinkedChannels,
 } from "@/lib/data/uap-entity-links";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400;
 
@@ -141,9 +142,9 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const event = await getEvent(slug);
-  if (!event) return { title: "Event Not Found | Project Profound" };
+  if (!event) return { title: "Event Not Found | Profound UFO" };
 
-  const title = `${event.name} | UAP Events | Project Profound`;
+  const title = `${event.name} | UAP Events | Profound UFO`;
   const desc = event.description?.slice(0, 155) || `${event.name} - a significant UAP event in the Project Profound archive.`;
 
   return {
@@ -441,7 +442,7 @@ export default async function EventDetailPage({
             location: event.location
               ? { "@type": "Place", name: event.location, address: { "@type": "PostalAddress", addressCountry: event.country } }
               : undefined,
-            url: `https://projectprofound.org/uap/events/${event.slug}`,
+            url: publicUrl(`/uap/events/${event.slug}`),
           }),
         }}
       />

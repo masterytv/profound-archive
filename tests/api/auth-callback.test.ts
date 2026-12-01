@@ -33,6 +33,12 @@ describe('auth callback host derivation', () => {
         expect(loc.protocol).toBe('https:');
     });
 
+    it.each(['profoundufo.com', 'staging.profoundufo.com'])('a login on the UFO site (%s) returns to the UFO site', async (host) => {
+        h.exchange.mockResolvedValue({ data: { session: { user: {} } }, error: null });
+        const res = await call(host);
+        expect(new URL(res.headers.get('location')!).host).toBe(host);
+    });
+
     it('production host stays on production', async () => {
         h.exchange.mockResolvedValue({ data: { session: { user: {} } }, error: null });
         const res = await call('projectprofound.org');

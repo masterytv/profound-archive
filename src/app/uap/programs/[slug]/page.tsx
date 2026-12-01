@@ -60,7 +60,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!result) return { title: 'Program Not Found' };
   const { program } = result;
   return {
-    title: `${program.canonical_name} | UFO/UAP Program | Project Profound`,
+    title: `${program.canonical_name} | UFO/UAP Program | Profound UFO`,
     description: program.description || `${program.canonical_name} — mentioned in ${program.linked_video_ids?.length || 0} UFO/UAP research videos.`,
   };
 }

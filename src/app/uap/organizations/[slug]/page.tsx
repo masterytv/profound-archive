@@ -60,7 +60,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!result) return { title: 'Organization Not Found' };
   const { org } = result;
   return {
-    title: `${org.canonical_name} | UFO/UAP Organization | Project Profound`,
+    title: `${org.canonical_name} | UFO/UAP Organization | Profound UFO`,
     description: org.description || `${org.canonical_name} — referenced in ${org.linked_video_ids?.length || 0} UFO/UAP research videos.`,
   };
 }

@@ -8,7 +8,7 @@ import { InteractiveUniverseSection } from "@/components/uap/InteractiveUniverse
 export const revalidate = 86400; // ISR: once per day
 
 export const metadata: Metadata = {
-  title: "Channel Universe Map — UAP Archive | Project Profound",
+  title: "Channel Universe Map — UAP Archive | Profound UFO",
   description:
     "Interactive visualization mapping all UAP channels by Intelligence Value and Speaker Credibility. See where every channel sits in the research landscape.",
 };

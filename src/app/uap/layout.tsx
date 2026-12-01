@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import { ogImage } from '@/lib/og/metadata';
+import { getSiteConfig } from '@/lib/site/sites';
 
-const title = "UFO & UAP Encounters | Project Profound";
+const site = getSiteConfig();
+const title = "UFO & UAP Encounters | Profound UFO";
 const description =
   "Explore first-person UFO and UAP contact accounts, government disclosure analysis, and investigative research through AI-powered search and analysis.";
 
 export const metadata: Metadata = {
+  // Once the split is live these pages are served from profoundufo.com.
+  ...(site.ufoLive ? { metadataBase: new URL(site.ufoOrigin) } : {}),
   title,
   description,
   ...ogImage('/uap', { title, description }),

@@ -17,6 +17,11 @@ export async function GET(request: Request) {
     'www.projectprofound.org',
     'staging.projectprofound.org',
     'localhost:3000',
+    // UFO site (src/lib/site/sites.ts) — logins work on both sites.
+    'profoundufo.com',
+    'www.profoundufo.com',
+    'staging.profoundufo.com',
+    'ufo.localhost:3000',
   ])
   const forwardedHost =
     request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? ''

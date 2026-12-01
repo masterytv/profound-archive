@@ -8,7 +8,7 @@ import { UapFilterSidebar } from "@/components/uap-explore/UapFilterSidebar";
 import type { UapExploreItem, ExploreFacets } from "@/components/uap-explore/types";
 
 export const metadata = {
-  title: "Explore UFO/UAP Videos | Project Profound",
+  title: "Explore UFO/UAP Videos | Profound UFO",
   description:
     "Browse UFO/UAP encounter accounts and research videos. Filter by entity type, evidence strength, contact depth, and more across 350+ analyzed videos.",
 };
