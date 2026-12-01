@@ -57,6 +57,10 @@ describe('routeRequest on the UFO host', () => {
         expect(route(host, '/blog/some-post')).toEqual({ kind: 'rewrite', pathname: '/uap/blog/some-post' });
     });
 
+    it('has its own About page', () => {
+        expect(route(host, '/about')).toEqual({ kind: 'rewrite', pathname: '/uap/about' });
+    });
+
     it('serves login and account pages inside the UFO site', () => {
         for (const p of ['/login', '/join', '/profile', '/dashboard', '/privacy', '/terms', '/update-password', '/unsubscribe']) {
             expect(route(host, p)).toEqual({ kind: 'rewrite', pathname: `/uap${p}` });
@@ -85,7 +89,7 @@ describe('routeRequest on the UFO host', () => {
         expect(route(host, '/admin/uap', live, '?x=1')).toEqual({
             kind: 'redirect', location: 'https://projectprofound.org/admin/uap?x=1', status: 307,
         });
-        expect(route(host, '/about')).toEqual({ kind: 'redirect', location: 'https://projectprofound.org/about', status: 307 });
+        expect(route(host, '/about/founder')).toEqual({ kind: 'redirect', location: 'https://projectprofound.org/about/founder', status: 307 });
     });
 
     it('sends www to the bare domain', () => {

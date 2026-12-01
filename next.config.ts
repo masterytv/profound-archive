@@ -47,6 +47,20 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async rewrites() {
+    // Browsers request /favicon.ico on their own (src/proxy.ts skips it), so
+    // serve the Profound UFO icon there on the UFO host. Host pattern mirrors
+    // UFO_HOST_PATTERN in src/lib/site/sites.ts; behind App Hosting the public
+    // host arrives in x-forwarded-host, so match either.
+    const ufoHost = "(?:(?:www\\.|staging\\.)?profoundufo\\.com|ufo\\.localhost)(?::\\d+)?";
+    const favicon = "/brand/profound-ufo-favicon.ico";
+    return {
+      beforeFiles: [
+        { source: "/favicon.ico", has: [{ type: "host" as const, value: ufoHost }], destination: favicon },
+        { source: "/favicon.ico", has: [{ type: "header" as const, key: "x-forwarded-host", value: ufoHost }], destination: favicon },
+      ],
+    };
+  },
   async redirects() {
     // These are NDE-site redirects. profoundufo.com has its own /chat,
     // /experiencer, ... (served from /uap by src/proxy.ts), so skip it there.

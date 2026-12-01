@@ -13,8 +13,15 @@ export const metadata: Metadata = {
     ? {
         metadataBase: new URL(site.ufoOrigin),
         // Profound UFO icons (public/brand/), replacing the Project Profound ones.
+        // PNG/ICO first for browsers without SVG favicons (Safari); SVG for the rest.
         icons: {
-          icon: [{ url: '/brand/profound-ufo-icon.svg', type: 'image/svg+xml' }],
+          icon: [
+            { url: '/brand/profound-ufo-favicon.ico', sizes: '16x16 32x32 48x48' },
+            { url: '/brand/profound-ufo-icon-32.png', type: 'image/png', sizes: '32x32' },
+            { url: '/brand/profound-ufo-icon-192.png', type: 'image/png', sizes: '192x192' },
+            { url: '/brand/profound-ufo-icon.svg', type: 'image/svg+xml' },
+          ],
+          shortcut: '/brand/profound-ufo-favicon.ico',
           apple: '/brand/apple-icon.png',
         },
       }

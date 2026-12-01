@@ -143,7 +143,7 @@ export default function SiteFooter({
               <Link href="/terms" className={linkClass}>
                 Terms of Service
               </Link>
-              <Link href={ndeUrl("/about#connect")} className={linkClass}>
+              <Link href="/about#connect" className={linkClass}>
                 Contact
               </Link>
               <a

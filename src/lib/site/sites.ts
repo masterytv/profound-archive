@@ -35,6 +35,7 @@ export const UFO_HOST_PATTERN = '(?:(?:www\\.|staging\\.)?profoundufo\\.com|ufo\
  * folder listing, so adding a new /uap page folder fails CI until it's added.
  */
 export const UFO_SEGMENTS = [
+    'about',
     'blog',
     'channels',
     'chat',
@@ -158,7 +159,9 @@ export function routeRequest(
     if (pathname === '/') return { kind: 'rewrite', pathname: '/uap' };
 
     const first = pathname.split('/')[1];
-    if ((UFO_SEGMENTS as readonly string[]).includes(first)) {
+    // The UFO site has its own /about page; /about/founder etc. are NDE-only.
+    const ndeOnlySubpage = first === 'about' && pathname !== '/about';
+    if ((UFO_SEGMENTS as readonly string[]).includes(first) && !ndeOnlySubpage) {
         return { kind: 'rewrite', pathname: `/uap${pathname}` };
     }
 

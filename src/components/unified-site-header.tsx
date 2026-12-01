@@ -47,7 +47,8 @@ export default function UnifiedSiteHeader({
   const isUapRoute = useIsUapRoute()
   const showNdeMenu = !isUfo
   const showUapMenu = isUfo || !ufoLive
-  // NDE-only pages (about, research, visualize) are absolute links on the UFO site.
+  // NDE-only pages (founder, research, visualize) are absolute links on the UFO
+  // site; About and Methodology have UFO versions (src/app/uap/about, /methodology).
   const ndeUrl = (path: string) => (isUfo ? `${ndeOrigin}${path}` : path)
 
   // ── Auth ──────────────────────────────────────────────────────────────────
@@ -491,7 +492,7 @@ export default function UnifiedSiteHeader({
 
               {/* ── About ── */}
               <div className="relative flex items-center" ref={aboutRef}>
-                <Link href={ndeUrl("/about")} className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/10 transition-all">
+                <Link href={"/about"} className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/10 transition-all">
                   About
                 </Link>
                 <button
@@ -502,10 +503,10 @@ export default function UnifiedSiteHeader({
                 </button>
                 {aboutOpen && (
                   <div className="absolute top-full left-0 mt-1.5 w-52 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200/60 dark:border-slate-700/60 py-2 z-50">
-                    <Link href={ndeUrl("/about#projects")} className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={isUfo ? "/about" : "/about#projects"} className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       Project
                     </Link>
-                    <Link href={ndeUrl("/about#connect")} className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={"/about#connect"} className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       Connect
                     </Link>
                     <Link href={ndeUrl("/about/founder")} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
@@ -513,7 +514,7 @@ export default function UnifiedSiteHeader({
                     </Link>
                     <div className="mx-3 my-1.5 border-t border-slate-200/60 dark:border-slate-700" />
                     <p className="px-4 pb-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Research</p>
-                    <Link href={ndeUrl("/research/methodology")} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={isUfo ? "/uap/methodology" : "/research/methodology"} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       <FlaskConical className="w-3.5 h-3.5 text-violet-500" /> Methodology
                     </Link>
                     <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
@@ -818,7 +819,7 @@ export default function UnifiedSiteHeader({
                     {/* ── About (accordion) ── */}
                     <div>
                       <div className="flex items-center justify-between w-full mb-3">
-                        <Link href={ndeUrl("/about")} className="text-base font-semibold text-slate-900 dark:text-white" onClick={closeMobile}>
+                        <Link href={"/about"} className="text-base font-semibold text-slate-900 dark:text-white" onClick={closeMobile}>
                           About
                         </Link>
                         <button onClick={() => setMobileAboutOpen(!mobileAboutOpen)}>
@@ -827,10 +828,10 @@ export default function UnifiedSiteHeader({
                       </div>
                       {mobileAboutOpen && (
                         <div className="space-y-1 pl-4">
-                          <Link href={ndeUrl("/about#projects")} className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={isUfo ? "/about" : "/about#projects"} className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             Project
                           </Link>
-                          <Link href={ndeUrl("/about#connect")} className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={"/about#connect"} className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             Connect
                           </Link>
                           <Link href={ndeUrl("/about/founder")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
@@ -838,7 +839,7 @@ export default function UnifiedSiteHeader({
                           </Link>
                           <div className="mx-1 my-1 border-t border-dashed border-slate-200 dark:border-white/10" />
                           <p className="pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Research</p>
-                          <Link href={ndeUrl("/research/methodology")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={isUfo ? "/uap/methodology" : "/research/methodology"} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <FlaskConical className="w-4 h-4 text-violet-600" /> Methodology
                           </Link>
                           <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>

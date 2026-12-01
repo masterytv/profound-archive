@@ -12,6 +12,8 @@ const BodySchema = z.object({
   name: z.string().trim().min(1).max(200),
   email: z.string().trim().email().max(320),
   message: z.string().trim().min(1).max(5000),
+  // Which site's About page sent it (src/lib/site/sites.ts). Optional, NDE by default.
+  site: z.enum(["nde", "ufo"]).optional(),
 });
 
 const CONTACT_TO = "tom@projectprofound.org";
@@ -29,7 +31,9 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: "Missing fields" }, { status: 400 });
     }
-    const { name, email, message } = parsed.data;
+    const { name, email, message, site } = parsed.data;
+    const brand = site === "ufo" ? "Profound UFO" : "Project Profound";
+    const via = site === "ufo" ? "profoundufo.com/about#connect" : "projectprofound.org/about#connect";
 
     if (isRateLimited(EMAIL_LIMIT, email.toLowerCase())) {
       return rateLimitResponse(EMAIL_LIMIT.windowMs);
@@ -47,11 +51,11 @@ export async function POST(req: NextRequest) {
       from:     EMAIL_FROM,
       to:       [CONTACT_TO],
       replyTo:  email,
-      subject:  `[Project Profound] Message from ${safeName}`,
+      subject:  `[${brand}] Message from ${safeName}`,
       html: `
         <div style="font-family: Georgia, serif; max-width: 600px; color: #1E293B;">
           <h2 style="font-size: 22px; margin-bottom: 4px;">New message from the website</h2>
-          <p style="color: #64748B; margin-top: 0; font-size: 14px;">via projectprofound.org/about#connect</p>
+          <p style="color: #64748B; margin-top: 0; font-size: 14px;">via ${via}</p>
           <hr style="border-color: #E2E8F0; margin: 20px 0;" />
           <p><strong>Name:</strong> ${safeName}</p>
           <p><strong>Email:</strong> <a href="mailto:${safeEmail}">${safeEmail}</a></p>

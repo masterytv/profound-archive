@@ -13,10 +13,17 @@ applied in `src/proxy.ts`.
 | `profoundufo.com/` | serves `/uap` (rewrite, the URL stays clean) |
 | `profoundufo.com/timeline`, `/video/<id>`, … | serves `/uap/timeline`, … page for page |
 | `profoundufo.com/login`, `/join`, `/profile`, `/dashboard`, `/privacy`, `/terms` | shared pages, re-exported under `src/app/uap/<page>` so they keep the UFO header |
+| `profoundufo.com/about` | the UFO site's own About page (`src/app/uap/about`); `/about/founder` etc. go to projectprofound.org |
+| `profoundufo.com/dashboard` | the signed-in dashboard with **UAP** collections/searches only; projectprofound.org/dashboard shows **NDE** only once live |
+| `profoundufo.com/favicon.ico` | the Profound UFO icon (`next.config.ts` rewrite) |
 | `profoundufo.com/uap/...` (old internal links) | 308 to the clean URL |
 | `profoundufo.com/api/*`, `/auth/*`, files | served as-is (shared) |
 | `profoundufo.com/<NDE page>`, `/admin` | 307 to projectprofound.org |
 | `projectprofound.org/uap/...` | **only when `UFO_SITE_LIVE=true`**: 308 to `profoundufo.com/...` |
+
+Admin stays on projectprofound.org for both sites (`/admin` on the UFO host
+redirects there). Contact messages from the UFO About page arrive tagged
+"[Profound UFO]".
 
 Header and footer pick their site from the route segment (`useSiteId` in
 `src/components/site/use-site.ts`). Once live, projectprofound.org shows only
