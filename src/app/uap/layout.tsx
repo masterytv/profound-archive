@@ -9,7 +9,16 @@ const description =
 
 export const metadata: Metadata = {
   // Once the split is live these pages are served from profoundufo.com.
-  ...(site.ufoLive ? { metadataBase: new URL(site.ufoOrigin) } : {}),
+  ...(site.ufoLive
+    ? {
+        metadataBase: new URL(site.ufoOrigin),
+        // Profound UFO icons (public/brand/), replacing the Project Profound ones.
+        icons: {
+          icon: [{ url: '/brand/profound-ufo-icon.svg', type: 'image/svg+xml' }],
+          apple: '/brand/apple-icon.png',
+        },
+      }
+    : {}),
   title,
   description,
   ...ogImage('/uap', { title, description }),

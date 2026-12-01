@@ -2298,9 +2298,9 @@
     "semantic_hash": ""
   },
   "src/app/uap/layout.tsx": {
-    "mtime": 1796137507.2976403,
-    "seen": 1796137574.817342,
-    "ast_hash": "a343a254c43a00a232a311a7127d89fe",
+    "mtime": 1796138290.949687,
+    "seen": 1796138379.4167972,
+    "ast_hash": "65e0c88af331d956e5f7fba5265a623a",
     "semantic_hash": ""
   },
   "src/app/uap/methodology/contact-depth/page.tsx": {
@@ -6630,9 +6630,9 @@
     "semantic_hash": ""
   },
   "src/components/site/ufo-wordmark.tsx": {
-    "mtime": 1796137271.8826003,
-    "seen": 1796137574.817509,
-    "ast_hash": "1a409fa69040416ec8dec7ec11534e96",
+    "mtime": 1796138286.7871852,
+    "seen": 1796138379.4215972,
+    "ast_hash": "54cb9cf352959f7ea8ce17c534770228",
     "semantic_hash": ""
   },
   "src/components/site/use-site.ts": {
@@ -6669,6 +6669,54 @@
     "mtime": 1796137559.2536435,
     "seen": 1796137574.817852,
     "ast_hash": "47ad5fb22e030a32af824a1ee856004a",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-app-icon.svg": {
+    "mtime": 1796138286.764766,
+    "seen": 1796138379.4322352,
+    "ast_hash": "e20cd26ca45809a20dc10635112e7a8c",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-horizontal-dark.svg": {
+    "mtime": 1796138286.764792,
+    "seen": 1796138379.4322379,
+    "ast_hash": "5fd460e6b3bd547d342a5abf7b79bcb7",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-horizontal.svg": {
+    "mtime": 1796138286.764857,
+    "seen": 1796138379.43224,
+    "ast_hash": "1e00627253d39432b0cf49d07a585af7",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-icon.svg": {
+    "mtime": 1796138286.764877,
+    "seen": 1796138379.432242,
+    "ast_hash": "15cde25ff6a6f4edd38c60d1d89cd230",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-lockup-dark.svg": {
+    "mtime": 1796138286.764911,
+    "seen": 1796138379.4322438,
+    "ast_hash": "23346b02dc791b08fee5a6c058776755",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-lockup.svg": {
+    "mtime": 1796138286.764944,
+    "seen": 1796138379.4322453,
+    "ast_hash": "a3d0a17ad46c601b45343463063a7824",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-mark-dark.svg": {
+    "mtime": 1796138286.7649727,
+    "seen": 1796138379.432247,
+    "ast_hash": "2ef82896637310cd3054645c9da23fdd",
+    "semantic_hash": ""
+  },
+  "public/brand/profound-ufo-mark.svg": {
+    "mtime": 1796138286.764991,
+    "seen": 1796138379.4322495,
+    "ast_hash": "4c47cb3e4031000b618316af4cb80559",
     "semantic_hash": ""
   },
   "package-lock.json": {
