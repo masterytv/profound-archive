@@ -1,7 +1,10 @@
 import type { BlogPostPreview } from "./data";
 import Link from "next/link";
 
-export function LatestResearch({ posts }: { posts: BlogPostPreview[] }) {
+export function LatestResearch({
+  posts,
+  subtitle = "Recent articles across both NDE and UAP research domains",
+}: { posts: BlogPostPreview[]; subtitle?: string }) {
   return (
     <div className="py-16 md:py-20">
       <div className="text-xs font-bold uppercase tracking-widest text-slate-500">
@@ -14,7 +17,7 @@ export function LatestResearch({ posts }: { posts: BlogPostPreview[] }) {
         From the Research Desk
       </h2>
       <p className="text-slate-600 dark:text-slate-400 mt-2">
-        Recent articles across both NDE and UAP research domains
+        {subtitle}
       </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-8">

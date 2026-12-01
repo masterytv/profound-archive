@@ -220,13 +220,16 @@ export async function fetchOverlapHighlights(): Promise<OverlapHighlight[]> {
 
 // ─── Fetch Latest Blog Posts ────────────────────────────────────────────────
 
-export async function fetchLatestPosts(limit = 6): Promise<BlogPostPreview[]> {
+/** Latest published posts; pass a domain ('nde' | 'uap') to keep to one site. */
+export async function fetchLatestPosts(limit = 6, domain?: string): Promise<BlogPostPreview[]> {
   const sb = anonClient();
 
-  const { data } = await sb
+  let query = sb
     .from("blog_posts")
     .select("slug, title, lead_paragraph, category, domain, published_at, read_time_mins")
-    .eq("status", "published")
+    .eq("status", "published");
+  if (domain) query = query.eq("domain", domain);
+  const { data } = await query
     .order("published_at", { ascending: false })
     .limit(limit);
 

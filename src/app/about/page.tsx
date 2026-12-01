@@ -145,13 +145,14 @@ export default function AboutPage() {
         {/* ── Two Domains ── */}
         <section className="py-16 md:py-20 scroll-mt-20">
           <div className="text-center mb-12">
-            <h2 className={sectionHeading} style={fontSerif}>Two Domains Analyzed</h2>
+            <h2 className={sectionHeading} style={fontSerif}>What We Analyze</h2>
             <p className={sectionSub}>
-              We&apos;ve started with two of the most well-documented categories of anomalous experience.
+              We&apos;ve started with near-death experiences, one of the most well-documented categories of
+              anomalous experience. Our UFO and UAP research lives on our sister site, Profound UFO.
             </p>
           </div>
 
-          <div className="grid md:grid-cols-2 gap-6">
+          <div className="grid gap-6 max-w-3xl mx-auto">
             {/* NDE Card */}
             <div className={`${card} border-l-[3px] border-l-violet-500/60`}>
               <div className="flex items-start gap-4 mb-5">
@@ -183,35 +184,6 @@ export default function AboutPage() {
               </Link>
             </div>
 
-            {/* UAP Card */}
-            <div className={`${card} border-l-[3px] border-l-emerald-500/60`}>
-              <div className="flex items-start gap-4 mb-5">
-                <div className="w-12 h-12 rounded-xl bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center shrink-0">
-                  <Telescope className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100" style={fontSerif}>
-                    UFO/UAP Contact Encounters
-                  </h3>
-                  <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400">
-                    2,000+ videos analyzed
-                  </span>
-                </div>
-              </div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed mb-4">
-                First-person accounts and research discussions about unidentified anomalous phenomena,
-                analyzed across <strong>22 research dimensions</strong> — including evidence strength,
-                contact depth taxonomy, entity classification, and phenomenological effects.
-              </p>
-              <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed mb-5">
-                Our UAP section includes intelligence dashboards, person/event/organization directories,
-                program profiles, channel engagement analytics, and a dedicated AI research assistant
-                trained on the full corpus.
-              </p>
-              <Link href="/uap" className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors">
-                Explore UAP Research <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
           </div>
 
           {/* Cross-Domain Discovery */}
