@@ -23,7 +23,14 @@ export async function proxy(request: NextRequest) {
             : route.location;
         return NextResponse.redirect(location, route.status);
     }
-    const rewriteUrl = route.kind === "rewrite" ? new URL(route.pathname + request.nextUrl.search, request.url) : null;
+    // Clone nextUrl (Next's documented pattern for host-based rewrites) so the
+    // rewrite is always recognised as internal to this server.
+    let rewriteUrl: URL | null = null;
+    if (route.kind === "rewrite") {
+        const url = request.nextUrl.clone();
+        url.pathname = route.pathname;
+        rewriteUrl = url;
+    }
     const passOn = () =>
         rewriteUrl ? NextResponse.rewrite(rewriteUrl, { request }) : NextResponse.next({ request });
 
