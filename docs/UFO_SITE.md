@@ -58,9 +58,8 @@ and open `http://ufo.localhost:3000` (browsers resolve `*.localhost` to your own
    now serves the UFO pages, and projectprofound.org is unchanged.
 3. Set `UFO_SITE_LIVE` to `"true"` in `apphosting.yaml` (its own small PR to
    `main`). Once it rolls out, the redirects and the split header/footer go live.
-4. Purge Cloudflare's cache for projectprofound.org (or at least `/uap/*`).
-   The cache rule in `docs/CLOUDFLARE_CACHE_RULE.md` keeps `/uap/` pages for up
-   to 2 hours.
+4. If projectprofound.org is proxied through Cloudflare with any page caching,
+   purge `/uap/*` so cached copies don't outlive the redirects.
 5. Google Search Console: add the profoundufo.com property and submit
    `https://profoundufo.com/sitemap.xml`. Optionally, use "Change of address" for
    the moved section.
@@ -71,6 +70,5 @@ and open `http://ufo.localhost:3000` (browsers resolve `*.localhost` to your own
   to the clean URL, but each one costs a redirect hop. Sweep them to clean paths
   when convenient.
 - The final logo replaces the text placeholder in `src/components/site/ufo-wordmark.tsx`.
-- profoundufo.com is DNS-only, so it isn't behind Cloudflare's cache. To cache
-  it, switch it to orange-cloud and add a cache rule like the one for
-  projectprofound.org.
+- profoundufo.com is DNS-only (grey cloud), so Cloudflare doesn't cache or
+  proxy it.
