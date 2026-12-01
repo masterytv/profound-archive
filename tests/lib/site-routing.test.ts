@@ -57,6 +57,12 @@ describe('routeRequest on the UFO host', () => {
         expect(route(host, '/blog/some-post')).toEqual({ kind: 'rewrite', pathname: '/uap/blog/some-post' });
     });
 
+    it('handles UFO question links itself (they redirect to the answering article)', () => {
+        expect(route(host, '/questions/connection-between-uap-and-nde')).toEqual({
+            kind: 'rewrite', pathname: '/uap/questions/connection-between-uap-and-nde',
+        });
+    });
+
     it('has its own About page', () => {
         expect(route(host, '/about')).toEqual({ kind: 'rewrite', pathname: '/uap/about' });
     });

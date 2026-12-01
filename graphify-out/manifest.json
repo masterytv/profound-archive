@@ -2202,9 +2202,9 @@
     "semantic_hash": "38eebcea7ceed4b1b261593042502466"
   },
   "src/app/uap/blog/[slug]/page.tsx": {
-    "mtime": 1796145010.5354958,
-    "seen": 1796145027.469361,
-    "ast_hash": "38aaf04602ef1c628ed3429528e72606",
+    "mtime": 1796147353.9204574,
+    "seen": 1796147427.197479,
+    "ast_hash": "64176862d6bfacc07551026afb993ffb",
     "semantic_hash": ""
   },
   "src/app/uap/blog/page.tsx": {
@@ -6354,9 +6354,9 @@
     "semantic_hash": ""
   },
   ".github/workflows/nde-of-the-week.yml": {
-    "mtime": 1796123965.9948719,
-    "seen": 1796137574.816624,
-    "ast_hash": "3b4bbe8d6292f84fcffee03f19f0c911",
+    "mtime": 1796145828.2755444,
+    "seen": 1796147427.1801496,
+    "ast_hash": "9500941270fcb75eb710396364f1cf9f",
     "semantic_hash": ""
   },
   "scripts/book-tally/codebook/codebook-v1.json": {
@@ -6648,21 +6648,21 @@
     "semantic_hash": ""
   },
   "src/lib/site/sites.ts": {
-    "mtime": 1796145010.5434957,
-    "seen": 1796145027.4791625,
-    "ast_hash": "1d568a7905606d2d0ed71229d9687d10",
+    "mtime": 1796147365.2398317,
+    "seen": 1796147427.214276,
+    "ast_hash": "a0f8dd4d0ef251e187cc8f3801a39d6d",
     "semantic_hash": ""
   },
   "tests/lib/site-routing.test.ts": {
-    "mtime": 1796139187.244224,
-    "seen": 1796139279.1208315,
-    "ast_hash": "b7f693376a39f655f4a826d252f13eb1",
+    "mtime": 1796147365.2406735,
+    "seen": 1796147427.2157595,
+    "ast_hash": "61d606aeaba5c4a74cfe7491940473f6",
     "semantic_hash": ""
   },
   "docs/UFO_SITE.md": {
-    "mtime": 1796139241.9914837,
-    "seen": 1796139279.1218565,
-    "ast_hash": "e6703af11627ea64f03545cd80837ea9",
+    "mtime": 1796145807.3778725,
+    "seen": 1796147427.2168765,
+    "ast_hash": "3660d7c3bc8b2b9177e955171da5e0cc",
     "semantic_hash": ""
   },
   "public/brand/profound-ufo-app-icon.svg": {
@@ -6738,9 +6738,33 @@
     "semantic_hash": ""
   },
   "tests/lib/ufo-clean-links.test.ts": {
-    "mtime": 1796144921.8034904,
-    "seen": 1796145027.4803748,
-    "ast_hash": "ad54c2d328814564a102333e9d2b3628",
+    "mtime": 1796147365.2410815,
+    "seen": 1796147427.2157888,
+    "ast_hash": "145aa57e034b2ee97fc90158dd8cc911",
+    "semantic_hash": ""
+  },
+  "src/app/uap/questions/[slug]/page.tsx": {
+    "mtime": 1796147365.2248707,
+    "seen": 1796147427.198728,
+    "ast_hash": "252f3a57073536f599fd18ed0f38b25c",
+    "semantic_hash": ""
+  },
+  "src/app/uap/questions/page.tsx": {
+    "mtime": 1796147365.2263575,
+    "seen": 1796147427.1987317,
+    "ast_hash": "06a70bf5612be98b29c62878f951c4a1",
+    "semantic_hash": ""
+  },
+  "src/lib/site/ufo-questions.ts": {
+    "mtime": 1796147337.237231,
+    "seen": 1796147427.2142842,
+    "ast_hash": "d0727f20f94f5c76e976a8d2e8bdcdb7",
+    "semantic_hash": ""
+  },
+  "tests/lib/ufo-questions.test.ts": {
+    "mtime": 1796147381.9892337,
+    "seen": 1796147427.2157922,
+    "ast_hash": "b3cd3e63ed884cccbe1db7f2603f41b5",
     "semantic_hash": ""
   },
   "package-lock.json": {

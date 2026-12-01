@@ -46,6 +46,12 @@ describe('cleanUapLinks (UFO blog markdown)', () => {
         expect(cleanUapLinks('[c](/uap?x=1) [d](/uap#top)')).toBe('[c](/?x=1) [d](/#top)');
     });
 
+    it('sends question links to their answers when known', () => {
+        const md = '[q](/uap/questions/abc) [u](/uap/questions/unknown) [v](/uap/video/x)';
+        expect(cleanUapLinks(md, { abc: '/blog/answer-post' }))
+            .toBe('[q](/blog/answer-post) [u](/questions/unknown) [v](/video/x)');
+    });
+
     it('leaves other links alone', () => {
         const md = '[x](/uapx) [y](/api/uap/chat) [z](https://example.com/uap/a) /uap/plain-text';
         expect(cleanUapLinks(md)).toBe(md);
