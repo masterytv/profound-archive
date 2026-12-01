@@ -9,6 +9,7 @@ import { Calendar, MapPin, Play, Users, ChevronRight, Globe, ArrowDownWideNarrow
 import { UapDirectorySearch } from "@/components/uap/UapDirectorySearch";
 import { UapPagination } from "@/components/uap/UapPagination";
 import { Suspense } from "react";
+import { publicUrl } from "@/lib/site/sites";
 
 const PAGE_SIZE = 48;
 
@@ -19,9 +20,9 @@ function buildClient() {
 }
 
 export const metadata: Metadata = {
-  title: "UFO/UAP Events | Project Profound",
+  title: "UFO/UAP Events | Profound UFO",
   description: "A curated index of significant UFO and UAP events, sightings, and disclosure milestones — cross-referenced with video testimonies and experiencer profiles.",
-  openGraph: { title: "UFO/UAP Events | Project Profound", description: "Curated UFO/UAP events cross-referenced with video testimonies and experiencer profiles.", type: "website" },
+  openGraph: { title: "UFO/UAP Events | Profound UFO", description: "Curated UFO/UAP events cross-referenced with video testimonies and experiencer profiles.", type: "website" },
 };
 
 interface UapEvent {
@@ -233,7 +234,7 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd({
         "@context": "https://schema.org", "@type": "CollectionPage",
         name: "Significant UFO & UAP Events", description: "Curated index of major UFO/UAP events cross-referenced with video testimonies",
-        url: "https://projectprofound.org/uap/events", numberOfItems: events.length,
+        url: publicUrl("/uap/events"), numberOfItems: events.length,
       }) }} />
     </main>
   );

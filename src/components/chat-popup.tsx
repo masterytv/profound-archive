@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from "react"
 import { usePathname } from "next/navigation"
+import { useIsUapRoute } from "@/components/site/use-site"
 import { Send, X, Loader2, MessageCircle, Bot, ThumbsUp, ThumbsDown } from "lucide-react"
 
 type Message = {
@@ -131,7 +132,13 @@ const DOMAIN_CONFIG = {
 type DomainKey = keyof typeof DOMAIN_CONFIG
 
 export default function ChatPopup() {
-    const pathname = usePathname()
+    const browserPath = usePathname()
+    // On profoundufo.com the URL has no /uap prefix (src/proxy.ts rewrites it
+    // on), so map back to the app route path the rules below are written for.
+    const isUapRoute = useIsUapRoute()
+    const pathname = isUapRoute && !browserPath.startsWith("/uap")
+        ? `/uap${browserPath === "/" ? "" : browserPath}`
+        : browserPath
     const [isOpen, setIsOpen] = useState(false)
     const [messages, setMessages] = useState<Message[]>([])
     const [input, setInput] = useState("")

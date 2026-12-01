@@ -17,13 +17,14 @@ import {
   BarChart3,
   CheckCircle,
 } from "lucide-react";
+import { publicUrl } from "@/lib/site/sites";
 
 export const metadata: Metadata = {
-  title: "UFO/UAP Research Methodology | Project Profound",
+  title: "UFO/UAP Research Methodology | Profound UFO",
   description:
     "Our rigorous, transparent methodology for analyzing UFO and UAP encounter testimonies — including AI-assisted phenomenological extraction, the UAP-CET Triad, Hynek & Vallée classification, and credibility scoring.",
   openGraph: {
-    title: "UFO/UAP Research Methodology | Project Profound",
+    title: "UFO/UAP Research Methodology | Profound UFO",
     description:
       "Transparent methodology for analyzing 5,000+ UFO/UAP encounter testimonies using AI-assisted phenomenological extraction and standardized scoring scales.",
   },
@@ -462,7 +463,7 @@ export default function MethodologyPage() {
             "@type": "WebPage",
             name: "UFO/UAP Research Methodology",
             description: "Rigorous, transparent methodology for analyzing UFO and UAP encounter testimonies using AI-assisted phenomenological extraction and standardized scoring scales.",
-            url: "https://projectprofound.org/uap/methodology",
+            url: publicUrl("/uap/methodology"),
             isPartOf: { "@type": "WebSite", name: "Project Profound", url: "https://projectprofound.org" },
             about: [
               { "@type": "Thing", name: "UFO/UAP Analysis" },

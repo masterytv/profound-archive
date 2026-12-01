@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useIsUapRoute } from '@/components/site/use-site';
 import { Feather, X } from 'lucide-react';
 
 /**
@@ -41,12 +42,15 @@ function subscribe(onChange: () => void) {
     };
 }
 
-export default function ShareBanner() {
+export default function ShareBanner({ hideOnUfoSite = false }: { hideOnUfoSite?: boolean } = {}) {
     const pathname = usePathname() ?? '';
+    // Share Your Experience is an NDE-site feature; profoundufo.com (the /uap
+    // route tree) doesn't show it once the site split is live.
+    const isUapRoute = useIsUapRoute();
     // On the server (and first paint) it is hidden, so a dismissed banner never flashes.
     const visible = useSyncExternalStore(subscribe, readState, () => 'hide') === 'show';
 
-    if (!visible || !shouldShowShareBanner(pathname)) return null;
+    if (!visible || (hideOnUfoSite && isUapRoute) || !shouldShowShareBanner(pathname)) return null;
 
     function dismiss() {
         try {

@@ -114,3 +114,33 @@ describe('proxy — /admin gating (current behavior)', () => {
         expect(res.status).toBe(200);
     });
 });
+
+describe('proxy — two sites (src/lib/site/sites.ts)', () => {
+    it('rewrites a clean profoundufo.com URL onto the /uap route tree', async () => {
+        h.getUser.mockResolvedValue({ data: { user: null } });
+        const res = await proxy(req('/timeline', { 'x-forwarded-host': 'profoundufo.com' }));
+        expect(res.headers.get('x-middleware-rewrite')).toContain('/uap/timeline');
+        expect(res.headers.get('location')).toBeNull();
+    });
+
+    it('redirects an old /uap link on profoundufo.com to the clean URL on the public host', async () => {
+        const res = await proxy(req('/uap/events?x=1', { 'x-forwarded-host': 'profoundufo.com', 'x-forwarded-proto': 'https' }));
+        expect(res.status).toBe(308);
+        expect(res.headers.get('location')).toBe('https://profoundufo.com/events?x=1');
+    });
+
+    it('sends /admin on profoundufo.com to projectprofound.org without touching Supabase', async () => {
+        const res = await proxy(req('/admin', { 'x-forwarded-host': 'profoundufo.com' }));
+        expect(res.status).toBe(307);
+        expect(new URL(res.headers.get('location')!).host).toBe('projectprofound.org');
+        expect(h.getUser).not.toHaveBeenCalled();
+    });
+
+    it('leaves projectprofound.org/uap alone while UFO_SITE_LIVE is off', async () => {
+        h.getUser.mockResolvedValue({ data: { user: null } });
+        const res = await proxy(req('/uap/timeline', { 'x-forwarded-host': 'projectprofound.org' }));
+        expect(res.status).toBe(200);
+        expect(res.headers.get('location')).toBeNull();
+        expect(res.headers.get('x-middleware-rewrite')).toBeNull();
+    });
+});

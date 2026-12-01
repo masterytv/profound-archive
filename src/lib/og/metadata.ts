@@ -13,7 +13,7 @@
  *   };
  */
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://projectprofound.org';
+import { getSiteConfig, isUapPath, publicUrl } from '@/lib/site/sites';
 
 /**
  * Returns openGraph + twitter metadata with the image pointing to the API route.
@@ -27,13 +27,17 @@ export function ogImage(
     type?: string;
   }
 ) {
-  const imageUrl = `${BASE_URL}/api/og/page?path=${encodeURIComponent(pagePath)}`;
+  // /uap pages belong to profoundufo.com once the site split is live
+  // (src/lib/site/sites.ts); the OG image API is served on both hosts.
+  const cfg = getSiteConfig();
+  const origin = cfg.ufoLive && isUapPath(pagePath) ? cfg.ufoOrigin : cfg.ndeOrigin;
+  const imageUrl = `${origin}/api/og/page?path=${encodeURIComponent(pagePath)}`;
   const title = options?.title;
   const description = options?.description;
 
   return {
     openGraph: {
-      url: `${BASE_URL}${pagePath === '/' ? '' : pagePath}`,
+      url: publicUrl(pagePath, cfg),
       type: options?.type || 'website',
       ...(title ? { title } : {}),
       ...(description ? { description } : {}),

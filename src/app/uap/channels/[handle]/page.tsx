@@ -399,9 +399,9 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { handle } = await params;
   const channel = await getChannel(handle);
-  if (!channel) return { title: "Channel Not Found | Project Profound" };
+  if (!channel) return { title: "Channel Not Found | Profound UFO" };
 
-  const title = `${channel.channel_name} — UFO/UAP Channel | Project Profound`;
+  const title = `${channel.channel_name} — UFO/UAP Channel | Profound UFO`;
   const description =
     channel.description?.slice(0, 160) ??
     `Browse ${channel.channel_name}'s UFO/UAP content on Project Profound.`;

@@ -9,13 +9,14 @@ import { serializeJsonLd } from '@/lib/json-ld';
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Layers, ArrowLeft, AlertTriangle } from "lucide-react";
+import { publicUrl } from "@/lib/site/sites";
 
 export const metadata: Metadata = {
-  title: "Contact Depth Scale (CDS) | UFO/UAP Methodology | Project Profound",
+  title: "Contact Depth Scale (CDS) | UFO/UAP Methodology | Profound UFO",
   description:
     "The UAP Contact Depth Scale measures the phenomenological depth of UAP contact experiences across 16 items in 4 categories (Observation, Entity Interaction, Consciousness Alteration, Transcendent Elements) each scored 0–2 for a total range of 0–32.",
   openGraph: {
-    title: "UAP Contact Depth Scale (CDS) | Project Profound",
+    title: "UAP Contact Depth Scale (CDS) | Profound UFO",
     description:
       "16-item rubric measuring phenomenological depth of UAP contact. Score range 0–32. Parallel to the Greyson NDE Scale.",
   },
@@ -243,7 +244,7 @@ export default function ContactDepthPage() {
             "@type": "WebPage",
             name: "UAP Contact Depth Scale (CDS)",
             description: "16-item rubric measuring phenomenological depth of UAP contact experiences. Score range 0–32.",
-            url: "https://projectprofound.org/uap/methodology/contact-depth",
+            url: publicUrl("/uap/methodology/contact-depth"),
             isPartOf: { "@type": "WebSite", name: "Project Profound", url: "https://projectprofound.org" },
           }),
         }}

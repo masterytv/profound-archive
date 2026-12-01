@@ -16,11 +16,11 @@ import { Suspense } from 'react';
 const PAGE_SIZE = 48;
 
 export const metadata: Metadata = {
-  title: 'Persons of Interest | UFO/UAP Research | Project Profound',
+  title: 'Persons of Interest | UFO/UAP Research | Profound UFO',
   description:
     'Browse key figures in UFO/UAP research — whistleblowers, military officials, scientists, and experiencers extracted from analyzed video testimony.',
   openGraph: {
-    title: 'UFO/UAP Persons of Interest | Project Profound',
+    title: 'UFO/UAP Persons of Interest | Profound UFO',
     description: 'Key figures in UFO/UAP research extracted from analyzed video testimony.',
     type: 'website',
   },

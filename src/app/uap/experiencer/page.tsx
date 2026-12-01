@@ -6,17 +6,18 @@ import { UapExperiencerCard, type UapExperiencerProfile } from "@/components/uap
 import { UapExperiencerSearch } from "@/components/uap/UapExperiencerSearch";
 import { Suspense } from "react";
 import { getContacteeList } from "@/lib/data/uap-contactee";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400;
 
 // ─── SEO ────────────────────────────────────────────────────────────────────
 
 export const metadata: Metadata = {
-  title: "UFO/UAP Contact Experiencers | Project Profound",
+  title: "UFO/UAP Contact Experiencers | Profound UFO",
   description:
     "Explore profiles of UFO/UAP contact experiencers — first-person accounts of encounters with unidentified aerial phenomena, analyzed with the UAP Contact Triad.",
   openGraph: {
-    title: "UFO/UAP Contact Experiencers | Project Profound",
+    title: "UFO/UAP Contact Experiencers | Profound UFO",
     description:
       "Explore profiles of UFO/UAP contact experiencers — scored with the UAP Contact Experience Triad.",
     type: "website",
@@ -135,7 +136,7 @@ export default async function UapExperiencerPage({
     "@type": "CollectionPage",
     name: "UFO/UAP Contact Experiencers",
     description: "Profiles of UFO/UAP contact experiencers analyzed by Project Profound",
-    url: "https://projectprofound.org/uap/experiencer",
+    url: publicUrl("/uap/experiencer"),
     numberOfItems: effectiveTotalCount,
   };
 

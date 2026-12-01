@@ -9,13 +9,14 @@ import { serializeJsonLd } from '@/lib/json-ld';
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Shield, ArrowLeft, AlertTriangle } from "lucide-react";
+import { publicUrl } from "@/lib/site/sites";
 
 export const metadata: Metadata = {
-  title: "Evidence Strength Scale (ESS) | UFO/UAP Methodology | Project Profound",
+  title: "Evidence Strength Scale (ESS) | UFO/UAP Methodology | Profound UFO",
   description:
     "The UAP Evidence Strength Scale evaluates encounter claims across 7 criteria (witness credibility, perceptual clarity, specificity, corroboration, unpredictability, physical effects, temporal precedence) each scored 1–4 for a total range of 7–28.",
   openGraph: {
-    title: "UAP Evidence Strength Scale (ESS) | Project Profound",
+    title: "UAP Evidence Strength Scale (ESS) | Profound UFO",
     description:
       "7-criterion rubric for evaluating evidential strength of UAP encounter claims. Score range 7–28.",
   },
@@ -263,7 +264,7 @@ export default function EvidenceStrengthPage() {
             "@type": "WebPage",
             name: "UAP Evidence Strength Scale (ESS)",
             description: "7-criterion rubric evaluating evidential strength of UAP encounter claims. Score range 7–28.",
-            url: "https://projectprofound.org/uap/methodology/evidence-strength",
+            url: publicUrl("/uap/methodology/evidence-strength"),
             isPartOf: { "@type": "WebSite", name: "Project Profound", url: "https://projectprofound.org" },
           }),
         }}

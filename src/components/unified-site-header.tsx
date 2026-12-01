@@ -24,16 +24,33 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { useSiteId, useIsUapRoute } from "@/components/site/use-site"
+import UfoWordmark from "@/components/site/ufo-wordmark"
 import logoNewDark from "../../public/logo-new-dark.png"
 import logoNewLight from "../../public/logo-new-light.png"
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * UnifiedSiteHeader
- * A single header that always shows BOTH NDE and UAP mega menus, regardless
- * of the current route. No domain branching — both verticals are top-level.
+ * Before the site split (UFO_SITE_LIVE) it shows BOTH NDE and UAP mega menus
+ * everywhere. Once live, projectprofound.org shows only the NDE menu and
+ * profoundufo.com (the /uap route tree) only the UFO menu; links to pages
+ * that live on the other site become absolute (see src/lib/site/sites.ts).
  * ───────────────────────────────────────────────────────────────────────────── */
 
-export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabled?: boolean } = {}) {
+export default function UnifiedSiteHeader({
+  shareEnabled = false,
+  ufoLive = false,
+  ndeOrigin = "",
+}: { shareEnabled?: boolean; ufoLive?: boolean; ndeOrigin?: string } = {}) {
+  // ── Which site (NDE = projectprofound.org, UFO = profoundufo.com) ─────────
+  const isUfo = useSiteId(ufoLive) === "ufo"
+  const isUapRoute = useIsUapRoute()
+  const showNdeMenu = !isUfo
+  const showUapMenu = isUfo || !ufoLive
+  // NDE-only pages (founder, research, visualize) are absolute links on the UFO
+  // site; About and Methodology have UFO versions (src/app/uap/about, /methodology).
+  const ndeUrl = (path: string) => (isUfo ? `${ndeOrigin}${path}` : path)
+
   // ── Auth ──────────────────────────────────────────────────────────────────
   const [user, setUser] = useState<User | null>(null)
   const [userRole, setUserRole] = useState<string | null>(null)
@@ -106,7 +123,7 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
   const aboutRef = useRef<HTMLDivElement>(null)
 
   // Auto-detect newsletter domain from current path
-  const newsletterDomain: NewsletterDomain = pathname.startsWith("/uap") ? "uap" : "nde"
+  const newsletterDomain: NewsletterDomain = isUapRoute ? "uap" : "nde"
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -142,10 +159,16 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
 
             {/* ─── Logo ─── */}
             <Link href="/" className="flex items-center gap-2.5 group">
-              <Image src={logoNewDark} alt="Project Profound logo"
-                width={180} height={42} className="h-8 w-auto dark:hidden" priority />
-              <Image src={logoNewLight} alt="Project Profound logo"
-                width={180} height={42} className="h-8 w-auto hidden dark:block" priority />
+              {isUfo ? (
+                <UfoWordmark className="h-8" />
+              ) : (
+                <>
+                  <Image src={logoNewDark} alt="Project Profound logo"
+                    width={180} height={42} className="h-8 w-auto dark:hidden" priority />
+                  <Image src={logoNewLight} alt="Project Profound logo"
+                    width={180} height={42} className="h-8 w-auto hidden dark:block" priority />
+                </>
+              )}
               <span className="self-start mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold tracking-widest uppercase bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-600/60 leading-none">
                 BETA
               </span>
@@ -155,6 +178,7 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
             <div className="hidden md:flex items-center gap-1">
 
               {/* ── Explore NDE ── */}
+              {showNdeMenu && (<>
               <div className="relative" ref={ndeRef}>
                 <button
                   onClick={() => { setNdeOpen(!ndeOpen); setUapOpen(false); setAboutOpen(false) }}
@@ -284,14 +308,14 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                             <div className={megaSub}>Articles & insights</div>
                           </div>
                         </Link>
-                        <Link href="/research/cross-domain" className={megaLink} onClick={() => setNdeOpen(false)}>
+                        <Link href={ndeUrl("/research/cross-domain")} className={megaLink} onClick={() => setNdeOpen(false)}>
                           <Link2 className="w-4 h-4 text-violet-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Cross-Domain</div>
                             <div className={megaSub}>NDE ↔ UAP links</div>
                           </div>
                         </Link>
-                        <Link href="/visualize" className={megaLink} onClick={() => setNdeOpen(false)}>
+                        <Link href={ndeUrl("/visualize")} className={megaLink} onClick={() => setNdeOpen(false)}>
                           <Layers className="w-4 h-4 text-purple-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Visualizations Home</div>
@@ -305,7 +329,10 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                 )}
               </div>
 
+              </>)}
+
               {/* ── Explore UFO & UAP ── */}
+              {showUapMenu && (<>
               <div className="relative" ref={uapRef}>
                 <button
                   onClick={() => { setUapOpen(!uapOpen); setNdeOpen(false); setAboutOpen(false) }}
@@ -429,14 +456,14 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                             <div className={megaSub}>Articles & insights</div>
                           </div>
                         </Link>
-                        <Link href="/research/cross-domain" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ndeUrl("/research/cross-domain")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Link2 className="w-4 h-4 text-violet-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Cross-Domain</div>
                             <div className={megaSub}>NDE ↔ UAP links</div>
                           </div>
                         </Link>
-                        <Link href="/visualize" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ndeUrl("/visualize")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Layers className="w-4 h-4 text-purple-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Visualizations Home</div>
@@ -449,8 +476,10 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                 )}
               </div>
 
+              </>)}
+
               {/* ── Share Your Experience (replaced the Visualize menu; Visualizations Home is now in each Explore menu) ── */}
-              {shareEnabled && (
+              {shareEnabled && !isUfo && (
                 <Link
                   href="/share"
                   className={`${navBtn} whitespace-nowrap ${pathname?.startsWith("/share") ? "text-amber-800 dark:text-amber-300" : ""}`}
@@ -463,7 +492,7 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
 
               {/* ── About ── */}
               <div className="relative flex items-center" ref={aboutRef}>
-                <Link href="/about" className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/10 transition-all">
+                <Link href={"/about"} className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/10 transition-all">
                   About
                 </Link>
                 <button
@@ -474,24 +503,24 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                 </button>
                 {aboutOpen && (
                   <div className="absolute top-full left-0 mt-1.5 w-52 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200/60 dark:border-slate-700/60 py-2 z-50">
-                    <Link href="/about#projects" className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={isUfo ? "/about" : "/about#projects"} className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       Project
                     </Link>
-                    <Link href="/about#connect" className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={"/about#connect"} className="block px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       Connect
                     </Link>
-                    <Link href="/about/founder" className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={ndeUrl("/about/founder")} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       <UserIcon className="w-3.5 h-3.5 text-violet-500" /> Founder
                     </Link>
                     <div className="mx-3 my-1.5 border-t border-slate-200/60 dark:border-slate-700" />
                     <p className="px-4 pb-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Research</p>
-                    <Link href="/research/methodology" className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={isUfo ? "/uap/methodology" : "/research/methodology"} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       <FlaskConical className="w-3.5 h-3.5 text-violet-500" /> Methodology
                     </Link>
-                    <Link href="/research/cross-domain" className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       <Link2 className="w-3.5 h-3.5 text-violet-500" /> Cross-Domain
                     </Link>
-                    <Link href="/research/stats" className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
+                    <Link href={ndeUrl("/research/stats")} className="flex items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors" onClick={() => setAboutOpen(false)}>
                       <BarChart3 className="w-3.5 h-3.5 text-violet-500" /> Archive Stats
                     </Link>
                   </div>
@@ -581,10 +610,16 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                   {/* Sheet Header */}
                   <div className="flex items-center justify-between p-4 border-b border-slate-100 dark:border-slate-700">
                     <div className="flex items-center gap-2">
-                      <Image src={logoNewDark} alt="Project Profound logo"
-                        width={140} height={33} className="h-7 w-auto dark:hidden" />
-                      <Image src={logoNewLight} alt="Project Profound logo"
-                        width={140} height={33} className="h-7 w-auto hidden dark:block" />
+                      {isUfo ? (
+                        <UfoWordmark className="h-7" />
+                      ) : (
+                        <>
+                          <Image src={logoNewDark} alt="Project Profound logo"
+                            width={140} height={33} className="h-7 w-auto dark:hidden" />
+                          <Image src={logoNewLight} alt="Project Profound logo"
+                            width={140} height={33} className="h-7 w-auto hidden dark:block" />
+                        </>
+                      )}
                       <span className="self-start mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold tracking-widest uppercase bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-600/60 leading-none">
                         BETA
                       </span>
@@ -625,6 +660,7 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                     )}
 
                     {/* ── Explore NDE (accordion) ── */}
+                    {showNdeMenu && (<>
                     <div>
                       <button
                         onClick={() => setMobileNdeOpen(!mobileNdeOpen)}
@@ -681,10 +717,10 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                           <Link href="/blog" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <BookOpen className="w-4 h-4 text-amber-600" /> NDE Blog
                           </Link>
-                          <Link href="/research/cross-domain" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Link2 className="w-4 h-4 text-violet-600" /> Cross-Domain
                           </Link>
-                          <Link href="/visualize" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/visualize")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Layers className="w-4 h-4 text-purple-600" /> Visualizations Home
                           </Link>
 
@@ -692,7 +728,10 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                       )}
                     </div>
 
+                    </>)}
+
                     {/* ── Explore UFO & UAP (accordion) ── */}
+                    {showUapMenu && (<>
                     <div>
                       <button
                         onClick={() => setMobileUapOpen(!mobileUapOpen)}
@@ -757,18 +796,20 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                           <Link href="/uap/blog" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <BookOpen className="w-4 h-4 text-amber-600" /> UFO/UAP Blog
                           </Link>
-                          <Link href="/research/cross-domain" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Link2 className="w-4 h-4 text-violet-600" /> Cross-Domain
                           </Link>
-                          <Link href="/visualize" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/visualize")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Layers className="w-4 h-4 text-purple-600" /> Visualizations Home
                           </Link>
                         </div>
                       )}
                     </div>
 
+                    </>)}
+
                     {/* ── Share Your Experience ── */}
-                    {shareEnabled && (
+                    {shareEnabled && !isUfo && (
                       <Link href="/share" className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white" onClick={closeMobile}>
                         <Feather className="w-4 h-4 text-amber-600" />
                         Share Your Experience
@@ -778,7 +819,7 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                     {/* ── About (accordion) ── */}
                     <div>
                       <div className="flex items-center justify-between w-full mb-3">
-                        <Link href="/about" className="text-base font-semibold text-slate-900 dark:text-white" onClick={closeMobile}>
+                        <Link href={"/about"} className="text-base font-semibold text-slate-900 dark:text-white" onClick={closeMobile}>
                           About
                         </Link>
                         <button onClick={() => setMobileAboutOpen(!mobileAboutOpen)}>
@@ -787,24 +828,24 @@ export default function UnifiedSiteHeader({ shareEnabled = false }: { shareEnabl
                       </div>
                       {mobileAboutOpen && (
                         <div className="space-y-1 pl-4">
-                          <Link href="/about#projects" className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={isUfo ? "/about" : "/about#projects"} className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             Project
                           </Link>
-                          <Link href="/about#connect" className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={"/about#connect"} className="block py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             Connect
                           </Link>
-                          <Link href="/about/founder" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/about/founder")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <UserIcon className="w-4 h-4 text-violet-600" /> Founder
                           </Link>
                           <div className="mx-1 my-1 border-t border-dashed border-slate-200 dark:border-white/10" />
                           <p className="pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Research</p>
-                          <Link href="/research/methodology" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={isUfo ? "/uap/methodology" : "/research/methodology"} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <FlaskConical className="w-4 h-4 text-violet-600" /> Methodology
                           </Link>
-                          <Link href="/research/cross-domain" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Link2 className="w-4 h-4 text-violet-600" /> Cross-Domain
                           </Link>
-                          <Link href="/research/stats" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ndeUrl("/research/stats")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <BarChart3 className="w-4 h-4 text-violet-600" /> Archive Stats
                           </Link>
                         </div>

@@ -4,9 +4,25 @@ import Link from "next/link";
 import Image from "next/image";
 import logoNewDark from "../../public/logo-new-dark.png";
 import logoNewLight from "../../public/logo-new-light.png";
+import { useSiteId } from "@/components/site/use-site";
+import UfoWordmark from "@/components/site/ufo-wordmark";
 
-export default function SiteFooter() {
+/**
+ * Site footer. Before the site split (UFO_SITE_LIVE) it links both verticals.
+ * Once live, projectprofound.org lists NDE links and profoundufo.com UFO links,
+ * and each points to the other as its sister site (src/lib/site/sites.ts).
+ */
+export default function SiteFooter({
+  ufoLive = false,
+  ndeOrigin = "",
+  ufoOrigin = "",
+}: { ufoLive?: boolean; ndeOrigin?: string; ufoOrigin?: string } = {}) {
   const linkClass = "block text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors";
+  const isUfo = useSiteId(ufoLive) === "ufo";
+  const showNdeLinks = !isUfo;
+  const showUfoLinks = isUfo || !ufoLive;
+  // Pages that only exist on projectprofound.org are absolute links on the UFO site.
+  const ndeUrl = (path: string) => (isUfo ? `${ndeOrigin}${path}` : path);
 
   return (
     <footer className="border-t border-slate-200/60 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-900/80 mt-auto">
@@ -15,6 +31,9 @@ export default function SiteFooter() {
           {/* Brand */}
           <div>
             <div className="flex items-start gap-2 mb-3">
+              {isUfo ? (
+                <UfoWordmark className="h-7" />
+              ) : (<>
               <Image
                 src={logoNewDark}
                 alt="Project Profound"
@@ -29,13 +48,25 @@ export default function SiteFooter() {
                 height={35}
                 className="h-7 w-auto hidden dark:block"
               />
+              </>)}
               <span className="mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold tracking-widest uppercase bg-slate-200/80 dark:bg-slate-700 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-600/60 leading-none">
                 BETA
               </span>
             </div>
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-xs">
-              Exploring consciousness through research and data analysis of first-person accounts of profound experiences.
+              {isUfo
+                ? "Researching UFO and UAP encounters through first-person accounts, disclosure records and data analysis."
+                : "Exploring consciousness through research and data analysis of first-person accounts of profound experiences."}
             </p>
+            {ufoLive && (
+              <a
+                href={isUfo ? ndeOrigin : ufoOrigin}
+                className="mt-4 inline-block text-sm text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+              >
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Sister site</span>
+                {isUfo ? "Project Profound: near-death experiences →" : "Profound UFO: UFO & UAP encounters →"}
+              </a>
+            )}
           </div>
 
           {/* Quick Links */}
@@ -44,6 +75,7 @@ export default function SiteFooter() {
               Quick Links
             </h4>
             <div className="space-y-2 text-sm">
+              {showNdeLinks && (<>
               <Link href="/nde" className={linkClass}>
                 NDE Home
               </Link>
@@ -53,6 +85,8 @@ export default function SiteFooter() {
               <Link href="/video-explore" className={linkClass}>
                 Browse NDE Videos
               </Link>
+              </>)}
+              {showUfoLinks && (<>
               <Link href="/uap" className={linkClass}>
                 UFO/UAP Home
               </Link>
@@ -62,6 +96,7 @@ export default function SiteFooter() {
               <Link href="/uap/video-explore" className={linkClass}>
                 Browse UFO/UAP Videos
               </Link>
+              </>)}
             </div>
           </div>
 
@@ -71,21 +106,25 @@ export default function SiteFooter() {
               Community &amp; Research
             </h4>
             <div className="space-y-2 text-sm">
-              <Link href="/research/cross-domain" className={linkClass}>
+              <Link href={ndeUrl("/research/cross-domain")} className={linkClass}>
                 Cross-Domain Research
               </Link>
+              {showNdeLinks && (<>
               <Link href="/blog" className={linkClass}>
                 NDE Blog
               </Link>
               <Link href="/chat" className={linkClass}>
                 NDE Chat
               </Link>
+              </>)}
+              {showUfoLinks && (<>
               <Link href="/uap/blog" className={linkClass}>
                 UFO/UAP Blog
               </Link>
               <Link href="/uap/chat" className={linkClass}>
                 UFO/UAP Chat
               </Link>
+              </>)}
               <Link href="/join" className="block text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium transition-colors">
                 Join for Free
               </Link>
@@ -128,7 +167,7 @@ export default function SiteFooter() {
         {/* Bottom bar */}
         <div className="mt-10 pt-6 border-t border-slate-200/60 dark:border-slate-700/60 flex flex-col sm:flex-row items-center justify-between gap-2">
           <p className="text-xs text-slate-400">
-            © {new Date().getFullYear()} Project Profound. Dive deep into the experience.
+            © {new Date().getFullYear()} {isUfo ? "Profound UFO, a Project Profound site." : "Project Profound. Dive deep into the experience."}
           </p>
           <div className="flex items-center gap-4">
             <button

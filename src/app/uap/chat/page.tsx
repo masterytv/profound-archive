@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import UapChatUI from "./chat-ui";
 
 export const metadata: Metadata = {
-  title: "UFO/UAP Research Assistant | Project Profound",
+  title: "UFO/UAP Research Assistant | Profound UFO",
   description:
     "Ask questions about UFO/UAP contact experiences, researchers, and phenomena. Answers are grounded in analyzed video testimonies from Project Profound's archive.",
 };

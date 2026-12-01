@@ -12,7 +12,7 @@ import { Suspense } from 'react';
 const PAGE_SIZE = 48;
 
 export const metadata: Metadata = {
-  title: 'Programs & Projects | UFO/UAP Research | Project Profound',
+  title: 'Programs & Projects | UFO/UAP Research | Profound UFO',
   description: 'Browse government programs, research projects, and investigations related to UFO/UAP phenomena — extracted from analyzed video testimony.',
 };
 export const revalidate = 86400; // ISR: revalidate once per day

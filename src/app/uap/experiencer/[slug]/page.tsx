@@ -18,6 +18,7 @@ import {
   findLinkedOrgs,
   findLinkedChannels,
 } from "@/lib/data/uap-entity-links";
+import { publicUrl } from "@/lib/site/sites";
 
 export const revalidate = 86400;
 
@@ -72,9 +73,9 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const profile = await getContacteeProfile(slug);
-  if (!profile) return { title: "Profile Not Found | Project Profound" };
+  if (!profile) return { title: "Profile Not Found | Profound UFO" };
 
-  const title = `${profile.display_name} — UFO/UAP Contact Experiencer | Project Profound`;
+  const title = `${profile.display_name} — UFO/UAP Contact Experiencer | Profound UFO`;
   const description = profile.highlight_quote
     ? `"${profile.highlight_quote.slice(0, 140)}…" — ${profile.display_name}'s UFO/UAP contact experience profiled by Project Profound.`
     : profile.summary?.slice(0, 160) ??
@@ -570,7 +571,7 @@ export default async function ContacteeProfilePage({
             description:
               profile.summary ||
               `UFO/UAP contact experiencer profiled by Project Profound`,
-            url: `https://projectprofound.org/uap/experiencer/${profile.slug}`,
+            url: publicUrl(`/uap/experiencer/${profile.slug}`),
             image: profile.photo_url || undefined,
           }),
         }}

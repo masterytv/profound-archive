@@ -12,11 +12,11 @@ import { IntelligenceDashboard } from './dashboard';
 import { computeAnalytics } from './compute-analytics';
 
 export const metadata: Metadata = {
-  title: 'Research Intelligence | UFO & UAP Analysis | Project Profound',
+  title: 'Research Intelligence | UFO & UAP Analysis | Profound UFO',
   description:
     'Cross-video analytics and network intelligence from our UFO/UAP research dataset. Explore claim distributions, person networks, encounter phenomenology, and daily facts.',
   openGraph: {
-    title: 'UFO/UAP Research Intelligence | Project Profound',
+    title: 'UFO/UAP Research Intelligence | Profound UFO',
     description:
       'Cross-video analytics and network intelligence from our UFO/UAP research dataset.',
     type: 'website',

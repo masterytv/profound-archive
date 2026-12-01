@@ -27,6 +27,13 @@ env:
   - variable: NEXT_PUBLIC_SITE_URL
     value: "https://staging.projectprofound.org"
 
+  # UFO site on staging (src/lib/site/sites.ts): staging.profoundufo.com is
+  # connected to this backend, so the split is on here.
+  - variable: UFO_SITE_URL
+    value: "https://staging.profoundufo.com"
+  - variable: UFO_SITE_LIVE
+    value: "true"
+
   # Share Your Experience (directives/PRD-SHARE-YOUR-EXPERIENCE.md).
   # SHARE_ENV=staging marks every row staging writes as is_test, because
   # staging and production share one database; production never shows or acts
