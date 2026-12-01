@@ -149,8 +149,8 @@ function TranscriptChunk({
     typeof startTime === "number" && !isNaN(startTime);
   const timestampStr = hasTimestamp ? formatTimestamp(startTime!) : null;
   const linkUrl = hasTimestamp
-    ? `/uap/video/${videoId}?t=${Math.floor(startTime!)}`
-    : `/uap/video/${videoId}`;
+    ? `/video/${videoId}?t=${Math.floor(startTime!)}`
+    : `/video/${videoId}`;
 
   return (
     <div className="group relative pl-4 border-l-2 border-green-500/20 hover:border-green-500/60 transition-colors">
@@ -350,7 +350,7 @@ export function UapSearchResultCard({
         {/* Left Column — Thumbnail + metadata */}
         <div className="md:col-span-4 flex flex-col gap-3">
           <div className="relative rounded-md overflow-hidden aspect-video w-full bg-gray-100 dark:bg-slate-800">
-            <Link href={`/uap/video/${video.videoId}`}>
+            <Link href={`/video/${video.videoId}`}>
               {video.thumbnailUrl ? (
                 <Image
                   src={video.thumbnailUrl.replace(
@@ -395,7 +395,7 @@ export function UapSearchResultCard({
           {/* Title + Save/Favorite actions */}
           <div className="flex justify-between items-start gap-2">
             <h3 className="text-xl font-bold leading-tight hover:text-green-600 dark:hover:text-green-400 transition-colors">
-              <Link href={`/uap/video/${video.videoId}`}>{video.title}</Link>
+              <Link href={`/video/${video.videoId}`}>{video.title}</Link>
             </h3>
             <div className="flex items-center flex-shrink-0">
               <SaveToCollectionButton

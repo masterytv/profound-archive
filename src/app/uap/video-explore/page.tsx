@@ -159,7 +159,7 @@ export default async function UapVideoExplorePage({ searchParams }: PageProps) {
           {/* Breadcrumb */}
           <nav className="flex items-center gap-1.5 text-sm text-slate-400 dark:text-slate-500 mb-6">
             <Link
-              href="/uap"
+              href="/"
               className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
             >
               UAP
@@ -189,7 +189,7 @@ export default async function UapVideoExplorePage({ searchParams }: PageProps) {
                 Use the filters to narrow by entity type, evidence strength, video tone, and more.
               </p>
               <Link
-                href="/uap/search"
+                href="/search"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 text-sm font-medium hover:border-green-400 hover:text-green-600 dark:hover:border-green-500 dark:hover:text-green-400 transition-colors"
               >
                 <Search className="w-4 h-4" />

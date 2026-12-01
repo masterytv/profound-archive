@@ -24,7 +24,7 @@ export function UapChannelSearch() {
             params.delete('q');
         }
         startTransition(() => {
-            router.push(`/uap/channels?${params.toString()}`);
+            router.push(`/channels?${params.toString()}`);
         });
     }, [value, searchParams, router]);
 
@@ -34,7 +34,7 @@ export function UapChannelSearch() {
         params.delete('q');
         params.delete('page');
         startTransition(() => {
-            router.push(`/uap/channels?${params.toString()}`);
+            router.push(`/channels?${params.toString()}`);
         });
     }, [searchParams, router]);
 

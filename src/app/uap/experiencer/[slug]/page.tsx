@@ -151,7 +151,7 @@ function ScoreBar({
 function VideoCard({ video }: { video: ContacteeVideoWithAnalysis }) {
   return (
     <Link
-      href={`/uap/video/${video.video_id}`}
+      href={`/video/${video.video_id}`}
       className="group flex gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors border border-slate-200 dark:border-slate-700"
     >
       <div className="relative w-32 h-20 flex-shrink-0 rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-700">
@@ -241,7 +241,7 @@ export default async function ContacteeProfilePage({
       {/* ── Breadcrumb ──────────────────────────────────────────────── */}
       <div className="max-w-5xl mx-auto px-4 pt-6 pb-2">
         <Link
-          href="/uap/experiencer"
+          href="/experiencer"
           className="inline-flex items-center gap-1.5 text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -440,7 +440,7 @@ export default async function ContacteeProfilePage({
                     max={28}
                     icon="Shield"
                     color="bg-green-500"
-                    href="/uap/methodology/evidence-strength"
+                    href="/methodology/evidence-strength"
                   />
                   <ScoreBar
                     label="Contact Depth"
@@ -448,7 +448,7 @@ export default async function ContacteeProfilePage({
                     max={32}
                     icon="Zap"
                     color="bg-emerald-500"
-                    href="/uap/methodology/contact-depth"
+                    href="/methodology/contact-depth"
                   />
                   <ScoreBar
                     label="Transformation"
@@ -456,11 +456,11 @@ export default async function ContacteeProfilePage({
                     max={50}
                     icon="Eye"
                     color="bg-teal-500"
-                    href="/uap/methodology/transformation"
+                    href="/methodology/transformation"
                   />
                 </div>
                 <Link
-                  href="/uap/methodology"
+                  href="/methodology"
                   className="inline-flex items-center gap-1 text-xs text-green-600 dark:text-green-400 hover:underline mt-3"
                 >
                   About our scoring methodology →

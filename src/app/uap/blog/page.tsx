@@ -54,7 +54,7 @@ function PostCard({ post }: { post: BlogPost }) {
 
     return (
         <Link
-            href={`/uap/blog/${post.slug}`}
+            href={`/blog/${post.slug}`}
             className="group flex flex-col bg-white dark:bg-white/5 rounded-2xl shadow-sm border border-slate-200/60 dark:border-white/10 p-6 hover:shadow-lg hover:border-green-300/60 dark:hover:border-green-500/30 transition-all duration-300"
         >
             {/* Category badge */}
@@ -179,7 +179,7 @@ export default async function UapBlogIndexPage({
                                 return (
                                     <Link
                                         key={cat.value}
-                                        href={cat.value === "all" ? "/uap/blog" : `/uap/blog?category=${cat.value}`}
+                                        href={cat.value === "all" ? "/blog" : `/blog?category=${cat.value}`}
                                         className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
                                             isActive
                                                 ? "bg-green-50 dark:bg-green-500/20 text-green-700 dark:text-green-300"

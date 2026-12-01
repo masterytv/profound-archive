@@ -355,9 +355,9 @@ export default async function UapVideoDetailPage({ params, searchParams }: PageP
       <div className="border-b border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-white/[0.03] backdrop-blur-sm sticky top-0 z-10">
         <div className="container mx-auto px-4 max-w-6xl">
           <nav className="flex items-center gap-1.5 text-sm text-slate-400 dark:text-slate-500 py-3">
-            <Link href="/uap" className="hover:text-green-600 dark:hover:text-green-400 transition-colors">UAP</Link>
+            <Link href="/" className="hover:text-green-600 dark:hover:text-green-400 transition-colors">UAP</Link>
             <ChevronRight className="w-3.5 h-3.5" />
-            <Link href="/uap/video-explore" className="hover:text-green-600 dark:hover:text-green-400 transition-colors">Videos</Link>
+            <Link href="/video-explore" className="hover:text-green-600 dark:hover:text-green-400 transition-colors">Videos</Link>
             <ChevronRight className="w-3.5 h-3.5" />
             <span className="text-slate-600 dark:text-slate-300 font-medium truncate max-w-[200px] sm:max-w-xs">
               {video.title || "Video"}
@@ -388,7 +388,7 @@ export default async function UapVideoDetailPage({ params, searchParams }: PageP
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 {video.channel_name && (
                   <Link
-                    href={`/uap/channels/${video.channel_id}`}
+                    href={`/channels/${video.channel_id}`}
                     className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200 hover:text-green-600 dark:hover:text-green-400 transition-colors"
                   >
                     <div className="w-7 h-7 rounded-full bg-gradient-to-br from-green-500 to-green-600 flex items-center justify-center text-white text-xs font-bold">
@@ -442,7 +442,7 @@ export default async function UapVideoDetailPage({ params, searchParams }: PageP
                   <div className="text-sm text-slate-500 dark:text-slate-400">
                     Experiencer:{" "}
                     {contactee ? (
-                      <Link href={`/uap/experiencer/${contactee.slug}`} className="font-bold text-green-600 dark:text-green-400 hover:underline">{displayName}</Link>
+                      <Link href={`/experiencer/${contactee.slug}`} className="font-bold text-green-600 dark:text-green-400 hover:underline">{displayName}</Link>
                     ) : (
                       <span className="font-bold text-slate-700 dark:text-slate-300">{displayName}</span>
                     )}
@@ -667,7 +667,7 @@ export default async function UapVideoDetailPage({ params, searchParams }: PageP
                   Project Profound collects and analyzes these accounts to advance understanding.
                 </p>
                 <Link
-                  href="/uap/chat"
+                  href="/chat"
                   className="text-sm font-medium text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300 transition-colors inline-flex items-center gap-1"
                 >
                   Talk about it with AI →

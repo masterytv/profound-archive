@@ -74,7 +74,7 @@ export async function findLinkedPersons(
         slug: p.slug,
         name: p.canonical_name,
         subtitle: [roleStr, affiliationStr].filter(Boolean).join(' · ') || undefined,
-        href: `/uap/persons/${p.slug}`,
+        href: `/persons/${p.slug}`,
         count: p.total_mentions ?? 0,
       };
     });
@@ -104,7 +104,7 @@ export async function findLinkedPrograms(
       slug: p.slug,
       name: p.canonical_name,
       subtitle: p.program_type?.replace(/_/g, ' ') || undefined,
-      href: `/uap/programs/${p.slug}`,
+      href: `/programs/${p.slug}`,
       count: p.total_mentions ?? 0,
     }));
 }
@@ -133,7 +133,7 @@ export async function findLinkedOrgs(
       slug: o.slug,
       name: o.canonical_name,
       subtitle: o.org_type?.replace(/_/g, ' ') || undefined,
-      href: `/uap/organizations/${o.slug}`,
+      href: `/organizations/${o.slug}`,
       count: o.total_mentions ?? 0,
     }));
 }
@@ -162,7 +162,7 @@ export async function findLinkedEvents(
       slug: e.slug,
       name: e.name,
       subtitle: [e.year?.toString(), e.event_type?.replace(/_/g, ' ')].filter(Boolean).join(' · ') || undefined,
-      href: `/uap/events/${e.slug}`,
+      href: `/events/${e.slug}`,
       count: e.source_count ?? 0,
     }));
 }
@@ -191,7 +191,7 @@ export async function findLinkedExperiencers(
       slug: c.slug,
       name: c.display_name,
       subtitle: c.experience_type?.replace(/_/g, ' ') || undefined,
-      href: `/uap/experiencer/${c.slug}`,
+      href: `/experiencer/${c.slug}`,
       count: c.video_ids?.length ?? 0,
     }));
 }
@@ -248,7 +248,7 @@ export async function findLinkedChannels(
         name: detail?.channel_name || agg.name,
         avatar_url: detail?.avatar_url || null,
         video_count: agg.count,
-        href: `/uap/channels/${id}`,
+        href: `/channels/${id}`,
       };
     })
     .sort((a, b) => b.video_count - a.video_count);
@@ -468,7 +468,7 @@ export async function findCrossChannelOverlap(
         avatarUrl: info.avatar_url ?? null,
         sharedGuestCount: r.count,
         sharedGuests: r.guests.slice(0, 5),
-        href: `/uap/channels/${r.channelId}`,
+        href: `/channels/${r.channelId}`,
       };
     });
 }

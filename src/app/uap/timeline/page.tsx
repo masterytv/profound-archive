@@ -357,7 +357,7 @@ export default async function TimelinePage() {
                           {/* Title */}
                           {isCanonical ? (
                             <Link
-                              href={`/uap/events/${event.slug}`}
+                              href={`/events/${event.slug}`}
                               className="text-base md:text-lg font-semibold text-white hover:text-emerald-300 transition-colors block"
                             >
                               {event.name}
@@ -405,7 +405,7 @@ export default async function TimelinePage() {
                                 {linkedContactees.map((c) => (
                                   <Link
                                     key={c.id}
-                                    href={`/uap/experiencer/${c.slug}`}
+                                    href={`/experiencer/${c.slug}`}
                                     className="text-[11px] px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-400 border border-violet-500/20 hover:bg-violet-500/20 transition-colors"
                                   >
                                     {c.display_name}
@@ -417,7 +417,7 @@ export default async function TimelinePage() {
                             {/* View details link for canonical events */}
                             {isCanonical && (
                               <Link
-                                href={`/uap/events/${event.slug}`}
+                                href={`/events/${event.slug}`}
                                 className="ml-auto text-[11px] text-slate-500 hover:text-emerald-400 transition-colors flex items-center gap-1"
                               >
                                 Details <ChevronRight className="w-3 h-3" />

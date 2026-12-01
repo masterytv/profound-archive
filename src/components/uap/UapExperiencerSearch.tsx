@@ -24,7 +24,7 @@ export function UapExperiencerSearch() {
             params.delete('q');
         }
         startTransition(() => {
-            router.push(`/uap/experiencer?${params.toString()}`);
+            router.push(`/experiencer?${params.toString()}`);
         });
     }, [value, searchParams, router]);
 
@@ -34,7 +34,7 @@ export function UapExperiencerSearch() {
         params.delete('q');
         params.delete('page');
         startTransition(() => {
-            router.push(`/uap/experiencer?${params.toString()}`);
+            router.push(`/experiencer?${params.toString()}`);
         });
     }, [searchParams, router]);
 

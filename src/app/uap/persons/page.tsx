@@ -52,7 +52,7 @@ function buildUrl(overrides: Record<string, string | null>): string {
     if (v !== null && v !== undefined) params.set(k, v);
   }
   const str = params.toString();
-  return `/uap/persons${str ? `?${str}` : ''}`;
+  return `/persons${str ? `?${str}` : ''}`;
 }
 
 function getCredibilityColor(score: number | null) {
@@ -199,7 +199,7 @@ export default async function PersonsPage({
         {/* Search */}
         <div className="mb-4 flex items-center gap-4">
           <Suspense>
-            <UapDirectorySearch basePath="/uap/persons" />
+            <UapDirectorySearch basePath="/persons" />
           </Suspense>
           <span className="text-sm text-slate-400 dark:text-slate-500 whitespace-nowrap hidden sm:block">
             {totalCount} persons{totalPages > 1 ? ` · Page ${currentPage}/${totalPages}` : ''}
@@ -279,7 +279,7 @@ export default async function PersonsPage({
             >
               {/* Stretched link overlay — covers entire card */}
               <Link
-                href={`/uap/persons/${person.slug}`}
+                href={`/persons/${person.slug}`}
                 className="absolute inset-0 z-0"
                 aria-label={`View ${person.canonical_name}`}
               />
@@ -321,7 +321,7 @@ export default async function PersonsPage({
                 </div>
                 {person.avg_credibility_score && (
                   <a
-                    href="/uap/methodology/credibility"
+                    href="/methodology/credibility"
                     target="_blank"
                     rel="noopener noreferrer"
                     title="What is the credibility score?"
@@ -348,7 +348,7 @@ export default async function PersonsPage({
         <UapPagination
           currentPage={currentPage}
           totalPages={totalPages}
-          basePath="/uap/persons"
+          basePath="/persons"
           searchParams={preservedParams}
         />
 
