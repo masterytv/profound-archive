@@ -82,6 +82,9 @@ Working rules for AI sessions:
 | Book 1 Title Options, 2026-09-09 | `1vbEsXsn6B__puyk1FkYEsxwEOzltCYe5esQjLxdLzaw` | dev | Thirteen title and introduction options (Tom's three plus ten more), each built on a corpus line with its video ID |
 | Book 1 Marketing Titles, 2026-09-09 | `1ObbFXTy4WPw81SED1zNdYUlkgprCapbumIHxWjGat_w` | dev | Ten buyer-facing titles with back-cover descriptions (pull, surprise, promise, buyer, risk), copy for the front-runner title, and a title-test plan |
 | S01 Not Even a Millisecond | `18GfTJ58PbcQ9KMgoeIa9290UKO86goDYQ0D10a_AbTM` | staging | Live section doc, approved 2026-09-09 from the dev draft (five lessons, sources under each); Tom's copy is the truth |
+| Poem Workshop: Who's Driving, Quote Bank and Skeleton, 2026-12-02 | `1E23JRMO1QWyUPOgHfI6gkGV6IIcTtk-zvBwX7Um4p0I` | dev | Spoken-word poem workshop: analysis of the model short, Tom's trance draft verbatim, an experiencer quote bank by beat (names, video IDs, attribution flags) and the "Who's Driving" skeleton |
+| Poem v0: When They Press Play, 2026-12-02 | `1stAz2uFQQrwQhf4QPRoj90puPzB7KfgrGtM8jpoX5AA` | dev | First poem, written as a companion to the model short (life review, the light's question, asking to go back) |
+| Poem v1: Who's Driving, 2026-12-02 | `1aJxc5mZ0Kn9QWbMej9T4dZjkek_LepFUM40yHF1Bz9g` | dev | Draft on the skeleton: fear as the driver, experiencers named by surname, refrain that breaks on "and—" |
 
 ## Book — *Proof of (After)Life* (working title)
 
