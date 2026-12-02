@@ -39,12 +39,12 @@ env:
   # /uap pages on clean URLs. UFO_SITE_LIVE="true" turns the split on: NDE
   # pages drop the UFO menus, footers cross-link the sister site, and
   # projectprofound.org/uap/... 308-redirects to profoundufo.com.
-  # Flip to "true" only once profoundufo.com shows "Connected" on this
-  # (production) backend in Firebase App Hosting -> Settings -> Domains.
+  # Turned on 2026-12-01 once profoundufo.com was Connected on this
+  # (production) backend and passed the production checks.
   - variable: UFO_SITE_URL
     value: "https://profoundufo.com"
   - variable: UFO_SITE_LIVE
-    value: "false"
+    value: "true"
 
   # Supabase Configuration
   - variable: NEXT_PUBLIC_SUPABASE_URL

@@ -392,7 +392,7 @@ export function TriadScoresPanel({ scores }: TriadScoresPanelProps) {
           accentBorder="border-emerald-200 dark:border-emerald-800"
           accentText="text-emerald-700 dark:text-emerald-300"
           accentIcon="text-emerald-600 dark:text-emerald-400"
-          methodologyHref="/uap/methodology/evidence-strength"
+          methodologyHref="/methodology/evidence-strength"
           breakdown={
             scores.evidence_breakdown?.criteria ? (
               <CriterionGrid criteria={scores.evidence_breakdown.criteria} />
@@ -414,7 +414,7 @@ export function TriadScoresPanel({ scores }: TriadScoresPanelProps) {
           accentBorder="border-blue-200 dark:border-blue-800"
           accentText="text-blue-700 dark:text-blue-300"
           accentIcon="text-blue-600 dark:text-blue-400"
-          methodologyHref="/uap/methodology/contact-depth"
+          methodologyHref="/methodology/contact-depth"
           breakdown={
             scores.contact_depth_breakdown ? (() => {
               const cats = getContactCategories(scores.contact_depth_breakdown);
@@ -451,7 +451,7 @@ export function TriadScoresPanel({ scores }: TriadScoresPanelProps) {
           accentBorder="border-rose-200 dark:border-rose-800"
           accentText="text-rose-700 dark:text-rose-300"
           accentIcon="text-rose-600 dark:text-rose-400"
-          methodologyHref="/uap/methodology/transformation"
+          methodologyHref="/methodology/transformation"
           breakdown={
             scores.transformation_breakdown ? (() => {
               const domains = getTransformationDomains(scores.transformation_breakdown);

@@ -69,7 +69,7 @@ export function UapVideoCard({
       )}
     >
       {/* Clickable thumbnail */}
-      <Link href={`/uap/video/${video.video_id}`} className="block">
+      <Link href={`/video/${video.video_id}`} className="block">
         <div className="relative aspect-video bg-slate-100 dark:bg-slate-800 overflow-hidden">
           {video.thumbnail_url ? (
             <Image
@@ -100,7 +100,7 @@ export function UapVideoCard({
       {/* Card body */}
       <div className="p-4 space-y-2.5">
         {/* Title */}
-        <Link href={`/uap/video/${video.video_id}`}>
+        <Link href={`/video/${video.video_id}`}>
           <h3
             className="text-sm font-semibold leading-snug line-clamp-2 text-slate-800 dark:text-slate-200 group-hover:text-green-600 dark:group-hover:text-green-400 transition-colors cursor-pointer"
             style={{ fontFamily: "'Crimson Pro', Georgia, serif", fontSize: "15px" }}
@@ -213,7 +213,7 @@ export function UapVideoCard({
 
             {/* Link to full page */}
             <Link
-              href={`/uap/video/${video.video_id}`}
+              href={`/video/${video.video_id}`}
               className="inline-flex items-center gap-1 text-xs font-medium text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors"
             >
               View Full Analysis <ExternalLink className="w-3 h-3" />

@@ -36,7 +36,7 @@ export function UapExperiencerCard({ profile }: { profile: UapExperiencerProfile
 
   return (
     <Link
-      href={`/uap/experiencer/${profile.slug}`}
+      href={`/experiencer/${profile.slug}`}
       className="group flex bg-white dark:bg-white/5 rounded-2xl shadow-sm border border-slate-200/60 dark:border-white/10 overflow-hidden hover:shadow-lg hover:border-green-300/60 dark:hover:border-green-500/30 transition-all duration-300"
     >
       {/* Photo — 1/3 width */}

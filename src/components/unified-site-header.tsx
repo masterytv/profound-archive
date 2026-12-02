@@ -25,6 +25,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { useSiteId, useIsUapRoute } from "@/components/site/use-site"
+import { stripUapPrefix } from "@/lib/site/sites"
 import UfoWordmark from "@/components/site/ufo-wordmark"
 import logoNewDark from "../../public/logo-new-dark.png"
 import logoNewLight from "../../public/logo-new-light.png"
@@ -50,6 +51,8 @@ export default function UnifiedSiteHeader({
   // NDE-only pages (founder, research, visualize) are absolute links on the UFO
   // site; About and Methodology have UFO versions (src/app/uap/about, /methodology).
   const ndeUrl = (path: string) => (isUfo ? `${ndeOrigin}${path}` : path)
+  // UFO pages: clean URLs on the UFO site, /uap/... routes anywhere else.
+  const ufoUrl = (path: string) => (isUfo ? stripUapPrefix(path) : path)
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   const [user, setUser] = useState<User | null>(null)
@@ -348,21 +351,21 @@ export default function UnifiedSiteHeader({
                       {/* Column 1: Discover */}
                       <div>
                         <p className={colHeader}>Discover</p>
-                        <Link href="/uap" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Home className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>UFO/UAP Home</div>
                             <div className={megaSub}>Main UAP dashboard</div>
                           </div>
                         </Link>
-                        <Link href="/uap/search" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/search")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Search className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Search UFO/UAP Transcripts</div>
                             <div className={megaSub}>Full-text transcripts</div>
                           </div>
                         </Link>
-                        <Link href="/uap/video-explore" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/video-explore")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <LayoutGrid className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Browse UFO/UAP Videos</div>
@@ -370,15 +373,15 @@ export default function UnifiedSiteHeader({
                           </div>
                         </Link>
                         <div className="pl-7 ml-2 border-l-2 border-green-100 dark:border-green-900/40 space-y-0.5">
-                          <Link href="/uap/video-explore" className={subLink} onClick={() => setUapOpen(false)}>
+                          <Link href={ufoUrl("/uap/video-explore")} className={subLink} onClick={() => setUapOpen(false)}>
                             <LayoutGrid className="w-3 h-3 text-green-500" />
                             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Browse All</span>
                           </Link>
-                          <Link href="/uap/video-explore?tier=1" className={subLink} onClick={() => setUapOpen(false)}>
+                          <Link href={ufoUrl("/uap/video-explore?tier=1")} className={subLink} onClick={() => setUapOpen(false)}>
                             <Radio className="w-3 h-3 text-emerald-500" />
                             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Encounters</span>
                           </Link>
-                          <Link href="/uap/video-explore?tier=2" className={subLink} onClick={() => setUapOpen(false)}>
+                          <Link href={ufoUrl("/uap/video-explore?tier=2")} className={subLink} onClick={() => setUapOpen(false)}>
                             <BookOpen className="w-3 h-3 text-blue-500" />
                             <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Research</span>
                           </Link>
@@ -388,42 +391,42 @@ export default function UnifiedSiteHeader({
                       {/* Column 2: Directory */}
                       <div className="border-l border-slate-100 dark:border-slate-700 pl-1">
                         <p className={colHeader}>UFO/UAP Directory</p>
-                        <Link href="/uap/channels" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/channels")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Tv className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>UFO/UAP Channels</div>
                             <div className={megaSub}>Content creators</div>
                           </div>
                         </Link>
-                        <Link href="/uap/experiencer" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/experiencer")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Users className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Experiencers</div>
                             <div className={megaSub}>Contact profiles</div>
                           </div>
                         </Link>
-                        <Link href="/uap/persons" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/persons")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Globe className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Persons</div>
                             <div className={megaSub}>Key figures</div>
                           </div>
                         </Link>
-                        <Link href="/uap/events" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/events")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Calendar className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Events</div>
                             <div className={megaSub}>Major milestones</div>
                           </div>
                         </Link>
-                        <Link href="/uap/organizations" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/organizations")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Building2 className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Organizations</div>
                             <div className={megaSub}>Agencies & groups</div>
                           </div>
                         </Link>
-                        <Link href="/uap/programs" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/programs")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <Shield className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>Programs</div>
@@ -435,21 +438,21 @@ export default function UnifiedSiteHeader({
                       {/* Column 3: Research */}
                       <div className="border-l border-slate-100 dark:border-slate-700 pl-1">
                         <p className={colHeader}>Research</p>
-                        <Link href="/uap/intelligence" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/intelligence")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <BarChart3 className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>UFO/UAP Intelligence</div>
                             <div className={megaSub}>Analytics & insights</div>
                           </div>
                         </Link>
-                        <Link href="/uap/chat" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/chat")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <MessageCircle className="w-4 h-4 text-green-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>UFO/UAP Research Assistant</div>
                             <div className={megaSub}>AI-powered Q&A</div>
                           </div>
                         </Link>
-                        <Link href="/uap/blog" className={megaLink} onClick={() => setUapOpen(false)}>
+                        <Link href={ufoUrl("/uap/blog")} className={megaLink} onClick={() => setUapOpen(false)}>
                           <BookOpen className="w-4 h-4 text-amber-600 flex-shrink-0" />
                           <div>
                             <div className={megaTitle}>UFO/UAP Blog</div>
@@ -745,55 +748,55 @@ export default function UnifiedSiteHeader({
                       </button>
                       {mobileUapOpen && (
                         <div className="space-y-1 pl-1">
-                          <Link href="/uap" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Home className="w-4 h-4 text-green-600" /> UFO/UAP Home
                           </Link>
-                          <Link href="/uap/search" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/search")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Search className="w-4 h-4 text-green-600" /> Search UFO/UAP Transcripts
                           </Link>
-                          <Link href="/uap/video-explore" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/video-explore")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <LayoutGrid className="w-4 h-4 text-green-600" /> Browse UFO/UAP Videos
                           </Link>
                           <div className="pl-6 border-l-2 border-green-200 dark:border-green-900/40 ml-2 space-y-0.5">
-                            <Link href="/uap/video-explore" className="flex items-center gap-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                            <Link href={ufoUrl("/uap/video-explore")} className="flex items-center gap-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                               <LayoutGrid className="w-3.5 h-3.5 text-green-500" /> Browse All
                             </Link>
-                            <Link href="/uap/video-explore?tier=1" className="flex items-center gap-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                            <Link href={ufoUrl("/uap/video-explore?tier=1")} className="flex items-center gap-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                               <Radio className="w-3.5 h-3.5 text-emerald-500" /> Encounters
                             </Link>
-                            <Link href="/uap/video-explore?tier=2" className="flex items-center gap-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                            <Link href={ufoUrl("/uap/video-explore?tier=2")} className="flex items-center gap-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                               <BookOpen className="w-3.5 h-3.5 text-blue-500" /> Research
                             </Link>
                           </div>
-                          <Link href="/uap/channels" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/channels")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Tv className="w-4 h-4 text-green-600" /> UFO/UAP Channels
                           </Link>
                           {/* Entity directories divider */}
                           <div className="mx-1 my-1 border-t border-dashed border-slate-200 dark:border-white/10" />
-                          <Link href="/uap/experiencer" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/experiencer")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Users className="w-4 h-4 text-green-600" /> Experiencers
                           </Link>
-                          <Link href="/uap/persons" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/persons")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Globe className="w-4 h-4 text-green-600" /> Persons of Interest
                           </Link>
-                          <Link href="/uap/events" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/events")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Calendar className="w-4 h-4 text-green-600" /> Events
                           </Link>
-                          <Link href="/uap/organizations" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/organizations")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Building2 className="w-4 h-4 text-green-600" /> Organizations
                           </Link>
-                          <Link href="/uap/programs" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/programs")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <Shield className="w-4 h-4 text-green-600" /> Programs
                           </Link>
                           {/* Research divider */}
                           <div className="mx-1 my-1 border-t border-dashed border-slate-200 dark:border-white/10" />
-                          <Link href="/uap/intelligence" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/intelligence")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <BarChart3 className="w-4 h-4 text-green-600" /> UFO/UAP Intelligence
                           </Link>
-                          <Link href="/uap/chat" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/chat")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <MessageCircle className="w-4 h-4 text-green-600" /> UFO/UAP Research Assistant
                           </Link>
-                          <Link href="/uap/blog" className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
+                          <Link href={ufoUrl("/uap/blog")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>
                             <BookOpen className="w-4 h-4 text-amber-600" /> UFO/UAP Blog
                           </Link>
                           <Link href={ndeUrl("/research/cross-domain")} className="flex items-center gap-3 py-2.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors" onClick={closeMobile}>

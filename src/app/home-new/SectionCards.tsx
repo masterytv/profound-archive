@@ -1,7 +1,11 @@
 import Link from "next/link";
 import { Brain, Telescope, ArrowRight, FlaskConical } from "lucide-react";
 
-export function ForResearchers() {
+/**
+ * showUap=false hides the UAP column (projectprofound.org once the UFO site is
+ * its own site, src/lib/site/sites.ts) and lays the NDE cards out in a row.
+ */
+export function ForResearchers({ showUap = true }: { showUap?: boolean } = {}) {
   return (
     <div className="py-16 md:py-20">
       <div className="text-xs font-bold uppercase tracking-widest text-violet-500">
@@ -38,7 +42,7 @@ export function ForResearchers() {
         </div>
       </Link>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8">
+      <div className={`grid grid-cols-1 ${showUap ? "lg:grid-cols-2" : ""} gap-8 mt-8`}>
         {/* NDE Column */}
         <div>
           <div className="flex items-center gap-2 mb-4">
@@ -48,7 +52,7 @@ export function ForResearchers() {
             <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">Near-Death Experiences</span>
           </div>
           
-          <div className="space-y-3">
+          <div className={showUap ? "space-y-3" : "grid gap-3 sm:grid-cols-3"}>
             <Link href="/explore/veridical" className="group block rounded-xl border border-slate-200/60 dark:border-white/10 bg-white dark:bg-white/[0.02] p-4 hover:shadow-md hover:border-violet-300/60 dark:hover:border-violet-500/30 transition-all">
               <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 group-hover:text-violet-600 dark:group-hover:text-violet-400 transition-colors">
                 Research Scales
@@ -81,6 +85,7 @@ export function ForResearchers() {
           </div>
         </div>
 
+        {showUap && (<>
         {/* UAP Column */}
         <div>
           <div className="flex items-center gap-2 mb-4">
@@ -122,12 +127,17 @@ export function ForResearchers() {
             </Link>
           </div>
         </div>
+        </>)}
       </div>
     </div>
   );
 }
 
-export function ForExplorers() {
+/**
+ * showUap=false hides the UAP column (projectprofound.org once the UFO site is
+ * its own site, src/lib/site/sites.ts) and lays the NDE cards out in a row.
+ */
+export function ForExplorers({ showUap = true }: { showUap?: boolean } = {}) {
   return (
     <div className="py-16 md:py-20">
       <div className="text-xs font-bold uppercase tracking-widest text-emerald-500">
@@ -143,7 +153,7 @@ export function ForExplorers() {
         Search, chat, and discover patterns across thousands of firsthand accounts
       </p>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-8">
+      <div className={`grid grid-cols-1 ${showUap ? "lg:grid-cols-2" : ""} gap-8 mt-8`}>
         {/* NDE Column */}
         <div>
           <div className="flex items-center gap-2 mb-4">
@@ -153,7 +163,7 @@ export function ForExplorers() {
             <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">Near-Death Experiences</span>
           </div>
           
-          <div className="space-y-3">
+          <div className={showUap ? "space-y-3" : "grid gap-3 sm:grid-cols-3"}>
             <Link href="/experiencer" className="group block rounded-xl border border-slate-200/60 dark:border-white/10 bg-white dark:bg-white/[0.02] p-4 hover:shadow-md hover:border-violet-300/60 dark:hover:border-violet-500/30 transition-all">
               <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 group-hover:text-violet-600 dark:group-hover:text-violet-400 transition-colors">
                 Browse Experiencers
@@ -186,6 +196,7 @@ export function ForExplorers() {
           </div>
         </div>
 
+        {showUap && (<>
         {/* UAP Column */}
         <div>
           <div className="flex items-center gap-2 mb-4">
@@ -237,6 +248,7 @@ export function ForExplorers() {
             </Link>
           </div>
         </div>
+        </>)}
       </div>
     </div>
   );

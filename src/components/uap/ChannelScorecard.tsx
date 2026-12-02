@@ -127,7 +127,7 @@ export function ChannelFocusChart({ scores }: ChannelFocusChartProps) {
           Channel Focus
         </h3>
         <Link
-          href="/uap/channels/methodology"
+          href="/channels/methodology"
           className="inline-flex items-center gap-1 text-[10px] text-slate-400 dark:text-slate-500 hover:text-green-600 dark:hover:text-green-400 transition-colors"
           title="How we calculate these scores"
         >

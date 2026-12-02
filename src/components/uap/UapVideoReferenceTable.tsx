@@ -189,7 +189,7 @@ export default function UapVideoReferenceTable({
                   </td>
                   <td className="py-2.5 px-2">
                     <Link
-                      href={`/uap/video/${v.video_id}`}
+                      href={`/video/${v.video_id}`}
                       className="flex items-center gap-3"
                     >
                       <div className="relative w-16 h-10 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
@@ -254,7 +254,7 @@ export default function UapVideoReferenceTable({
           return (
             <Link
               key={v.video_id}
-              href={`/uap/video/${v.video_id}`}
+              href={`/video/${v.video_id}`}
               className="group flex items-start gap-3 p-3 rounded-xl bg-white dark:bg-slate-900/60
                          border border-slate-200 dark:border-slate-800
                          hover:border-[var(--domain-accent,#22c55e)]/40 transition-all"

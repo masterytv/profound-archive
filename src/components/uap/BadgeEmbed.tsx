@@ -16,10 +16,11 @@ export function BadgeEmbed({
 
   // Always use production URL for embed snippets — channel owners copy these
   // into YouTube descriptions and READMEs, so they must point to the real site.
-  const baseUrl = "https://projectprofound.org";
+  // Channel pages live on the UFO site (src/lib/site/sites.ts).
+  const baseUrl = "https://profoundufo.com";
 
   const badgeUrl = `${baseUrl}/api/badge/channel/${channelId}`;
-  const channelUrl = `${baseUrl}/uap/channels/${channelId}`;
+  const channelUrl = `${baseUrl}/channels/${channelId}`;
 
   const markdownSnippet = `[![${channelName} on Project Profound](${badgeUrl})](${channelUrl})`;
   const htmlSnippet = `<a href="${channelUrl}"><img src="${badgeUrl}" alt="${channelName} on Project Profound" /></a>`;

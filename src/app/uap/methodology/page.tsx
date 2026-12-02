@@ -58,7 +58,7 @@ const CET_DIMENSIONS = [
     desc: "7 criteria (witness credibility, perceptual clarity, specificity, corroboration, unpredictability, physical effects, temporal precedence) each scored 1–4.",
     icon: Shield,
     color: "emerald",
-    href: "/uap/methodology/evidence-strength",
+    href: "/methodology/evidence-strength",
   },
   {
     code: "CDS",
@@ -67,7 +67,7 @@ const CET_DIMENSIONS = [
     desc: "16 items across 4 categories (Observation, Entity Interaction, Consciousness Alteration, Transcendent Elements) each scored 0–2.",
     icon: Layers,
     color: "blue",
-    href: "/uap/methodology/contact-depth",
+    href: "/methodology/contact-depth",
   },
   {
     code: "CTI",
@@ -76,7 +76,7 @@ const CET_DIMENSIONS = [
     desc: "12 life-change domains (8 shared with NDE-TI + 2 adapted + 2 UAP-specific) each scored 0–5. Cross-comparable with NDE transformation scores.",
     icon: Zap,
     color: "rose",
-    href: "/uap/methodology/transformation",
+    href: "/methodology/transformation",
   },
 ];
 
@@ -385,7 +385,7 @@ export default function MethodologyPage() {
             carry greater analytical weight in aggregate findings.
           </p>
           <Link
-            href="/uap/methodology/credibility"
+            href="/methodology/credibility"
             className="inline-flex items-center gap-2 text-sm font-medium text-[var(--domain-accent)] hover:underline"
           >
             View our full credibility scoring rubric <ArrowRight className="w-3.5 h-3.5" />
@@ -431,21 +431,21 @@ export default function MethodologyPage() {
         {/* CTA */}
         <div className="mt-8 flex flex-wrap gap-3">
           <Link
-            href="/uap/search"
+            href="/search"
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-medium transition-colors"
           >
             <Search className="w-4 h-4" />
             Search the Corpus
           </Link>
           <Link
-            href="/uap/intelligence"
+            href="/intelligence"
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border"
           >
             <BarChart3 className="w-4 h-4" />
             View Intelligence Dashboard
           </Link>
           <Link
-            href="/uap/experiencer"
+            href="/experiencer"
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium transition-colors border border-border"
           >
             <Users className="w-4 h-4" />

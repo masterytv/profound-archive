@@ -742,14 +742,14 @@ export default async function UapChannelDetailPage({
         <div className="container mx-auto px-4 max-w-6xl">
           <nav className="flex items-center gap-1.5 text-sm text-slate-400 dark:text-slate-500 py-3">
             <Link
-              href="/uap"
+              href="/"
               className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
             >
               UAP
             </Link>
             <ChevronRight className="w-3.5 h-3.5" />
             <Link
-              href="/uap/channels"
+              href="/channels"
               className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
             >
               Channels
@@ -912,7 +912,7 @@ export default async function UapChannelDetailPage({
                 )}
                 <div className="mt-3 text-center">
                   <Link
-                    href="/uap/channels/universe"
+                    href="/channels/universe"
                     className="inline-flex items-center gap-1 text-xs text-green-600 dark:text-green-400 hover:underline font-medium"
                   >
                     Explore the full Channel Universe Map →

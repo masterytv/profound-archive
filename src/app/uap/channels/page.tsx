@@ -94,7 +94,7 @@ function buildUrl(overrides: Record<string, string | null>): string {
     if (v !== null && v !== undefined) params.set(k, v);
   }
   const str = params.toString();
-  return `/uap/channels${str ? `?${str}` : ""}`;
+  return `/channels${str ? `?${str}` : ""}`;
 }
 
 // ─── Page ───────────────────────────────────────────────────────────────────
@@ -388,7 +388,7 @@ export default async function UapChannelsPage({
                 {pagedChannels.map((ch) => (
                   <Link
                     key={ch.channel_id}
-                    href={`/uap/channels/${ch.channel_id}`}
+                    href={`/channels/${ch.channel_id}`}
                     className="group bg-white dark:bg-white/5 rounded-2xl border border-slate-200/60 dark:border-white/10 p-5 hover:shadow-lg hover:border-green-300 dark:hover:border-green-700 transition-all"
                   >
                     {/* Avatar + Name */}
@@ -533,7 +533,7 @@ export default async function UapChannelsPage({
                   <>
                     Try a different search term or{" "}
                     <Link
-                      href="/uap/channels"
+                      href="/channels"
                       className="text-green-600 dark:text-green-400 hover:underline"
                     >
                       view all channels

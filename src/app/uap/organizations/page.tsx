@@ -28,7 +28,7 @@ function buildUrl(o: Record<string, string | null>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) { if (v != null) p.set(k, v); }
   const s = p.toString();
-  return `/uap/organizations${s ? `?${s}` : ''}`;
+  return `/organizations${s ? `?${s}` : ''}`;
 }
 
 async function getOrgs() {
@@ -112,7 +112,7 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
 
       <div className="max-w-7xl mx-auto px-4 py-6 sm:py-8">
         <div className="mb-4 flex items-center gap-4">
-          <Suspense><UapDirectorySearch basePath="/uap/organizations" /></Suspense>
+          <Suspense><UapDirectorySearch basePath="/organizations" /></Suspense>
           <span className="text-sm text-slate-400 dark:text-slate-500 whitespace-nowrap hidden sm:block">
             {totalCount} organizations{totalPages > 1 ? ` · Page ${currentPage}/${totalPages}` : ''}
           </span>
@@ -144,7 +144,7 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {paginatedOrgs.map((org: { id: string; slug: string; canonical_name: string; linked_video_ids?: string[]; total_mentions?: number; aliases?: string[] }, i: number) => (
-            <Link key={org.id} href={`/uap/organizations/${org.slug}`}
+            <Link key={org.id} href={`/organizations/${org.slug}`}
               className="group relative overflow-hidden rounded-2xl border border-border/60 bg-card p-5 hover:shadow-lg hover:border-[var(--domain-accent)]/30 transition-all duration-300">
               {currentPage === 1 && i < 5 && <div className="absolute top-3 right-3 w-7 h-7 rounded-lg bg-green-50 dark:bg-green-900/30 flex items-center justify-center text-xs font-bold text-[var(--domain-accent)]">#{i + 1}</div>}
               <h3 className="text-base font-semibold text-foreground group-hover:text-[var(--domain-accent)] transition-colors pr-10">{org.canonical_name}</h3>
@@ -161,7 +161,7 @@ export default async function OrganizationsPage({ searchParams }: { searchParams
         <UapPagination
           currentPage={currentPage}
           totalPages={totalPages}
-          basePath="/uap/organizations"
+          basePath="/organizations"
           searchParams={preservedParams}
         />
 

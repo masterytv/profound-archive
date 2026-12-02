@@ -98,7 +98,7 @@ export default function UapChatUI() {
           return (
             <Link
               key={i}
-              href={`/uap/video/${cite.video_id}`}
+              href={`/video/${cite.video_id}`}
               className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-green-100 dark:bg-green-900/40 text-[9px] font-bold text-green-700 dark:text-green-300 align-super mx-0.5 hover:bg-green-200 dark:hover:bg-green-800/60 transition-colors no-underline"
               title={cite.title}
             >
@@ -189,7 +189,7 @@ export default function UapChatUI() {
                   {msg.citations.map((cite, idx) => (
                     <Link
                       key={cite.video_id}
-                      href={`/uap/video/${cite.video_id}`}
+                      href={`/video/${cite.video_id}`}
                       className="flex items-start gap-2 text-xs text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors"
                     >
                       <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-green-100 dark:bg-green-900/40 text-[9px] font-bold text-green-700 dark:text-green-300 flex-shrink-0 mt-0.5">

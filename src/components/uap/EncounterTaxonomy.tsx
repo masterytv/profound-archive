@@ -267,7 +267,7 @@ export function EncounterCoverageSection({ data }: { data: EncounterCoverageData
         Types of encounters and entities reported across this channel&apos;s analyzed videos.
         Based on the{" "}
         <Link
-          href="/uap/channels/methodology"
+          href="/channels/methodology"
           className="text-green-600 dark:text-green-400 hover:underline"
         >
           Hynek classification system

@@ -136,7 +136,7 @@ export default async function PersonDetailPage({ params }: { params: Promise<{ s
         >
           <div className="max-w-4xl mx-auto px-4 py-8 sm:py-12">
             <Link
-              href="/uap/persons"
+              href="/persons"
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-[var(--domain-accent)] transition-colors mb-6"
             >
               <ArrowLeft className="w-3 h-3" />
@@ -182,7 +182,7 @@ export default async function PersonDetailPage({ params }: { params: Promise<{ s
                   </div>
                   {person.avg_credibility_score && (
                     <a
-                      href="/uap/methodology/credibility"
+                      href="/methodology/credibility"
                       target="_blank"
                       rel="noopener noreferrer"
                       title="What is the credibility score?"

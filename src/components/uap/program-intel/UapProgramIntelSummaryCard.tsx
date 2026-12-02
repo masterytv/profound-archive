@@ -101,7 +101,7 @@ export function UapProgramIntelSummaryCard({ data }: UapProgramIntelSummaryCardP
         {/* Methodology link */}
         <div className="pt-3 border-t border-slate-100 dark:border-white/10 mt-auto">
           <Link
-            href="/uap/methodology"
+            href="/methodology"
             className="text-[11px] font-medium text-green-600 dark:text-green-400 hover:underline"
           >
             About our methodology →

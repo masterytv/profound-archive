@@ -47,6 +47,8 @@ export const UFO_SEGMENTS = [
     'people',
     'persons',
     'programs',
+    // Questions redirect to the blog article that answers them (src/app/uap/questions).
+    'questions',
     'search',
     'timeline',
     'video',
@@ -110,6 +112,19 @@ export function publicUrl(pathname: string, cfg: SiteConfig = getSiteConfig()): 
         return clean === '/' ? cfg.ufoOrigin : `${cfg.ufoOrigin}${clean}`;
     }
     return pathname === '/' ? cfg.ndeOrigin : `${cfg.ndeOrigin}${pathname}`;
+}
+
+/**
+ * Markdown stored before the site split (UFO blog posts) links to /uap/...
+ * pages. Rendered on profoundufo.com, point those links at the clean URLs
+ * directly instead of going through a redirect.
+ */
+export function cleanUapLinks(markdown: string, questionHrefs: Record<string, string> = {}): string {
+    // /uap/questions/<slug> has no page: send it where resolveUfoQuestions says.
+    return markdown
+        .replace(/\]\(\/uap\/questions\/([a-z0-9-]+)\/?\)/g, (m, slug: string) =>
+            questionHrefs[slug] ? `](${questionHrefs[slug]})` : m)
+        .replace(/\]\(\/uap(?=[/)?#])\/?/g, '](/');
 }
 
 export type RouteDecision =

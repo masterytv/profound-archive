@@ -34,12 +34,12 @@ export default function UfoAboutPage() {
   const linkCls = "inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors"
 
   const tools = [
-    { icon: <Search className="w-5 h-5 text-emerald-600" />, title: "Transcript Search", desc: "Search every analyzed video by keyword or meaning, down to the moment it was said.", href: "/uap/search" },
-    { icon: <Clock className="w-5 h-5 text-sky-600" />, title: "Encounter Timeline", desc: "Decades of reported events in one view, from landmark cases to recent sightings.", href: "/uap/timeline" },
-    { icon: <Network className="w-5 h-5 text-indigo-600" />, title: "People, Programs & Organizations", desc: "Directories of the witnesses, officials, programs and institutions that come up again and again.", href: "/uap/persons" },
-    { icon: <BarChart3 className="w-5 h-5 text-amber-600" />, title: "Intelligence Dashboard", desc: "Patterns across the whole archive: encounter types, evidence strength, entities and effects.", href: "/uap/intelligence" },
-    { icon: <Radio className="w-5 h-5 text-rose-600" />, title: "Channel Analytics", desc: "The YouTube channels behind the accounts, scored for content and engagement.", href: "/uap/channels" },
-    { icon: <MessageCircle className="w-5 h-5 text-teal-600" />, title: "Research Assistant", desc: "Ask questions in plain language and get answers grounded in the archive, with sources.", href: "/uap/chat" },
+    { icon: <Search className="w-5 h-5 text-emerald-600" />, title: "Transcript Search", desc: "Search every analyzed video by keyword or meaning, down to the moment it was said.", href: "/search" },
+    { icon: <Clock className="w-5 h-5 text-sky-600" />, title: "Encounter Timeline", desc: "Decades of reported events in one view, from landmark cases to recent sightings.", href: "/timeline" },
+    { icon: <Network className="w-5 h-5 text-indigo-600" />, title: "People, Programs & Organizations", desc: "Directories of the witnesses, officials, programs and institutions that come up again and again.", href: "/persons" },
+    { icon: <BarChart3 className="w-5 h-5 text-amber-600" />, title: "Intelligence Dashboard", desc: "Patterns across the whole archive: encounter types, evidence strength, entities and effects.", href: "/intelligence" },
+    { icon: <Radio className="w-5 h-5 text-rose-600" />, title: "Channel Analytics", desc: "The YouTube channels behind the accounts, scored for content and engagement.", href: "/channels" },
+    { icon: <MessageCircle className="w-5 h-5 text-teal-600" />, title: "Research Assistant", desc: "Ask questions in plain language and get answers grounded in the archive, with sources.", href: "/chat" },
   ]
 
   return (
@@ -135,7 +135,7 @@ export default function UfoAboutPage() {
               interest get a documented credibility score, so you can follow a thread across hundreds of
               independent sources.
             </p>
-            <Link href="/uap/methodology" className={linkCls}>
+            <Link href="/methodology" className={linkCls}>
               Read our methodology <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
