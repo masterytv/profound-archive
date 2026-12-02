@@ -86,6 +86,7 @@ Working rules for AI sessions:
 | Poem v0: When They Press Play, 2026-12-02 | `1stAz2uFQQrwQhf4QPRoj90puPzB7KfgrGtM8jpoX5AA` | dev | First poem, written as a companion to the model short (life review, the light's question, asking to go back) |
 | Poem v1: Who's Driving, 2026-12-02 | `1aJxc5mZ0Kn9QWbMej9T4dZjkek_LepFUM40yHF1Bz9g` | dev | Draft on the skeleton: fear as the driver, experiencers named by surname, refrain that breaks on "and—" |
 | Poem v2: The One Who Wanted to Be Two, 2026-12-02 | `1pB_WHZ4kIei3CnRRCBWP_iCjORF70toyfp31L2oTPr4` | dev | Direction D: the One splits into eight billion to learn what it's like to be somebody; experiencers as the pieces that briefly remember; no named quotes |
+| Poem v3: Leave Knowing, 2026-12-02 | `1SAA2EnNc_19BtFIQcOPEBO-0Yem61xM4HOULQmHp3Lo` | dev | Direction C: a poem to one loved person, "it's going to be okay," with experiencer lessons in the speaker's own voice |
 
 ## Book — *Proof of (After)Life* (working title)
 
