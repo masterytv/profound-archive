@@ -85,6 +85,7 @@ Working rules for AI sessions:
 | Poem Workshop: Who's Driving, Quote Bank and Skeleton, 2026-12-02 | `1E23JRMO1QWyUPOgHfI6gkGV6IIcTtk-zvBwX7Um4p0I` | dev | Spoken-word poem workshop: analysis of the model short, Tom's trance draft verbatim, an experiencer quote bank by beat (names, video IDs, attribution flags) and the "Who's Driving" skeleton |
 | Poem v0: When They Press Play, 2026-12-02 | `1stAz2uFQQrwQhf4QPRoj90puPzB7KfgrGtM8jpoX5AA` | dev | First poem, written as a companion to the model short (life review, the light's question, asking to go back) |
 | Poem v1: Who's Driving, 2026-12-02 | `1aJxc5mZ0Kn9QWbMej9T4dZjkek_LepFUM40yHF1Bz9g` | dev | Draft on the skeleton: fear as the driver, experiencers named by surname, refrain that breaks on "and—" |
+| Poem v2: The One Who Wanted to Be Two, 2026-12-02 | `1pB_WHZ4kIei3CnRRCBWP_iCjORF70toyfp31L2oTPr4` | dev | Direction D: the One splits into eight billion to learn what it's like to be somebody; experiencers as the pieces that briefly remember; no named quotes |
 
 ## Book — *Proof of (After)Life* (working title)
 
