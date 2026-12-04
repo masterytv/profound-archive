@@ -301,12 +301,17 @@ export async function listUapExperiencers(supabase: SupabaseClient, p: Experienc
     const profiles = (page.data ?? []) as UapProfileRow[];
 
     const ids = [...new Set(profiles.flatMap((r) => r.video_ids ?? []))];
-    const [vids, analyses] = await Promise.all([
+    const [vids, analyses, encounters] = await Promise.all([
         readAll<UapVidRow>((part) => supabase.from('uap_vids').select(VID_COLUMNS).in('video_id', part), ids, 'uap_vids'),
         readAll<{ video_id: string; content_safety: unknown }>(
             (part) => supabase.from('uap_analysis').select('video_id,content_safety').in('video_id', part),
             ids,
             'uap_analysis',
+        ),
+        readAll<Pick<UapEncounterRow, 'video_id' | 'experiencer_name' | 'source_type'>>(
+            (part) => supabase.from('uap_encounters').select('video_id,experiencer_name,source_type').in('video_id', part),
+            ids,
+            'uap_encounters',
         ),
     ]);
     const channelIds = [...new Set(vids.map((v) => v.channel_id).filter((x): x is string => !!x))];
@@ -321,8 +326,59 @@ export async function listUapExperiencers(supabase: SupabaseClient, p: Experienc
         total: count.count ?? 0,
         page: p.page,
         limit: p.limit,
-        experiencers: experiencersFrom(profiles, vids, analyses, channels),
+        experiencers: experiencersFrom(profiles, vids, analyses, channels, encounters),
     };
+}
+
+const TITLES = /^(mr|mrs|ms|miss|dr|prof|sir|major|maj|col|colonel|lt|lieutenant|capt|captain|cmdr|commander|sgt|sergeant|gen|general|adm|admiral|cpl|corporal|pvt|private|rev|father|sister|brother|jr|sr|ii|iii|iv)$/;
+
+/** A name's words for matching, lower case without accents, titles and suffixes dropped. Pure. */
+function nameWords(name: string | null | undefined): string[] {
+    return (name ?? '')
+        .replace(/\([^)]*\)/g, ' ')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .split(/[^a-z'’-]+/)
+        .filter((w) => w && !TITLES.test(w));
+}
+
+/** A person's surname, titles and suffixes ignored. Pure. */
+export function surnameOf(name: string | null | undefined): string | null {
+    const w = nameWords(name);
+    return w.length ? w[w.length - 1] : null;
+}
+
+/**
+ * Whether two names are one person: the same surname, and when both give a first name, the same first name or initial
+ * ("Major Jesse Marcel" is "Jesse Marcel Sr."; Betty Hill is not Barney Hill). Pure.
+ */
+export function samePerson(a: string | null | undefined, b: string | null | undefined): boolean {
+    const x = nameWords(a);
+    const y = nameWords(b);
+    if (!x.length || !y.length || x[x.length - 1] !== y[y.length - 1]) return false;
+    if (x.length < 2 || y.length < 2) return true;
+    const [f, g] = [x[0], y[0]];
+    return f === g || ((f.length === 1 || g.length === 1) && f[0] === g[0]);
+}
+
+const FIRSTHAND = new Set(['direct_experiencer', 'interview_with_experiencer']);
+
+/**
+ * What a video is for one person, from the analysis (Short Maker, 2026-12-04: a profile's videos include every video
+ * that names the person, and Jesse Marcel's Short was made from one that tells Kenneth Arnold's sighting). "tells" when
+ * an encounter of theirs is told firsthand or in an interview, "retold" when someone else tells it, "mentioned" when the
+ * video's encounters are other people's, null when the analysis has no encounters to say by. Pure.
+ */
+export function roleOf(person: string, vid: Pick<UapVidRow, 'experiencer_name'>, encounters: Pick<UapEncounterRow, 'experiencer_name' | 'source_type'>[]): { role: 'tells' | 'retold' | 'mentioned' | null; others: number } {
+    const listed = (vid.experiencer_name ?? '').split(',').map((n) => stated(n.trim())).filter((n): n is string => !!n);
+    const names = encounters.length ? encounters.map((e) => stated(e.experiencer_name)).filter((n): n is string => !!n) : listed;
+    const others = names.filter((n, i) => !samePerson(person, n) && names.findIndex((m) => samePerson(m, n)) === i).length;
+    const mine = encounters.filter((e) => samePerson(person, e.experiencer_name));
+    if (mine.some((e) => FIRSTHAND.has(e.source_type ?? ''))) return { role: 'tells', others };
+    if (mine.length) return { role: 'retold', others };
+    if (!encounters.length && listed.some((n) => samePerson(person, n))) return { role: null, others };
+    return { role: encounters.length || listed.length ? 'mentioned' : null, others };
 }
 
 /** The list's people from their rows. Pure. */
@@ -331,7 +387,10 @@ export function experiencersFrom(
     vids: UapVidRow[],
     analyses: { video_id: string; content_safety: unknown }[],
     channels: UapChannelRow[],
+    encounters: Pick<UapEncounterRow, 'video_id' | 'experiencer_name' | 'source_type'>[] = [],
 ): Experiencer[] {
+    const encountersBy = new Map<string, Pick<UapEncounterRow, 'video_id' | 'experiencer_name' | 'source_type'>[]>();
+    for (const e of encounters) encountersBy.set(e.video_id, [...(encountersBy.get(e.video_id) ?? []), e]);
     const vidBy = new Map(vids.map((v) => [v.video_id, v]));
     const safetyBy = new Map(analyses.map((a) => [a.video_id, safetyFlags(a.content_safety).flags]));
     const channelBy = new Map(channels.map((c) => [c.channel_id, c]));
@@ -354,6 +413,7 @@ export function experiencersFrom(
                         published_at: v.date ? v.date.slice(0, 10) : null,
                         summary: v.analysis_uap_summary,
                         safety_flags: safetyBy.get(v.video_id) ?? [],
+                        ...roleOf(r.display_name!.trim(), v, encountersBy.get(v.video_id) ?? []),
                     },
                 ];
             });

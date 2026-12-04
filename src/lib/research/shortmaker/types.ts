@@ -143,6 +143,14 @@ export const ExperiencerVideoSchema = z.object({
     published_at: z.string().nullable(),
     summary: z.string().nullable(),
     safety_flags: z.array(z.string()),
+    /**
+     * UFO list only: what the video is for this person. "tells": their own encounter, told by them (firsthand or
+     * interviewed); "retold": their encounter told by someone else; "mentioned": the video tells other people's
+     * encounters and only names them; null: the analysis can't say.
+     */
+    role: z.enum(['tells', 'retold', 'mentioned']).nullable().optional(),
+    /** UFO list only: how many other people's encounters the video tells. */
+    others: z.number().optional(),
 });
 
 /** A published experiencer profile, as on projectprofound.org/experiencer. */
