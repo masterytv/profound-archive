@@ -37,7 +37,7 @@ vi.mock('@supabase/supabase-js', () => ({
 import { GET as listGET } from '@/app/api/research/uap/experiencers/route';
 import { GET as caseGET } from '@/app/api/research/uap/cases/[videoId]/route';
 import { resetRateLimit } from '@/lib/rate-limit';
-import { encounterFrom, stated } from '@/lib/research/shortmaker/uap';
+import { encounterFrom, roleOf, samePerson, stated, surnameOf } from '@/lib/research/shortmaker/uap';
 import { UapCaseResponseSchema, UapExperiencersResponseSchema } from '@/lib/research/shortmaker/uap-types';
 
 const KEY = 'test-shortmaker-key';
@@ -168,6 +168,8 @@ describe('GET /api/research/uap/experiencers', () => {
         // Out of scope (tier 3) and hidden-channel videos are left out.
         expect(travis.videos.map((v) => v.video_id)).toEqual([ID_T]);
         expect(travis.videos[0]).toMatchObject({ summary: 'Travis Walton was a logger...', safety_flags: ['distressing_content'], pp_url: `https://profoundufo.com/video/${ID_T}` });
+        // His own encounter, told by him.
+        expect(travis.videos[0]).toMatchObject({ role: 'tells', others: 0 });
     });
 
     it('validates paging and returns 503 when the database fails', async () => {
@@ -193,5 +195,29 @@ describe('helpers', () => {
         });
         expect(e.military).toBe('Navy, Commander, training flight');
         expect(encounterFrom({ video_id: ID_T, encounter_index: 0, encounter_label: null, experiencer_name: null, source_type: null, hynek_type: null, encounter_context: null, evidence_score: null, contact_depth_score: null, transformation_score: null })).toMatchObject({ place: null, witnesses: null, named_witnesses: [], connected_cases: [] });
+    });
+
+    it('says what a video is for a person: tells, retold, mentioned, or unknown', () => {
+        expect(surnameOf('Major Jesse Marcel')).toBe('marcel');
+        expect(surnameOf('Jesse Marcel Sr.')).toBe('marcel');
+        expect(surnameOf('José Núñez')).toBe('nunez');
+        expect(samePerson('Major Jesse Marcel', 'Jesse Marcel Sr.')).toBe(true);
+        expect(samePerson('Betty Hill', 'Barney Hill')).toBe(false);
+        expect(samePerson('R. Walton', 'Travis Walton')).toBe(false);
+        expect(samePerson('T. Walton', 'Travis Walton')).toBe(true);
+        expect(samePerson('Lazar', 'Bob Lazar')).toBe(true);
+        expect(roleOf('Barney Hill', { experiencer_name: 'Betty Hill' }, [{ experiencer_name: 'Betty Hill', source_type: 'direct_experiencer' }])).toEqual({ role: 'mentioned', others: 1 });
+        const arnold = { experiencer_name: 'Kenneth Arnold, Jesse Marcel' };
+        const arnoldTells = [{ experiencer_name: 'Kenneth Arnold', source_type: 'direct_experiencer' }];
+        expect(roleOf('Major Jesse Marcel', arnold, arnoldTells)).toEqual({ role: 'mentioned', others: 1 });
+        expect(roleOf('Kenneth Arnold', arnold, arnoldTells)).toEqual({ role: 'tells', others: 0 });
+        expect(roleOf('Kenneth Arnold', arnold, [{ experiencer_name: 'Kenneth Arnold', source_type: 'retold_encounter' }])).toEqual({ role: 'retold', others: 0 });
+        expect(roleOf('Betty Hill', { experiencer_name: 'Betty Hill, Barney Hill, Travis Walton' }, [
+            { experiencer_name: 'Betty Hill', source_type: 'interview_with_experiencer' },
+            { experiencer_name: 'Travis Walton', source_type: 'retold_encounter' },
+        ])).toEqual({ role: 'tells', others: 1 });
+        // Named, but the analysis has no encounters to say by.
+        expect(roleOf('Jesse Marcel', arnold, [])).toEqual({ role: null, others: 1 });
+        expect(roleOf('Jesse Marcel', { experiencer_name: null }, [])).toEqual({ role: null, others: 0 });
     });
 });
