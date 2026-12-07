@@ -25,6 +25,31 @@ export function compareStr(a: string, b: string): number {
 }
 
 /**
+ * Canonical JSON: object keys sorted recursively (by code unit), arrays in their order, undefined-valued properties dropped
+ * (as JSON.stringify does). Postgres jsonb stores keys in its own order, so a value read back from a jsonb column must
+ * NEVER be compared or hashed with a plain JSON.stringify; use this (or sameJson) for every such comparison and hash.
+ */
+export function canonicalJson(v: unknown): string {
+  return JSON.stringify(sortKeysDeep(v));
+}
+
+/** Two JSON values are equal when their canonical forms are (key order does not matter, array order does). */
+export function sameJson(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b);
+}
+
+function sortKeysDeep(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeysDeep);
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(o).sort(compareStr)) if (o[k] !== undefined) out[k] = sortKeysDeep(o[k]);
+    return out;
+  }
+  return v;
+}
+
+/**
  * Pseudonymous person codes P0001, P0002, ... assigned in order of seedRank(seed, person_key).
  * Deterministic for a given (seed, set of keys); input order does not matter; at least 4 digits.
  */

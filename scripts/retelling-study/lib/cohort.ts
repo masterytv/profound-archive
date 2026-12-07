@@ -18,9 +18,10 @@
  */
 import { readFileSync } from 'fs';
 import {
-  CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, LONG_RUN_MIN_TELLINGS, PILOT_GROUPS, type PilotGroup, type StudyMode,
+  CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, LONG_RUN_MIN_TELLINGS, PILOT_GROUPS, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, RT_MAX_UNBILLED_ATTEMPTS,
+  UNBILLED_ATTEMPTS_EXHAUSTED, type PilotGroup, type StudyMode,
 } from './config';
-import { compareStr, sha256Hex } from './hash';
+import { compareStr, sameJson, sha256Hex } from './hash';
 import { makePairs, type TellingPair } from './pairs';
 import { effectiveDateMs, type SnapshotRow } from './snapshot';
 import { rtTablesExist, type Db } from './supabase';
@@ -219,13 +220,24 @@ export type ExclusionReason =
   /** Failed and not retried because the run's retry allowance was used (own flow line, not a model failure). */
   | 'not_retried_allowance'
   /** Failed and not retried because the budget gate refused the retry (billed input above the counted input). */
-  | 'not_retried_cap';
+  | 'not_retried_cap'
+  /** The API gave no answer in RT_MAX_UNBILLED_ATTEMPTS tries (expired, canceled, errored without usage): nothing was billed. */
+  | 'no_api_answer';
 
 /** Flow-line labels of the exclusion reasons that are not self-explanatory from their name. */
 export const EXCLUSION_LABELS: Partial<Record<ExclusionReason, string>> = {
   not_retried_allowance: 'not retried: retry allowance used',
   not_retried_cap: 'not retried: retry refused by the cap',
+  no_api_answer: `API gave no answer after ${RT_MAX_UNBILLED_ATTEMPTS} tries`,
 };
+
+/** The exclusion reason of a request that failed for good WITHOUT a model answer (final attempt only), or null. */
+export function failedForGoodReason(errors: ReadonlyArray<string | null | undefined>): ExclusionReason | null {
+  if (errors.includes(RETRY_ALLOWANCE_EXHAUSTED)) return 'not_retried_allowance';
+  if (errors.includes(RETRY_REFUSED_BY_CAP)) return 'not_retried_cap';
+  if (errors.includes(UNBILLED_ATTEMPTS_EXHAUSTED)) return 'no_api_answer';
+  return null;
+}
 
 export interface ExclusionResult {
   people: StudyPerson[];
@@ -242,7 +254,7 @@ export interface ExclusionResult {
  * reason it left (the first reason found). Videos not in `excludedBy` stay.
  */
 export function applyExclusions(people: ReadonlyArray<StudyPerson>, excludedBy: ReadonlyMap<string, ExclusionReason>): ExclusionResult {
-  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [], not_retried_allowance: [], not_retried_cap: [] };
+  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [], not_retried_allowance: [], not_retried_cap: [], no_api_answer: [] };
   const kept: StudyPerson[] = [];
   const dropped: string[] = [];
   let tellingsIn = 0;
@@ -311,10 +323,10 @@ export async function buildStudyCohort(i: BuildCohortInput): Promise<BuiltCohort
   const capSeed = String((s1.params.thresholds as { capSeed?: unknown } | undefined)?.capSeed ?? CAP_SEED);
   const prepare = await runPrepare({ rows, loadTexts: makeTextLoader(i.db, snap), capSeed });
   const recorded = s1.params.thresholds;
-  if (recorded && JSON.stringify(recorded) !== JSON.stringify(prepare.thresholds)) {
+  if (recorded && !sameJson(recorded, prepare.thresholds)) {
     throw new CohortError(`S1 thresholds differ from those recorded by ${s1RunId}; refusing (recorded ${JSON.stringify(recorded)})`);
   }
-  if (i.mode !== 'pilot' && s1.params.flow !== undefined && JSON.stringify(s1.params.flow) !== JSON.stringify(prepare.flow.toJSON())) {
+  if (i.mode !== 'pilot' && s1.params.flow !== undefined && !sameJson(s1.params.flow, prepare.flow.toJSON())) {
     throw new CohortError(`the S1 flow table recomputed now differs from the one recorded by ${s1RunId}; the inputs changed, refusing`);
   }
   if (i.mode === 'pilot' && pilot) {

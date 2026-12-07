@@ -17,7 +17,7 @@
  */
 import { validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import { normalize, quoteEnd, verifyQuote, verifyQuoteInRange, type NormalizedTranscript } from '../lib/quotes';
-import type { ExclusionReason } from '../lib/cohort';
+import { failedForGoodReason, type ExclusionReason } from '../lib/cohort';
 
 export const SEGMENT_SPEAKERS = ['EXPERIENCER', 'INTERVIEWER', 'OTHER'] as const;
 export const SEGMENT_TYPES = ['NDE', 'BACKSTORY', 'AFTER', 'OTHER'] as const;
@@ -163,9 +163,9 @@ export function classifyTelling(rows: ReadonlyArray<StoredSegment>): ExclusionRe
   if (rows.length === 0) return 'segmentation_failed';
   const attempt = Math.max(...rows.map((r) => r.attempt));
   const cur = rows.filter((r) => r.attempt === attempt);
-  // failed and not retried (allowance used / refused by the cap): their own exclusion step, not a segmentation failure
-  if (cur.some((r) => r.error === 'retry_allowance_exhausted')) return 'not_retried_allowance';
-  if (cur.some((r) => r.error === 'retry_refused_by_cap')) return 'not_retried_cap';
+  // failed with no model answer (not retried: allowance used / refused by the cap; or the API gave none in 5 tries): their own exclusion steps, not a segmentation failure
+  const gone = failedForGoodReason(cur.map((r) => r.error));
+  if (gone) return gone;
   if (cur.some((r) => r.error === 'narrated_reading')) return 'narrated_reading';
   if (cur.every((r) => !r.valid) && cur.some((r) => r.speaker === null)) return 'segmentation_failed';
   if (cur.some((r) => r.target_person_confident === false)) return 'target_not_confident';

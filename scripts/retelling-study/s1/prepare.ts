@@ -12,6 +12,7 @@
 import { CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, PILOT_GROUPS, SNAPSHOT_SEED } from '../lib/config';
 import { CliError, gitSha, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { csvText } from '../lib/csv';
+import { sameJson } from '../lib/hash';
 import { extractStatedDate } from '../lib/dates';
 import type { Env } from '../lib/env';
 import { makePairs } from '../lib/pairs';
@@ -166,7 +167,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   if (error) throw new Error(`read rt_runs failed: ${error.message}`);
   const prev = ((data ?? []) as unknown as Array<{ id: string; status: string; params: { file_hashes?: unknown } }>)[0];
   if (prev) {
-    if (JSON.stringify(prev.params.file_hashes) !== JSON.stringify(params.file_hashes)) throw new CliError(`run ${runId} already recorded with different outputs; refusing (use a new --run-id if the inputs legitimately changed)`);
+    if (!sameJson(prev.params.file_hashes, params.file_hashes)) throw new CliError(`run ${runId} already recorded with different outputs; refusing (use a new --run-id if the inputs legitimately changed)`);
     if (prev.status === 'completed') {
       log(`run ${runId} already recorded with identical outputs (status completed); nothing to do`);
     } else if (prev.status === 'running') {

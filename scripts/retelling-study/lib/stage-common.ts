@@ -2,7 +2,7 @@
  * Helpers shared by the S2, S3 and S4 stage modules.
  */
 import { MODE_TAG, PROMPT_VERSION, RETRY_ORDER_SEED, STAGE_SETTINGS, STUDY_DATE_TAG, type PaidStage, type StudyMode } from './config';
-import { sha256Hex } from './hash';
+import { canonicalJson, sha256Hex } from './hash';
 import { loadStagePrompt, type StagePrompt } from './rt-prompts';
 import { requireEnv, type Env } from './env';
 import { selectAllKeyset, type Db } from './supabase';
@@ -27,15 +27,7 @@ export function modelFor(stage: PaidStage, env: Env = process.env): string {
 
 /** Stable JSON (sorted keys) hash of a plan, recorded in rt_runs.params so a changed plan is noticed. */
 export function planSha256(plan: unknown): string {
-  return sha256Hex(JSON.stringify(sortKeys(plan)));
-}
-
-function sortKeys(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(sortKeys);
-  if (v && typeof v === 'object') {
-    return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortKeys(x)]));
-  }
-  return v;
+  return sha256Hex(canonicalJson(plan));
 }
 
 export function snapshotMap(rows: ReadonlyArray<SnapshotRow>): Map<string, SnapshotRow> {

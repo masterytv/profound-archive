@@ -406,7 +406,15 @@ describe('S1 refuses an incomplete snapshot', () => {
     s1.status = 'failed';
     await expect(t.run(['--write'])).rejects.toThrow(/status "failed"/);
     s1.status = 'running';
-    (s1.params as { file_hashes: Record<string, string> }).file_hashes.tellings = 'x';
+    // jsonb returns keys in its own order: a re-ordered but equal file_hashes is the same run; a changed value is refused
+    const fh = (s1.params as { file_hashes: Record<string, string> }).file_hashes;
+    const orig = { ...fh };
+    (s1.params as { file_hashes: Record<string, string> }).file_hashes = Object.fromEntries(Object.entries(orig).reverse());
+    s1.status = 'running';
+    await t.run(['--write']);
+    expect(s1.status).toBe('completed');
+    s1.status = 'running';
+    (s1.params as { file_hashes: Record<string, string> }).file_hashes = { ...Object.fromEntries(Object.entries(orig).reverse()), tellings: 'x' };
     await expect(t.run(['--write'])).rejects.toThrow(/different outputs/);
   });
 });

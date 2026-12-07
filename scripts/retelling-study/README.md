@@ -280,6 +280,9 @@ A recorded plan is never changed: a different request set or cap under the same 
   (not `segmentation_failed`), S3 and S4 the same (not `details_failed`), and the S4 same-event flow line `not retried: retry
   allowance used` (not `no_answer`). There is no subset or follow-up run. If many are excluded, **stop and report to the owner
   before anything else**.
+- **No answer from the API.** A request whose 5 tries all gave no answer (`unbilled_attempts_exhausted`; nothing was billed) has its
+  own exclusion reason and flow line in S2, S3 and S4: `API gave no answer after 5 tries` (not `segmentation_failed`, not
+  `details_failed`, not `no_answer`).
 - **Retry refused by the cap.** Before a retry is sent, the cumulative check (`assertRetryBudget`: spent so far + the retries
   queued + this one against the run's own cap, and the study budget with the other runs) must pass. If billed input came in above
   what was counted, a retry the allowance allowed may no longer fit: it is **not sent**; the request is marked failed with
@@ -310,7 +313,7 @@ A recorded plan is never changed: a different request set or cap under the same 
   together with the other runs); nothing lifts that. A request truncated when it already had the 64,000-token output cap is **not**
   retried (the same truncation would be paid for again): it fails with `error = truncated_at_output_cap_64000`. An S4 answer whose
   same-event evidence is unverified (below) is retried the same way, inside the cap and the retry allowance, at most 3 billed attempts in all. The S4 flow reports how
-  many attempts such pairs really had (`unverified after N attempt(s): X pairs`), never "after all attempts".
+  many attempts such pairs really had (`unverified after N billed attempt(s): X pairs`: billed attempts, truncated ones included, read from `rt_raw_responses`; unbilled tries do not count), never "after all attempts".
 - **Transcript hashes are verified against `rt_snapshot` before any text is sent** (every estimate, every submit, every
   parse). A changed transcript stops the run with no API call.
 - Token counting uses the **free `countTokens` endpoint** (as in book-tally) except under `--dry-run`.
@@ -455,3 +458,10 @@ blind mark kinds cannot be flagged as having shown the AI answer).
   date search does not exist yet.
 - `from-db-preview` recomputes the S0 eligibility with the default seeds; the person codes it shows
   equal the ones S0 `--write` will assign only if the data and the seed are the same.
+
+## jsonb comparisons
+
+Postgres `jsonb` returns object keys in its own order, so a value read back from a jsonb column (`rt_runs.params`, `estimate`,
+S1 thresholds and flow, file hashes, plans) is **never** compared or hashed with a plain `JSON.stringify`. Use `sameJson` /
+`canonicalJson` (`lib/hash.ts`: keys sorted recursively, arrays in order); `planSha256` uses it. `tests/canonical-json.test.ts`
+scans the sources for the old pattern.

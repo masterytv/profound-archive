@@ -3,7 +3,7 @@
  */
 import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, type StudyMode } from '../lib/config';
 import { groupByRun, type Reuse } from '../lib/reuse';
-import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
+import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, failedForGoodReason, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, customIdFor, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { wordCount } from '../lib/hash';
 import { pairId } from '../lib/pairs';
@@ -109,14 +109,12 @@ export function alignUserMessage(textA: string, textB: string, listA: ReadonlyAr
   return `Telling A, transcript:\n\n${textA}\n\nTelling B, transcript:\n\n${textB}\n\nDetails of telling A (JSON):\n${json(listA)}\n\nDetails of telling B (JSON):\n${json(listB)}`;
 }
 
-/** 'not_retried_allowance' / 'not_retried_cap' when the final attempt of a telling's S3 request failed without being retried; else null. */
+/** 'not_retried_allowance' / 'not_retried_cap' / 'no_api_answer' when the final attempt of a telling's S3 request failed without a model answer; else null. */
 export function notRetriedReason(rows: ReadonlyArray<Pick<StoredDetail, 'attempt' | 'error'>>): ExclusionReason | null {
   if (rows.length === 0) return null;
   const top = Math.max(...rows.map((r) => r.attempt));
   const cur = rows.filter((r) => r.attempt === top);
-  if (cur.some((r) => r.error === 'retry_allowance_exhausted')) return 'not_retried_allowance';
-  if (cur.some((r) => r.error === 'retry_refused_by_cap')) return 'not_retried_cap';
-  return null;
+  return failedForGoodReason(cur.map((r) => r.error));
 }
 
 export const pairKey = (a: string, b: string) => `${a}_${b}`;

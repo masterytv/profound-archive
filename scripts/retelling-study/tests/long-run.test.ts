@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
 import { STAGE_SETTINGS } from '../lib/config';
 import type { EngineCtx } from '../lib/engine';
+import { buildStudyCohort } from '../lib/cohort';
 import { sha256Hex, wordCount } from '../lib/hash';
 import { prepareTranscript } from '../lib/quotes';
 import { assertReuseCompatible, s2Reuse } from '../lib/reuse';
@@ -166,7 +167,7 @@ describe('S2 long-run plan (planS2) on a small synthetic S1 cohort', () => {
     return Array.from({ length: 1200 }, (_, i) => (i % 2 === 0 ? STOP[Math.floor(rnd() * STOP.length)] : `${v}u${i}`)).join(' ');
   };
   const ids = Array.from({ length: 11 }, (_, i) => `l${i}`);
-  function cohortFixture(over: { fullModel?: string; fullPromptSha?: string } = {}) {
+  function cohortFixture(over: { fullModel?: string; fullPromptSha?: string; s1Params?: Record<string, unknown> } = {}) {
     const texts = Object.fromEntries(ids.map((v, i) => [v, bigText(v, i + 1)]));
     const snap: SnapshotRow[] = ids.map((video_id, i) => ({
       video_id, person_key: 'profile:1', person_code: 'P0001', transcript_column: 'subtitles_punctuated', transcript_sha256: sha256Hex(texts[video_id]), word_count: wordCount(texts[video_id]),
@@ -178,7 +179,7 @@ describe('S2 long-run plan (planS2) on a small synthetic S1 cohort', () => {
       ...world(ids.map((id) => ({ id, text: texts[id] }))),
       rt_runs: [
         { id: SNAP, stage: 'S0', status: 'completed', params: { summary: { videos: snap.length } }, batch_ids: [] },
-        { id: S1, stage: 'S1', status: 'completed', snapshot_run_id: SNAP, params: {}, batch_ids: [] },
+        { id: S1, stage: 'S1', status: 'completed', snapshot_run_id: SNAP, params: over.s1Params ?? {}, batch_ids: [] },
         {
           id: 'rt-s2-full-20261207', stage: 'S2', status: 'completed', model: over.fullModel ?? MODEL, scope: 'full', batch_ids: ['msgbatch_1'],
           params: {
@@ -205,5 +206,25 @@ describe('S2 long-run plan (planS2) on a small synthetic S1 cohort', () => {
   it('refuses when the full S2 run used another model or another prompt', async () => {
     await expect(planS2(cohortFixture({ fullModel: OTHER_MODEL }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: .*model/);
     await expect(planS2(cohortFixture({ fullPromptSha: 'd'.repeat(64) }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: .*prompt/);
+  });
+  // Postgres jsonb returns object keys in its own order (shortest key first, then by bytes): the S1 comparisons must not care.
+  const jsonbOrder = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(jsonbOrder);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.length - b.length || (a < b ? 1 : -1)).map(([k, x]) => [k, jsonbOrder(x)]));
+    return v;
+  };
+  it('S1 thresholds and flow read back from jsonb with their keys reordered still match; a changed value is refused', async () => {
+    const base = cohortFixture();
+    const first = await buildStudyCohort({ db: base.f.db, mode: 'long_run', log: () => undefined });
+    const thresholds = first.prepare.thresholds as unknown as Record<string, unknown>;
+    const flow = first.prepare.flow.toJSON();
+    expect(JSON.stringify(jsonbOrder(thresholds))).not.toBe(JSON.stringify(thresholds));              // the reordering is real
+    const reordered = cohortFixture({ s1Params: { thresholds: jsonbOrder(thresholds), flow: jsonbOrder(flow) } });
+    await expect(buildStudyCohort({ db: reordered.f.db, mode: 'long_run', log: () => undefined })).resolves.toMatchObject({ s1: { id: S1 } });
+    const badT = cohortFixture({ s1Params: { thresholds: jsonbOrder({ ...thresholds, dupMinBlock: Number(thresholds.dupMinBlock) + 1 }), flow: jsonbOrder(flow) } });
+    await expect(buildStudyCohort({ db: badT.f.db, mode: 'long_run', log: () => undefined })).rejects.toThrow(/S1 thresholds differ/);
+    const changedFlow = flow.map((r, n) => (n === 0 ? { ...r, remaining: r.remaining + 1 } : r));
+    const badF = cohortFixture({ s1Params: { thresholds: jsonbOrder(thresholds), flow: jsonbOrder(changedFlow) } });
+    await expect(buildStudyCohort({ db: badF.f.db, mode: 'long_run', log: () => undefined })).rejects.toThrow(/flow table .* differs/);
   });
 });

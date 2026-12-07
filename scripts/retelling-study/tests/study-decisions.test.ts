@@ -6,13 +6,13 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { assertCommittedPilot, assertUpstreamPilotSha, CohortError, loadPilotSample, parsePilotShaRecord, readPilotShaRecord } from '../lib/cohort';
+import { EXCLUSION_LABELS, assertCommittedPilot, failedForGoodReason, assertUpstreamPilotSha, CohortError, loadPilotSample, parsePilotShaRecord, readPilotShaRecord } from '../lib/cohort';
 import { sha256Hex } from '../lib/hash';
 import { cleanDisplayName, loadDisplayNames, nameFromKey, s2UserPrefix } from '../lib/names';
 import { groupByRun, ownVideos, reusableVideos } from '../lib/reuse';
 import { readS2SegmentsFor } from '../s3/stage';
-import { readS3DetailsFor } from '../s4/stage';
-import { judgementOf, pairStates, sameEventFlow, sameEventFlowLines, type FlowRow } from '../s4/flow';
+import { notRetriedReason, readS3DetailsFor } from '../s4/stage';
+import { judgementOf, pairStates, readSameEventFlow, sameEventFlow, sameEventFlowLines, type FlowRow } from '../s4/flow';
 import { compareRecall, recallModelEnv, recallParams, recallPlan, recallReportLines, sampleRecallPairs, RecallCheckError } from '../s4/recall';
 import { fakeDb } from './fakes';
 
@@ -77,36 +77,55 @@ describe('same-event flow', () => {
   const unverified = [{ pair_id: 'P5:j:k', person_code: 'P5' }];
   it('counts yes / no / unclear / no answer, excluded pairs, and people left without an aligned pair', () => {
     const f = sameEventFlow(pairs, rows);
-    expect(f.pairs).toEqual({ total: 5, yes: 2, no: 1, unclear: 1, unverified: 0, not_retried_allowance: 0, not_retried_cap: 0, no_answer: 1, aligned: 1 });
+    expect(f.pairs).toEqual({ total: 5, yes: 2, no: 1, unclear: 1, unverified: 0, not_retried_allowance: 0, not_retried_cap: 0, no_api_answer: 0, no_answer: 1, aligned: 1 });
     expect(f.alignedPairIds).toEqual(['P1:a:b']);
     expect(f.people).toEqual({ total: 4, withAlignedPair: 1, dropped: 3 });
     expect(f.droppedPeople).toEqual(['P2', 'P3', 'P4']);
     expect(sameEventFlowLines(f).join('\n')).toMatch(/same event yes 2 \(aligned 1\), no 1, unclear 1, no usable answer 1[\s\S]*excluded from C1\/C2: 4 pairs.*dropped \(no aligned pair\): 3/);
   });
-  it('S3: a verdict whose evidence stayed unverified after all attempts is its own flow line: excluded, counted as neither yes, no nor unclear', () => {
+  it('S3: a verdict whose evidence stayed unverified after its billed attempts is its own flow line: excluded, counted as neither yes, no nor unclear', () => {
     const f = sameEventFlow([...pairs, ...unverified], [...rows, row('P5:j:k', 'same_event_evidence_unverified', false, 1), row('P5:j:k', 'same_event_evidence_unverified', false, 2), row('P5:j:k', 'same_event_evidence_unverified', false, 3)]);
-    expect(f.pairs).toEqual({ total: 6, yes: 2, no: 1, unclear: 1, unverified: 1, not_retried_allowance: 0, not_retried_cap: 0, no_answer: 1, aligned: 1 });
+    expect(f.pairs).toEqual({ total: 6, yes: 2, no: 1, unclear: 1, unverified: 1, not_retried_allowance: 0, not_retried_cap: 0, no_api_answer: 0, no_answer: 1, aligned: 1 });
     expect(f.unverifiedAttempts).toEqual({ 3: 1 });
     expect(f.alignedPairIds).toEqual(['P1:a:b']);
     expect(f.droppedPeople).toEqual(['P2', 'P3', 'P4', 'P5']);
     const text = sameEventFlowLines(f).join('\n');
     expect(text).toMatch(/same event yes 2 \(aligned 1\), no 1, unclear 1, no usable answer 1/);
-    expect(text).toMatch(/same-event evidence unverified: 1 pairs.*unverified after 3 attempts: 1/);
+    expect(text).toMatch(/same-event evidence unverified: 1 pairs.*unverified after 3 billed attempts: 1/);
     expect(judgementOf('same_event_evidence_unverified')).toBe('unverified');
   });
   it('own flow lines for requests that were NOT retried: allowance used / refused by the cap (not no_answer, not unverified)', () => {
     const rs = [{ pair_id: 'P6:l:m', person_code: 'P6' }, { pair_id: 'P7:n:o', person_code: 'P7' }, { pair_id: 'P8:p:q', person_code: 'P8' }, { pair_id: 'P9:r:s', person_code: 'P9' }];
+    // P9: the API gave no answer in 5 tries (unbilled): its own line
     const f = sameEventFlow(rs, [
       row('P6:l:m', 'retry_allowance_exhausted', false, 1),                                        // API-level failure, allowance used: a failed row
       row('P7:n:o', 'same_event_evidence_unverified', false, 1), row('P7:n:o', 'retry_refused_by_cap', false, 1),   // an unverified answer, then the marker (final, wins)
       row('P8:p:q', 'same_event_evidence_unverified', false, 1), row('P8:p:q', 'same_event_evidence_unverified', false, 2),
+      row('P9:r:s', 'unbilled_attempts_exhausted', false, 5),
     ]);
-    expect(f.pairs).toMatchObject({ total: 4, not_retried_allowance: 1, not_retried_cap: 1, unverified: 1, no_answer: 1, yes: 0, aligned: 0 });
+    expect(f.pairs).toMatchObject({ total: 4, not_retried_allowance: 1, not_retried_cap: 1, unverified: 1, no_answer: 0, no_api_answer: 1, yes: 0, aligned: 0 });
     expect(f.unverifiedAttempts).toEqual({ 2: 1 });
     expect(judgementOf('retry_allowance_exhausted')).toBe('not_retried_allowance');
+    expect(judgementOf('unbilled_attempts_exhausted')).toBe('no_api_answer');
     const text = sameEventFlowLines(f).join('\n');
     expect(text).toMatch(/not retried: retry allowance used: 1 pairs; not retried: retry refused by the cap: 1 pairs/);
-    expect(text).toMatch(/unverified after 2 attempts: 1/);
+    expect(text).toMatch(/unverified after 2 billed attempts: 1/);
+    expect(text).toMatch(/API gave no answer after 5 tries: 1 pairs/);
+  });
+  it('"unverified after N billed attempts" counts billed attempts including truncated ones (they store no answer row)', async () => {
+    // pair P5: attempt 1 truncated (billed, no answer rows), attempt 2 answered with unverified evidence; plus one unbilled expiry in between
+    const p = [{ pair_id: 'P5:j:k', person_code: 'P5', a: 'j', b: 'k' }];       // the request key is the two video ids: j_k
+    const answered = [row('P5:j:k', 'same_event_evidence_unverified', false, 3)];
+    expect(sameEventFlow(p, answered).unverifiedAttempts).toEqual({ 1: 1 });                      // without the raw responses only the stored answer is known
+    expect(sameEventFlow(p, answered, new Map([['P5:j:k', 2]])).unverifiedAttempts).toEqual({ 2: 1 });
+    const mk = (customId: string, resultType: string, id: number) => ({ id, run_id: 'rt-s4-x', custom_id: customId, result_type: resultType });
+    const f = fakeDb({
+      rt_alignments: answered.map((r, n) => ({ id: n + 1, run_id: 'rt-s4-x', check_role: 'primary', ...r })),
+      rt_raw_responses: [mk('rt-s4-x_j_k_s4_1', 'expired', 1), mk('rt-s4-x_j_k_s4_2', 'succeeded', 2), mk('rt-s4-x_j_k_s4_3', 'succeeded', 3)],
+    });
+    const flow = await readSameEventFlow(f.db, 'rt-s4-x', p);
+    expect(flow.unverifiedAttempts).toEqual({ 2: 1 });                                          // the expired attempt was not billed
+    expect(sameEventFlowLines(flow).join('\n')).toMatch(/unverified after 2 billed attempts: 1/);
   });
   it('S3: an unverified first attempt followed by a verified second one counts as the second (only the highest attempt counts)', () => {
     const st = pairStates(unverified, [row('P5:j:k', 'same_event_evidence_unverified', false, 1), row('P5:j:k', 'same_event_yes', false, 2), row('P5:j:k', null, true, 2)]);
@@ -230,5 +249,20 @@ describe('long-run reuse of the full run', () => {
     expect([...segs].map(([v, rows]) => [v, rows.map((r) => r.id)]).sort()).toEqual([['a1', [1]], ['a5', [2]]]);
     const dets = await readS3DetailsFor(f.db, { s3_run_id: 's3-long', reuse }, ['a1', 'a5']);
     expect([...dets].map(([v, rows]) => [v, rows.map((r) => r.id)]).sort()).toEqual([['a1', [10]], ['a5', [11]]]);
+  });
+});
+
+describe('requests that failed without a model answer have their own exclusion reasons (S2, S3, S4)', () => {
+  it('failedForGoodReason maps the three final failures; anything else is not one of them', () => {
+    expect(failedForGoodReason(['retry_allowance_exhausted'])).toBe('not_retried_allowance');
+    expect(failedForGoodReason([null, 'retry_refused_by_cap'])).toBe('not_retried_cap');
+    expect(failedForGoodReason(['unbilled_attempts_exhausted'])).toBe('no_api_answer');
+    expect(failedForGoodReason(['json_parse_error', null, undefined])).toBeNull();
+    expect(EXCLUSION_LABELS.no_api_answer).toBe('API gave no answer after 5 tries');
+  });
+  it('S3 -> S4: the final attempt of a telling decides; no_api_answer is not details_failed', () => {
+    expect(notRetriedReason([{ attempt: 5, error: 'unbilled_attempts_exhausted' }])).toBe('no_api_answer');
+    expect(notRetriedReason([{ attempt: 1, error: 'unbilled_attempts_exhausted' }, { attempt: 2, error: null }])).toBeNull();
+    expect(notRetriedReason([])).toBeNull();
   });
 });
