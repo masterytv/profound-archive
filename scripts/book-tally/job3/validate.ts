@@ -6,13 +6,13 @@
  * - an item missing from the response, or listed twice: that row is invalid;
  * - not addressed, but an answer was given anyway: invalid;
  * - yes/no: stance yes|no|mixed and a quote are required; choices must be empty;
- * - multiple choice: 1..max_choices distinct listed codes (or "other" with a description), each with
+ * - multiple choice: 1..max_choices (the item's own limit, else the codebook's; 1 = single choice) distinct listed codes (or "other" with a description), each with
  *   its own quote; stance "none" and quote null.
  * Every quote is checked word for word against the transcript (lib/quote). A failed quote is
  * recorded (quote_verified false), never dropped: the rollup decides what counts.
  */
 import { verifyQuote, type NormalizedTranscript } from '../lib/quote';
-import { allItems, OTHER, type Codebook, type CodeItem, type ItemType } from './codebook';
+import { allItems, itemMax, OTHER, type Codebook, type CodeItem, type ItemType } from './codebook';
 
 /** The schema-level shape of one entry (prompts/codebook-v1.schema.json). */
 export interface ModelEntry {
@@ -89,6 +89,7 @@ function checkEntry(it: CodeItem, e: ModelEntry, cb: Codebook, transcript: Norma
   // Structured outputs cannot enforce the answer limit, so problems with single answers drop that
   // answer (noted in error) instead of the whole item; the item is invalid only when nothing usable is left.
   const allowed = new Set([...(it.choices ?? []).map((c) => c.code), OTHER]);
+  const max = itemMax(cb, it);
   const seen = new Set<string>();
   const notes: string[] = [];
   const choices: CheckedChoice[] = [];
@@ -102,7 +103,7 @@ function checkEntry(it: CodeItem, e: ModelEntry, cb: Codebook, transcript: Norma
       other = t.length > OTHER_TEXT_MAX ? t.slice(0, OTHER_TEXT_MAX) : t;
       if (t.length > OTHER_TEXT_MAX) notes.push('other_text cut');
     }
-    if (choices.length >= cb.max_choices) { notes.push(`more than ${cb.max_choices} answers; "${c.code}" dropped`); continue; }
+    if (choices.length >= max) { notes.push(`more than ${max} answer${max === 1 ? '' : 's'}; "${c.code}" dropped`); continue; }
     seen.add(c.code);
     const v = verifyQuote(c.quote, transcript);
     if (!v.verified) notes.push(`${c.code}: quote not verified: ${v.reason}`);

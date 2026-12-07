@@ -1,7 +1,15 @@
 /**
  * Job 3: codebook coding of NDE videos (Message Batches API, paid). One request per video codes
- * every fact and question of codebook-v1 (see codebook/codebook-v1.md); job3/validate.ts checks
- * each answer and every quote, and one bt_coded_answers row is stored per item.
+ * every fact and question of the chosen codebook (--codebook, default codebook-v1; codebook-v2 is a
+ * 9-question supplement); job3/validate.ts checks each answer and every quote, and one row is stored
+ * per item (bt_coded_answers for v1, bt_coded_answers_v2 for v2).
+ *
+ * Scope (chosen at --estimate / --dry-run time, recorded in the run's params and in the request
+ * digest, so --confirm-spend submits exactly what was estimated):
+ *   --items <keys>            code only these items of the chosen codebook
+ *   --only-addressed <keys>   only videos where the latest codebook-v1 row for any listed v1 item is
+ *                             addressed, quote verified and valid (in v1's two completed runs)
+ * A codebook with skip_excluded_channels (v2) also skips videos from book-rollup's EXCLUDED_CHANNELS.
  *
  * Spend gate (the same as Job 1): --estimate counts tokens with the free endpoint and records an
  * 'estimated' run, ideally with --budget-usd <cap>; nothing is sent until
@@ -25,7 +33,9 @@ import { CliError, finishRun, getRun, helpText, intOpt, isDirectRun, makeCtx, ne
 import { parseModelJson } from '../job1/schema';
 import { assertDigestMatches, assertNoOverlappingRuns, assertNothingDoneSince, assertResumable, estimateSpend, printEstimate, requestDigest, sdkTokenCounter, type EstItem } from '../job1/spend';
 import { seededShuffle } from '../job2/sampling';
-import { allItems, CODEBOOK_VERSION, loadCodebookPrompt, type CodebookPrompt } from './codebook';
+import { allItems, assertKnownVersion, CODEBOOK_DIR, CODEBOOK_VERSION, codedTable, EXCLUDED_CHANNELS, loadCodebook, loadCodebookPrompt, sentinelKey, type CodebookPrompt } from './codebook';
+import { PROMPTS_DIR } from '../lib/prompts';
+import { addressedVideos, parseKeyList, V1_COMPLETED_RUNS, type AddressedRow } from './scope';
 import { checkCodedResponse, REJECTED_PREFIX, type ModelEntry } from './validate';
 
 const SCRIPT = 'job3/run-codebook.ts';
@@ -52,6 +62,10 @@ const OPTIONS: Record<string, OptDef> = {
   'confirm-retries': { type: 'string', help: 'run_id: allow retry batches beyond the approved ceiling for this run' },
   'void-pending': { type: 'string', help: 'with --resume: release an UNRESOLVED pending submission marker (>= 30 min old; never automatic)' },
   'adopt-batch': { type: 'string', help: 'with --resume: record this existing batch id for a run whose submission response was lost' },
+  codebook: { type: 'string', help: `codebook version to code with (default ${CODEBOOK_VERSION}; also codebook-v2)` },
+  items: { type: 'string', help: 'with --estimate/--dry-run: code only these item keys of the chosen codebook (comma-separated, e.g. n4a,n4b)' },
+  'only-addressed': { type: 'string', help: `with --estimate/--dry-run: only videos where the latest codebook-v1 row of any listed v1 item (e.g. q22,q23) is addressed, quote verified and valid, in ${V1_COMPLETED_RUNS.join(' / ')}` },
+  'addressed-runs': { type: 'string', help: 'with --only-addressed: comma-separated codebook-v1 run ids to read instead of the two default completed runs' },
   'dry-run': { type: 'boolean', help: 'offline: target counts and a chars/4 token guess; no API call, no DB write' },
 };
 
@@ -92,15 +106,15 @@ export function stripNul<T>(v: T): T {
 
 /**
  * Videos already coded with this prompt and model. A video counts as coded once one of its responses
- * was stored (its f0 row is written in the same statement as the rest), unless that response was
+ * was stored (its first item's row, f0 for the full v1 codebook, is written in the same statement as the rest), unless that response was
  * rejected as a whole: those videos are coded again by a later run.
  */
-export async function codedVideos(ctx: Ctx, promptHash: string): Promise<Set<string>> {
+export async function codedVideos(ctx: Ctx, promptHash: string, sentinel = 'f0', table = 'bt_coded_answers'): Promise<Set<string>> {
   const rows = await readOrEmpty(
-    () => selectAll<{ video_id: string; valid: boolean; error: string | null }>(ctx.db, 'bt_coded_answers', 'id, video_id, valid, error', {
-      orderBy: 'id', filter: (q) => q.eq('item_key', 'f0').eq('prompt_hash', promptHash).eq('model', MODEL),
+    () => selectAll<{ video_id: string; valid: boolean; error: string | null }>(ctx.db, table, 'id, video_id, valid, error', {
+      orderBy: 'id', filter: (q) => q.eq('item_key', sentinel).eq('prompt_hash', promptHash).eq('model', MODEL),
     }),
-    () => ctx.log('note: bt_coded_answers not found (migration 20261118_002 not applied yet); treating as empty'),
+    () => ctx.log(`note: ${table} not found (its migration is not applied yet); treating as empty`),
   );
   return new Set(rows.filter((r) => r.valid || !(r.error ?? '').startsWith(REJECTED_PREFIX)).map((r) => r.video_id));
 }
@@ -116,9 +130,11 @@ export function codebookStatsZero() {
 }
 
 export async function makeHandler(ctx: Ctx, runId: string, cp: CodebookPrompt, transcripts: Built['transcripts']) {
+  const table = codedTable(cp.codebook.version);
+  const sentinel = sentinelKey(cp.codebook);
   const have = await readOrEmpty(
-    () => selectAll<{ raw_response_id: number | null }>(ctx.db, 'bt_coded_answers', 'id, raw_response_id', {
-      orderBy: 'id', filter: (q) => q.eq('run_id', runId).eq('item_key', 'f0'),
+    () => selectAll<{ raw_response_id: number | null }>(ctx.db, table, 'id, raw_response_id', {
+      orderBy: 'id', filter: (q) => q.eq('run_id', runId).eq('item_key', sentinel),
     }),
     () => undefined,
   );
@@ -130,7 +146,7 @@ export async function makeHandler(ctx: Ctx, runId: string, cp: CodebookPrompt, t
       let buf: Array<Record<string, unknown>> = [];
       let videosInBuf = 0;
       const flush = async () => {
-        if (buf.length) await btInsert(ctx.db, 'bt_coded_answers', buf, { validateRefs: false, chunkSize: buf.length });
+        if (buf.length) await btInsert(ctx.db, table, buf, { validateRefs: false, chunkSize: buf.length });
         buf = []; videosInBuf = 0;
       };
       for (const r of rows) {
@@ -153,8 +169,8 @@ export async function makeHandler(ctx: Ctx, runId: string, cp: CodebookPrompt, t
             run_id: runId, video_id: r.key, item_key: c.item_key, question_id: c.question_id, kind: c.kind, attempt: r.attempt,
             addressed: c.addressed, stance: c.stance, quote: c.quote, quote_verified: c.quote_verified, quote_norm_offset: c.quote_norm_offset,
             choices: c.choices, confidence: c.confidence, transcript_source: t.source, model: MODEL, model_version: r.message.model,
-            prompt_hash: cp.promptHash, codebook_version: CODEBOOK_VERSION, raw_response_id: r.rawId, valid: c.valid,
-            error: [c.error, checked.unknownKeys.length && c.item_key === 'f0' ? `unknown keys ignored: ${checked.unknownKeys.join(',')}` : null].filter(Boolean).join('; ') || null,
+            prompt_hash: cp.promptHash, codebook_version: cp.codebook.version, raw_response_id: r.rawId, valid: c.valid,
+            error: [c.error, checked.unknownKeys.length && c.item_key === sentinel ? `unknown keys ignored: ${checked.unknownKeys.join(',')}` : null].filter(Boolean).join('; ') || null,
           }));
         }
         doneRaw.add(r.rawId);
@@ -180,6 +196,41 @@ function parseEffort(v: string | undefined): Effort {
   return e;
 }
 
+export interface RunScope {
+  items: string[] | null;
+  only_addressed: string[] | null;
+  addressed_runs: string[];
+  excluded_channels: string[];
+}
+
+/** Video ids of every excluded channel (read-only). */
+export async function readExcludedVideos(db: Ctx['db']): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const channel of EXCLUDED_CHANNELS) {
+    for (const x of await selectAll<{ videoId: string }>(db, 'nde_vids', 'videoId', { orderBy: 'videoId', filter: (q) => q.eq('channelName', channel) })) out.add(x.videoId);
+  }
+  return out;
+}
+
+/** --only-addressed: videos the codebook-v1 runs say address one of `keys` (see job3/scope.addressedVideos). Read-only. */
+export async function readAddressedVideos(ctx: Ctx, keys: string[], runIds: readonly string[]): Promise<Set<string>> {
+  const v1 = loadCodebook(CODEBOOK_DIR, CODEBOOK_VERSION);
+  const known = new Set(allItems(v1).map((i) => i.key));
+  const unknown = keys.filter((k) => !known.has(k));
+  if (unknown.length) throw new CliError(`--only-addressed: not a codebook-v1 item: ${unknown.join(', ')}`);
+  const rows: AddressedRow[] = [];
+  for (const id of runIds) {
+    const run = await getRun(ctx.db, id);
+    if (!run || run.status !== 'completed' || run.params?.kind !== RUN_KIND || run.params?.codebook_version !== CODEBOOK_VERSION) {
+      throw new CliError(`--only-addressed: ${id} is not a completed codebook-v1 run`);
+    }
+    for (const r of await selectAll<AddressedRow>(
+      ctx.db, 'bt_coded_answers', 'id, video_id, item_key, addressed, quote_verified, valid', { orderBy: 'id', filter: (q) => q.eq('run_id', id).in('item_key', keys) },
+    )) rows.push(r);
+  }
+  return addressedVideos(rows, keys);
+}
+
 export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const parsed = parseCli(argv, OPTIONS);
   const ctx = makeCtx(deps);
@@ -194,13 +245,25 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const modes = [v.estimate === true, !!str(v['confirm-spend']), !!str(v.resume), v['dry-run'] === true].filter(Boolean).length;
   if (modes === 0) throw new CliError('refusing to run: choose --dry-run, --estimate, --confirm-spend <run_id> or --resume <run_id> (no paid call is made without a confirmed estimate)');
   if (modes > 1) throw new CliError('choose only one of --dry-run, --estimate, --confirm-spend, --resume');
-  if (str(v.sample) && v.estimate !== true && v['dry-run'] !== true) throw new CliError('--sample is chosen at --estimate (or --dry-run) time');
+  const planning = v.estimate === true || v['dry-run'] === true;
+  if (str(v.sample) && !planning) throw new CliError('--sample is chosen at --estimate (or --dry-run) time');
+  if ((str(v.items) || str(v['only-addressed']) || str(v['addressed-runs'])) && !planning) throw new CliError('--items, --only-addressed and --addressed-runs are chosen at --estimate (or --dry-run) time; a confirmed run submits exactly what was estimated');
+  if (str(v['addressed-runs']) && !str(v['only-addressed'])) throw new CliError('--addressed-runs needs --only-addressed');
   const expect = { job: 'other', pass: 'haiku', model: MODEL };
   const { db, log } = ctx;
-  const cp = loadCodebookPrompt();
-  const checkKind = (run: { id: string; params: Record<string, unknown> }) => {
+  let version: string;
+  try { version = assertKnownVersion(str(v.codebook) ?? CODEBOOK_VERSION); } catch (e) { throw new CliError((e as Error).message); }
+  /** The prompt of a stored run: its own codebook version and item subset, as estimated. */
+  const promptOfRun = (run: { id: string; params: Record<string, unknown> }): CodebookPrompt => {
+    const ver = String(run.params.codebook_version ?? CODEBOOK_VERSION);
+    if (str(v.codebook) && str(v.codebook) !== ver) throw new CliError(`run ${run.id} was estimated for ${ver}, not ${str(v.codebook)}`);
+    return loadCodebookPrompt(PROMPTS_DIR, CODEBOOK_DIR, { version: ver, items: (run.params.items as string[] | null | undefined) ?? null });
+  };
+  const checkKind = (run: { id: string; params: Record<string, unknown> }): CodebookPrompt => {
     if (run.params.kind !== RUN_KIND) throw new CliError(`run ${run.id} is not a codebook run`);
+    const cp = promptOfRun(run);
     if (run.params.prompt_hash !== cp.promptHash) throw new CliError(`run ${run.id} was estimated with a different prompt or codebook (hash ${String(run.params.prompt_hash).slice(0, 12)}, now ${cp.promptHash.slice(0, 12)}); re-estimate`);
+    return cp;
   };
 
   // Spend gate first: nothing below runs for a bad --confirm-spend.
@@ -208,7 +271,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
 
   if (str(v.resume)) {
     const run = assertResumable(await getRun(db, str(v.resume)!), str(v.resume)!, expect);
-    checkKind(run);
+    const cp = checkKind(run);
     const ids = (run.params.video_ids ?? []) as string[];
     const built = await buildItems(ctx, cp, ids, (run.effort ?? effort) as Effort, Number(run.params.max_tokens ?? maxTokens));
     assertTranscriptsUnchanged(run.params.transcript_sha as Record<string, string> | undefined, built.transcripts);
@@ -222,9 +285,13 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   }
 
   if (confirmRun) {
-    checkKind(confirmRun);
+    const cp = checkKind(confirmRun);
+    // The table the answers will be written to must exist BEFORE anything is submitted: a plain read, no missing-table fallback.
+    const table = codedTable(cp.codebook.version);
+    const probe = await db.from(table).select('id').limit(1);
+    if (probe.error) throw new CliError(`refusing to spend: cannot read ${table} (${probe.error.message}); its migration must be applied first`);
     const ids = (confirmRun.params.video_ids ?? []) as string[];
-    const done = await codedVideos(ctx, cp.promptHash);
+    const done = await codedVideos(ctx, cp.promptHash, sentinelKey(cp.codebook), codedTable(cp.codebook.version));
     assertNothingDoneSince(ids.filter((id) => done.has(id)), 'videos (codebook coding)');
     await assertNoOverlappingRuns(db, confirmRun, 'video_ids');
     await assertVideoIdsExist(db, ids);
@@ -233,6 +300,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     await ensurePromptRow(ctx, cp);
     const handler = await makeHandler(ctx, confirmRun.id, cp, built.transcripts);
     log(`confirmed spend for run ${confirmRun.id}: ${built.items.length} requests, estimated cost_usd ${String(confirmRun.estimate?.cost_usd)}`);
+    log(`scope as estimated: ${cp.codebook.version}; items ${JSON.stringify(confirmRun.params.items ?? 'all')}; only-addressed ${JSON.stringify(confirmRun.params.only_addressed ?? null)}; excluded channels ${JSON.stringify(confirmRun.params.excluded_channels ?? [])}`);
     const budget = approvedBudget(confirmRun);
     log(`approved ceiling ${budget.ceilingUsd}; up to ${budget.maxAttempts} attempt(s) per request`);
     const out = await submitRun({
@@ -244,14 +312,33 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   }
 
   // --dry-run and --estimate
+  const itemKeys = parseKeyList(str(v.items));
+  const onlyAddressed = parseKeyList(str(v['only-addressed']));
+  const addressedRuns = parseKeyList(str(v['addressed-runs'])) ?? [...V1_COMPLETED_RUNS];
+  let cp: CodebookPrompt;
+  try { cp = loadCodebookPrompt(PROMPTS_DIR, CODEBOOK_DIR, { version, items: itemKeys }); } catch (e) { throw new CliError((e as Error).message); }
+  const table = codedTable(version);
   const nde = await readNdeVideoIds(db);
-  const done = await codedVideos(ctx, cp.promptHash);
+  const done = await codedVideos(ctx, cp.promptHash, sentinelKey(cp.codebook), table);
   const sampleN = intOpt(v.sample, 'sample');
   const seed = intOpt(v.seed, 'seed') ?? 20261118;
-  let targets = nde.filter((id) => !done.has(id));
+  const excludedChannels = cp.codebook.skip_excluded_channels ? [...EXCLUDED_CHANNELS] : [];
+  let pool = nde;
+  if (excludedChannels.length) {
+    const ex = await readExcludedVideos(db);
+    pool = pool.filter((id) => !ex.has(id));
+  }
+  const afterChannels = pool.length;
+  if (onlyAddressed) {
+    const addr = await readAddressedVideos(ctx, onlyAddressed, addressedRuns);
+    pool = pool.filter((id) => addr.has(id));
+  }
+  const afterAddressed = pool.length;
+  let targets = pool.filter((id) => !done.has(id));
   if (sampleN !== undefined) targets = seededShuffle(targets, seed, SAMPLE_SALT).slice(0, sampleN);
-  log(`codebook ${cp.codebook.version}: ${allItems(cp.codebook).length} items (${cp.codebook.facts.length} facts, ${cp.codebook.items.length} question parts); prompt ${cp.promptHash.slice(0, 12)}`);
-  log(`targets: ${nde.length} NDE videos; already coded with this prompt and model: ${done.size}; this run: ${targets.length}${sampleN !== undefined ? ` (seeded sample, seed ${seed})` : ''}`);
+  const scope: RunScope = { items: itemKeys, only_addressed: onlyAddressed, addressed_runs: onlyAddressed ? addressedRuns : [], excluded_channels: excludedChannels };
+  log(`codebook ${cp.codebook.version}: ${allItems(cp.codebook).length} items (${cp.codebook.facts.length} facts, ${cp.codebook.items.length} question parts)${itemKeys ? ` [only ${itemKeys.join(',')}]` : ''}; prompt ${cp.promptHash.slice(0, 12)}; table ${table}`);
+  log(`targets: ${nde.length} NDE videos${excludedChannels.length ? `; ${afterChannels} after leaving out channel ${excludedChannels.join(', ')}` : ''}${onlyAddressed ? `; ${afterAddressed} where v1 ${onlyAddressed.join('/')} is addressed (verified, valid; runs ${addressedRuns.join(', ')})` : ''}; already coded with this prompt and model: ${done.size}; this run: ${targets.length}${sampleN !== undefined ? ` (seeded sample, seed ${seed})` : ''}`);
   const built = await buildItems(ctx, cp, targets, effort, maxTokens);
   log(`requests built: ${built.items.length}; videos without a usable transcript: ${built.missing.length}`);
   if (v['dry-run'] === true) {
@@ -260,7 +347,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   }
   if (built.items.length === 0) return log('nothing to code');
   await assertVideoIdsExist(db, built.items.map((i) => i.key));
-  await assertQuestionIdsExist(db, [...new Set(cp.codebook.items.map((i) => i.question_id!))]);
+  await assertQuestionIdsExist(db, [...new Set(cp.codebook.items.map((i) => i.question_id).filter((q): q is number => typeof q === 'number'))]);
 
   const client = ctx.makeClient();
   const est = await estimateSpend({
@@ -271,7 +358,10 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   await startRun(db, {
     id: runId, job: 'other', pass: 'haiku', model: MODEL, effort, status: 'estimated',
     params: {
-      kind: RUN_KIND, codebook_version: cp.codebook.version, prompt: cp.prompt.name, prompt_hash: cp.promptHash,
+      kind: RUN_KIND, codebook_version: cp.codebook.version, prompt: cp.prompt.name, prompt_hash: cp.promptHash, table,
+      // Scope (read back by --confirm-spend/--resume; the request digest also covers the prompt and the video list).
+      items: scope.items, only_addressed: scope.only_addressed, addressed_runs: scope.addressed_runs, excluded_channels: scope.excluded_channels,
+      scope_counts: { nde: nde.length, after_channel_exclusion: afterChannels, after_only_addressed: afterAddressed, already_coded: done.size, targets: targets.length },
       video_ids: built.items.map((i) => i.key), missing_transcripts: built.missing.length, no_transcript_ids: [...built.missing].sort(),
       sample: sampleN ?? null, seed: sampleN !== undefined ? seed : null, max_tokens: maxTokens, max_attempts: maxAttempts,
       transcript_sha: Object.fromEntries([...built.transcripts].map(([id, t]) => [id, transcriptSha(t.text)])),

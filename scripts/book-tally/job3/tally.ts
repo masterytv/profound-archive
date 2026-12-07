@@ -161,7 +161,7 @@ export const TALLY_HEADERS = [
 ] as const;
 
 /** Long format: one CSV row per (item, group, answer). */
-export function tallyCsvRows(cb: Codebook, res: TallyResult): Array<Record<string, unknown>> {
+export function tallyCsvRows(cb: Codebook, res: TallyResult, itemNotes: ReadonlyMap<string, string> = new Map()): Array<Record<string, unknown>> {
   const meta = new Map([...cb.facts, ...cb.items].map((i) => [i.key, i]));
   return res.tallies.flatMap((t) => {
     const it = meta.get(t.item_key)!;
@@ -171,7 +171,9 @@ export function tallyCsvRows(cb: Codebook, res: TallyResult): Array<Record<strin
       pct_addressed: pct(t.addressed.p), addressed_ci_low: pct(t.addressed.lo), addressed_ci_high: pct(t.addressed.hi),
       n_excluded_unverified: t.n_excluded_unverified, n_excluded_invalid: t.n_excluded_invalid, n_not_coded: t.n_not_coded,
       answer: a.answer, answer_label: a.label, n_answer: a.share.k, pct_of_addressed: pct(a.share.p), answer_ci_low: pct(a.share.lo), answer_ci_high: pct(a.share.hi),
-      note: it.type === 'mc' ? 'several answers per person allowed: shares can add up to more than 100%' : '',
+      note: [it.type !== 'mc' ? ''
+        : it.max_choices === 1 ? 'single choice per video; a person with several videos can have several answers: shares can add up to more than 100%'
+          : 'several answers per person allowed: shares can add up to more than 100%', itemNotes.get(t.item_key) ?? ''].filter(Boolean).join(' | '),
     }));
   });
 }
