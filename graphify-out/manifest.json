@@ -6810,9 +6810,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/config.ts": {
-    "mtime": 1796669712.438535,
-    "seen": 1796669941.5222638,
-    "ast_hash": "d97797cb2a05b758afef0d486e4c9446",
+    "mtime": 1796675184.4729695,
+    "seen": 1796676196.8066645,
+    "ast_hash": "3bb6cc009f62ede610ebffae613cdee4",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/csv.ts": {
@@ -6828,9 +6828,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/dedup.ts": {
-    "mtime": 1796669763.3514483,
-    "seen": 1796669941.522322,
-    "ast_hash": "a582c0290de27da836150dc0f14fb751",
+    "mtime": 1796675241.5304308,
+    "seen": 1796676196.8067174,
+    "ast_hash": "163b6a78a83d8df2c1f6bd86d7ca939e",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/env.ts": {
@@ -6888,9 +6888,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/text.ts": {
-    "mtime": 1796669763.3510182,
-    "seen": 1796669941.522495,
-    "ast_hash": "ba0556fd4063d55b1174aa234bba9d87",
+    "mtime": 1796675190.2481284,
+    "seen": 1796676196.8069384,
+    "ast_hash": "d105d88e2f121e3d46431fe47cbc5e7c",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/eligibility.ts": {
@@ -6906,9 +6906,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/dup-borderline.ts": {
-    "mtime": 1796670086.0458207,
-    "seen": 1796670102.156788,
-    "ast_hash": "55fc4e714d8848376e7ec9c2bfa4796a",
+    "mtime": 1796675296.5795205,
+    "seen": 1796676196.8070047,
+    "ast_hash": "ee8a187e118b50b98fa0f5d9041b0318",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/load.ts": {
@@ -6924,15 +6924,15 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/pipeline.ts": {
-    "mtime": 1796669775.6197362,
-    "seen": 1796669941.5225096,
-    "ast_hash": "e6484d98c8c095495b08b73cf5352ce3",
+    "mtime": 1796675263.200114,
+    "seen": 1796676196.8070695,
+    "ast_hash": "10988b03e0c451c878b7374c3ea234dc",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/prepare.ts": {
-    "mtime": 1796669791.0377584,
-    "seen": 1796669941.5225112,
-    "ast_hash": "4317525c8746085e80a65d4c692dab6c",
+    "mtime": 1796675271.4161131,
+    "seen": 1796676196.8070714,
+    "ast_hash": "5da18ca5ad109317c8a892e3f865d600",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/fakes.ts": {
@@ -6942,9 +6942,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/guards.test.ts": {
-    "mtime": 1796669048.6962004,
-    "seen": 1796669373.9909654,
-    "ast_hash": "dd3e9496a5bc616f2560dcda87fcca49",
+    "mtime": 1796675883.3693395,
+    "seen": 1796676196.8071022,
+    "ast_hash": "7d6256550857d5285ea26fb92e7961ba",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/language-cap-pairs.test.ts": {
@@ -6960,9 +6960,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/s1-prepare.test.ts": {
-    "mtime": 1796669913.2540271,
-    "seen": 1796669941.5225778,
-    "ast_hash": "811695aaa09bfd3cea6b30159a0e7009",
+    "mtime": 1796675491.390686,
+    "seen": 1796676196.807179,
+    "ast_hash": "0be1ecb34b554250ff12a2b990926e98",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/setpiece-dates-profile.test.ts": {
@@ -6978,9 +6978,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/text-dedup.test.ts": {
-    "mtime": 1796669897.4518845,
-    "seen": 1796669941.522638,
-    "ast_hash": "983647dce91eb0b0e1d3bb5a44e7be86",
+    "mtime": 1796675435.7991033,
+    "seen": 1796676196.8072286,
+    "ast_hash": "031da77383fb492b3857e26e8eaae1bb",
     "semantic_hash": ""
   },
   "scripts/retelling-study/vitest.config.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796668078.290036,
-    "seen": 1796669373.993391,
-    "ast_hash": "048a137018ce1c1bc5eac9beb15ea6ec",
+    "mtime": 1796674985.7886934,
+    "seen": 1796676196.8279831,
+    "ast_hash": "29c5696dbb7e547ee5a5d435f741207c",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7020,9 +7020,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/README.md": {
-    "mtime": 1796670086.0490518,
-    "seen": 1796670102.1892667,
-    "ast_hash": "c83beeb120fb389bdb2471b88a55bbb3",
+    "mtime": 1796675857.0888135,
+    "seen": 1796676196.8284166,
+    "ast_hash": "c54e48bf6effca98be2526c1facb0276",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/personmap.ts": {
@@ -7035,6 +7035,108 @@
     "mtime": 1796669845.5307164,
     "seen": 1796669941.5225728,
     "ast_hash": "100a83a09c9daf932d0b5942b200ac84",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/build.py": {
+    "mtime": 1796675673.896699,
+    "seen": 1796676196.8065572,
+    "ast_hash": "2f5230f416e0aa3fee3da82d675d1c0e",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/build_dup_data.ts": {
+    "mtime": 1796675638.683334,
+    "seen": 1796676196.8065605,
+    "ast_hash": "4a6880cc68c1e4bb320ebba392791924",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/drop.py": {
+    "mtime": 1796675673.8986256,
+    "seen": 1796676196.8065636,
+    "ast_hash": "645611aa630af6cdaa337440f4698760",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/fetch.ts": {
+    "mtime": 1796675638.6848276,
+    "seen": 1796676196.8065662,
+    "ast_hash": "5c4beb001a1f8486bac7970df81a55cc",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/paths.py": {
+    "mtime": 1796675619.5230567,
+    "seen": 1796676196.8065684,
+    "ast_hash": "3c559e53554594b8b711d3cf85465d80",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/paths.ts": {
+    "mtime": 1796675619.5246053,
+    "seen": 1796676196.8065708,
+    "ast_hash": "764c35d60ce82d42332822cf80174ce2",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/pick.py": {
+    "mtime": 1796675673.8948352,
+    "seen": 1796676196.8065732,
+    "ast_hash": "73750ddb7cf8b37ae9fbd24f503282ba",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/prep_ids.py": {
+    "mtime": 1796675673.8891063,
+    "seen": 1796676196.806575,
+    "ast_hash": "c30cec08449129515b40b578e77fae8f",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/score.py": {
+    "mtime": 1796675673.8910937,
+    "seen": 1796676196.8065774,
+    "ast_hash": "0beeb9d91e011fcb5e3c98e3cc952678",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/selscan.py": {
+    "mtime": 1796675673.89292,
+    "seen": 1796676196.806579,
+    "ast_hash": "3a13d6ebea3c95f6c32d0c4ab30c2d32",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/lib/difflib.ts": {
+    "mtime": 1796675202.500129,
+    "seen": 1796676196.8067198,
+    "ast_hash": "873e7fae5210b51de2db19317076021e",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/s1/import-dup-marks.ts": {
+    "mtime": 1796675905.308169,
+    "seen": 1796676196.8070068,
+    "ast_hash": "e7e17f2162523329bea9c409da052015",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/dup-rule.test.ts": {
+    "mtime": 1796675428.3478286,
+    "seen": 1796676196.8070738,
+    "ast_hash": "76701b44a9e73f30d51ddd6ad36fb89c",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/fixtures/difflib_fixtures.json": {
+    "mtime": 1796675357.4521382,
+    "seen": 1796676196.8070984,
+    "ast_hash": "afd0db8c5297930590817b4cc121f1fc",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/fixtures/make_difflib_fixtures.py": {
+    "mtime": 1796675357.3401382,
+    "seen": 1796676196.8070998,
+    "ast_hash": "684c84ac2a3d0ed8d974cfc55c774374",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/import-dup-marks.test.ts": {
+    "mtime": 1796675585.736152,
+    "seen": 1796676196.807104,
+    "ast_hash": "0b3a634d5280a60e9af08ed8fb073aeb",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/dupcheck/README.md": {
+    "mtime": 1796676062.7640402,
+    "seen": 1796676196.8284187,
+    "ast_hash": "029d592c81a8ebad3f90500c29270209",
     "semantic_hash": ""
   },
   "package-lock.json": {

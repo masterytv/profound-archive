@@ -163,6 +163,28 @@ describe('static guards over the retelling-study source', () => {
   });
 });
 
+describe('dupcheck scripts (reproducibility of duplicate-check rounds 1 and 2)', () => {
+  const DIR = path.join(ROOT, 'dupcheck');
+  const files = readdirSync(DIR);
+  it('hold code and a README only: no transcript text, json data or answer keys in the folder', () => {
+    expect(files).toEqual(expect.arrayContaining(['README.md', 'fetch.ts', 'build_dup_data.ts', 'score.py', 'selscan.py', 'pick.py', 'build.py', 'drop.py', 'prep_ids.py']));
+    expect(files.filter((f) => !/\.(ts|py|md)$/.test(f))).toEqual([]);
+  });
+  it('are read-only against the database: the TypeScript ones use the guarded client and only select; the Python ones never connect', () => {
+    for (const f of files.filter((x) => x.endsWith('.ts'))) {
+      const src = readFileSync(path.join(DIR, f), 'utf8').replace(/createHash\([^)]*\)\.update\(/g, 'createHash(HASH)(');   // node:crypto, not a database update
+      expect(src, f).not.toMatch(/\.(?:insert|update|upsert|delete|rpc)\s*\(|createClient\s*\(|rtInsert|rtUpdateRun/);
+    }
+    for (const f of files.filter((x) => x.endsWith('.py'))) {
+      const src = readFileSync(path.join(DIR, f), 'utf8');
+      expect(src, f).not.toMatch(/supabase|requests|urllib|http\.client|socket|psycopg|anthropic|subprocess|os\.system/i);
+    }
+  });
+  it('have no hard-coded scratch paths', () => {
+    for (const f of files.filter((x) => /\.(ts|py)$/.test(x))) expect(readFileSync(path.join(DIR, f), 'utf8'), f).not.toMatch(/\/tmp\/|scratchpad|\/home\/user/);
+  });
+});
+
 describe('the migration', () => {
   const sql = readFileSync(path.join(REPO, 'supabase/migrations/20261207_001_retelling_study.sql'), 'utf8');
   const code = sql.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n');

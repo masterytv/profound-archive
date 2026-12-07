@@ -1,7 +1,7 @@
 /**
  * S1 Prepare: code only, no AI (PROTOCOL sections 4 and 5). Reads the frozen snapshot (or, before the
  * migration exists, recomputes the same eligibility read-only with --from-db-preview), then:
- * duplicates, English check, people with >= 2 tellings, cap of 4, teller profile, stated recording
+ * minimum length, duplicates, English check, people with >= 2 tellings, cap of 4, teller profile, stated recording
  * dates (regex), and counts the pairs. Prints the flow table. SET_PIECE (lib/setpiece.ts) is NOT run
  * here: it needs the experiencer's speech from S2.
  *
@@ -19,7 +19,7 @@ import { careerMention, offeringsNonEmpty, profileTexts, type CareerMention } fr
 import { effectiveDateMs } from '../lib/snapshot';
 import { createRtServiceClient, rtInsert, rtTablesExist, rtUpdateRun, type Db } from '../lib/supabase';
 import { loadSnapshot, makeTextLoader, writeOut, OUT_DIR } from './load';
-import { highContainmentCsv, pilotGroup, runPrepare, type PrepareResult } from './pipeline';
+import { dupPairsCsv, pilotGroup, runPrepare, shortTellingsCsv, type PrepareResult } from './pipeline';
 
 const OPTIONS: Record<string, OptDef> = {
   'from-db-preview': { type: 'boolean', help: 'compute the S0 eligibility read-only instead of reading rt_snapshot (no writes of any kind to the database)' },
@@ -117,11 +117,12 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
       ['person_code', 'video_id', 'upload_date', 'stated_date', 'precision', 'kind', 'source', 'cue'],
       selectedRows.map(({ p, r, d }) => [p.person_code, r.video_id, r.upload_date ?? '', d?.date ?? '', d?.precision ?? '', d?.kind ?? 'upload_only', d?.source ?? '', d?.cue ?? '']),
     ), outDir),
+    short: writeOut('s1_short_tellings.csv', shortTellingsCsv(result.shortTellings), outDir),
     duplicates: writeOut('s1_duplicates_removed.csv', csvText(
-      ['person_code', 'video_kept', 'video_removed', 'jaccard', 'containment'],
-      result.dupRemovals.map((d) => [d.person_code, d.kept, d.removed, d.score.toFixed(4), d.containment.toFixed(4)]),
+      ['person_code', 'video_kept', 'video_removed', 'coverage', 'longest_run', 'words_kept', 'words_removed'],
+      result.dupRemovals.map((d) => [d.person_code, d.kept, d.removed, d.coverage.toFixed(4), d.longest_run, d.words_kept, d.words_removed]),
     ), outDir),
-    highContainment: writeOut('dup_high_containment_pairs.csv', highContainmentCsv(result.highContainment), outDir),
+    dupPairs: writeOut('dup_pairs_scored.csv', dupPairsCsv(result.dupPairs), outDir),
     language: writeOut('s1_language_flags.csv', csvText(
       ['video_id', 'person_code', 'stopword_ratio', 'tokens', 'status'],
       result.language.filter((l) => l.flagged || l.borderline).map((l) => [l.video_id, l.person_code, l.ratio.toFixed(4), l.tokens, `${l.flagged ? 'excluded' : 'kept'}${l.borderline ? '_borderline' : ''}`]),
@@ -132,8 +133,13 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   log('');
   log(result.flow.toString());
   log('');
-  log(`duplicates removed: ${result.dupRemovals.length} (video kept, removed, score in ${files.duplicates.file})`);
-  log(`same-person pairs with Jaccard < ${result.thresholds.dupJaccard} but containment >= 0.5 (clips the frozen rule keeps): ${result.highContainment.length}, listed in ${files.highContainment.file}`);
+  const t = result.thresholds;
+  log(`tellings under ${t.minTellingWords} words excluded: ${result.shortTellings.length} (listed in ${files.short.file})`);
+  log(`duplicate rule: skip the first ${t.dupSkipWords} words; blocks of >= ${t.dupMinBlock} words cover >= ${t.dupCoverageMin} of the shorter transcript AND a block of >= ${t.dupLongRunMin} words`);
+  log(`duplicates removed: ${result.dupRemovals.length} (video kept, removed, coverage, longest run in ${files.duplicates.file})`);
+  const sameCount = result.dupPairs.filter((p) => p.same).length;
+  log(`same-person pairs passing the lossless pre-filter: ${result.dupPairs.length} (coverage and longest run for each in ${files.dupPairs.file}); ${sameCount} of them are the same recording`);
+  for (const p of result.dupPairs) log(`  ${p.person_code} ${p.a} ${p.b} coverage ${p.coverage.toFixed(3)} longest run ${p.longest_run} words ${p.words_a}/${p.words_b} ${p.same ? 'SAME RECORDING' : 'different'}`);
   const flagged = result.language.filter((l) => l.flagged);
   const border = result.language.filter((l) => l.borderline);
   log(`language: ${result.language.length} videos checked, ${flagged.length} excluded (ratio < ${result.thresholds.stopWordMin}); ${border.length} borderline (within 0.05 of the threshold), listed in ${files.language.file}`);
@@ -152,7 +158,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     snapshot_run_id: snap.snapshotRunId,
     thresholds: result.thresholds,
     flow: result.flow.toJSON(),
-    counts: { cohort_people: result.cohort.length, duplicates_removed: result.dupRemovals.length, high_containment_pairs_kept: result.highContainment.length, language_excluded: flagged.length, language_borderline: border.length, pairs_consecutive: consecutive, pairs_first_last: firstLast, pilot_groups_available: groupCount },
+    counts: { cohort_people: result.cohort.length, short_tellings_excluded: result.shortTellings.length, duplicates_removed: result.dupRemovals.length, pairs_passing_prefilter: result.dupPairs.length, pairs_same_recording: sameCount, language_excluded: flagged.length, language_borderline: border.length, pairs_consecutive: consecutive, pairs_first_last: firstLast, pilot_groups_available: groupCount },
     file_hashes: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),
   };
   const { data, error } = await db.from('rt_runs').select('id, status, params').eq('id', runId);

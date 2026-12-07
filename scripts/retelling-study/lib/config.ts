@@ -36,11 +36,27 @@ export const CAP_SEED = 'rt-cap-v1';
 /** Recorded seed for the pilot sample (PROTOCOL section 8a). */
 export const PILOT_SEED = 'rt-pilot-v1';
 
-/** PROTOCOL section 4.2: duplicate recordings. Jaccard on word 8-gram sets. */
-export const DUP_NGRAM = 8;
-export const DUP_JACCARD_THRESHOLD = 0.5;
-/** PROTOCOL section 4.2: pairs written for the by-hand check of the threshold, each side of it. */
-export const DUP_BORDERLINE_PER_SIDE = 15;
+/**
+ * PROTOCOL section 4.2 and section 13 (2026-12-07, duplicate rule chosen after round 2): two tellings by one
+ * person are the SAME RECORDING when, on the tokens of each transcript with the first DUP_SKIP_WORDS skipped,
+ * the in-order matching blocks of at least DUP_MIN_BLOCK tokens (difflib SequenceMatcher, no junk, autojunk
+ * off) cover at least DUP_COVERAGE_MIN of the shorter skipped sequence AND at least one block is at least
+ * DUP_LONG_RUN_MIN tokens long. The earliest upload is kept.
+ */
+export const DUP_SKIP_WORDS = 500;
+export const DUP_MIN_BLOCK = 5;
+export const DUP_COVERAGE_MIN = 0.27;
+export const DUP_LONG_RUN_MIN = 50;
+/** Word n-gram size of the lossless pre-filter (lib/dedup.ts explains why it cannot lose a duplicate). */
+export const DUP_PREFILTER_NGRAM = 8;
+/** PROTOCOL section 13 (2026-12-07, round 1): a telling needs at least this many tokens (whole transcript) to enter S1. */
+export const MIN_TELLING_WORDS = 1000;
+/**
+ * dup-borderline.ts lists, for each of four groups, the pairs closest to the two thresholds: this many per group.
+ * The run side uses a looser pre-filter floor so pairs whose longest run is just below DUP_LONG_RUN_MIN are scored too.
+ */
+export const DUP_BORDERLINE_PER_GROUP = 10;
+export const DUP_BORDERLINE_RUN_FLOOR = 30;
 
 /** PROTOCOL section 5: at most 4 tellings per person. */
 export const CAP_PER_PERSON = 4;

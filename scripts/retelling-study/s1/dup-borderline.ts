@@ -1,23 +1,31 @@
 /**
- * Duplicate-threshold check (PROTOCOL section 4.2): "checked by hand on 30 borderline pairs before
- * freezing". Scores EVERY same-person video pair in the snapshot (Jaccard on word 8-gram sets) and writes
- * the 30 pairs closest to the 0.50 threshold: the 15 highest scores below it and the 15 lowest at or above
- * it, to scripts/retelling-study/out/dup_borderline_pairs.csv (gitignored).
+ * Duplicate-threshold check (PROTOCOL section 4.2 and section 13): lists the same-person video pairs that sit
+ * close to the two thresholds of the duplicate rule (coverage >= 0.27 of the shorter transcript AND a matching
+ * block of >= 50 words, first 500 words skipped), for the by-hand check. Scores every pair of tellings with at
+ * least 1,000 words (the pre-filter is run with a lower floor than the rule so pairs whose longest run is just
+ * under 50 words are scored too) and writes, per group, the DUP_BORDERLINE_PER_GROUP pairs nearest to the cut:
+ *   coverage_below       longest run >= 50, coverage just under 0.27 (highest first)
+ *   coverage_at_or_above longest run >= 50, coverage just at or over 0.27 (lowest first)
+ *   run_below            coverage >= 0.27, longest run just under 50 (longest first)
+ *   run_at_or_above      coverage >= 0.27, longest run just at or over 50 (shortest first)
+ * to scripts/retelling-study/out/dup_borderline_pairs.csv (gitignored). A pair appears once, in the first group
+ * that takes it.
  *
- * The file has video ids, titles, upload dates, the score and a short shared excerpt. It contains
- * transcript-derived text and titles, so it stays in out/ and is for the owner's eyes only. Read-only on
- * the database; no model calls.
+ * The file has video ids, titles, upload dates, coverage, longest run and a short excerpt of the longest shared
+ * run. It contains transcript-derived text and titles, so it stays in out/ and is for the owner's eyes only.
+ * Read-only on the database; no model calls.
  */
-import { DEFAULT_S0_RUN_ID, DUP_BORDERLINE_PER_SIDE, DUP_JACCARD_THRESHOLD, DUP_NGRAM, SNAPSHOT_SEED } from '../lib/config';
+import {
+  DEFAULT_S0_RUN_ID, DUP_BORDERLINE_PER_GROUP, DUP_BORDERLINE_RUN_FLOOR, MIN_TELLING_WORDS, SNAPSHOT_SEED,
+} from '../lib/config';
 import { helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { csvText } from '../lib/csv';
-import { highContainmentPairs, scoreAllPairs, type ScoredPair as AllScores } from '../lib/dedup';
+import { alignTokens, DEFAULT_DUP_RULE, dedupPerson, type DupRule, type ScoredPair } from '../lib/dedup';
 import { compareStr } from '../lib/hash';
 import { effectiveDateMs, type SnapshotRow } from '../lib/snapshot';
 import { createRtServiceClient, type Db } from '../lib/supabase';
-import { ngramSet, sharedExcerpt, tokensOf } from '../lib/text';
+import { dupTokens } from '../lib/text';
 import { loadSnapshot, makeTextLoader, writeOut, OUT_DIR } from './load';
-import { highContainmentCsv, type HighContainmentEntry } from './pipeline';
 import type { Env } from '../lib/env';
 
 const OPTIONS: Record<string, OptDef> = {
@@ -26,32 +34,53 @@ const OPTIONS: Record<string, OptDef> = {
   'snapshot-seed': { type: 'string', help: `person-code seed, preview only (default ${SNAPSHOT_SEED})` },
 };
 
-/** A scored same-person pair; `score` is the Jaccard similarity (the frozen rule's score). */
-export interface ScoredPair extends AllScores {
-  score: number;
+export const BORDERLINE_GROUPS = ['coverage_below', 'coverage_at_or_above', 'run_below', 'run_at_or_above'] as const;
+export type BorderlineGroup = (typeof BORDERLINE_GROUPS)[number];
+
+/**
+ * The `perGroup` pairs nearest each threshold (see the file header). Ties are ordered by video ids, so the
+ * choice is deterministic. A pair already taken by an earlier group is skipped by later groups.
+ */
+export function pickBorderline<T extends { coverage: number; longest_run: number; a: string; b: string }>(
+  pairs: readonly T[],
+  rule: DupRule = DEFAULT_DUP_RULE,
+  perGroup: number = DUP_BORDERLINE_PER_GROUP,
+): Array<{ group: BorderlineGroup; pair: T }> {
+  const tie = (x: T, y: T) => compareStr(x.a, y.a) || compareStr(x.b, y.b);
+  const longOk = (p: T) => p.longest_run >= rule.longRunMin;
+  const covOk = (p: T) => p.coverage >= rule.coverageMin;
+  const spec: Array<[BorderlineGroup, (p: T) => boolean, (x: T, y: T) => number]> = [
+    ['coverage_below', (p) => longOk(p) && !covOk(p), (x, y) => y.coverage - x.coverage],
+    ['coverage_at_or_above', (p) => longOk(p) && covOk(p), (x, y) => x.coverage - y.coverage],
+    ['run_below', (p) => covOk(p) && !longOk(p), (x, y) => y.longest_run - x.longest_run],
+    ['run_at_or_above', (p) => covOk(p) && longOk(p), (x, y) => x.longest_run - y.longest_run],
+  ];
+  const taken = new Set<string>();
+  const out: Array<{ group: BorderlineGroup; pair: T }> = [];
+  for (const [group, keep, order] of spec) {
+    const chosen = pairs.filter((p) => keep(p) && !taken.has(`${p.a}|${p.b}`)).sort((x, y) => order(x, y) || tie(x, y)).slice(0, perGroup);
+    for (const pair of chosen) { taken.add(`${pair.a}|${pair.b}`); out.push({ group, pair }); }
+  }
+  return out;
 }
 
 /**
- * The `perSide` pairs just below `threshold` (highest scores under it) and the `perSide` pairs at or above
- * it (lowest scores). Ties are ordered by video ids, so the choice is deterministic.
+ * Every pair of one person's videos that passes the pre-filter (floor = DUP_BORDERLINE_RUN_FLOOR), among
+ * videos with at least `minWords` tokens. `texts` must hold every video's transcript.
  */
-export function pickBorderline<T extends { score: number; a: string; b: string }>(
-  pairs: readonly T[],
-  threshold: number = DUP_JACCARD_THRESHOLD,
-  perSide: number = DUP_BORDERLINE_PER_SIDE,
-): { below: T[]; atOrAbove: T[] } {
-  const tie = (x: T, y: T) => compareStr(x.a, y.a) || compareStr(x.b, y.b);
-  const below = pairs.filter((p) => p.score < threshold).sort((x, y) => y.score - x.score || tie(x, y)).slice(0, perSide);
-  const atOrAbove = pairs.filter((p) => p.score >= threshold).sort((x, y) => x.score - y.score || tie(x, y)).slice(0, perSide);
-  return { below, atOrAbove };
+export function scorePersonPairs(videos: readonly SnapshotRow[], texts: ReadonlyMap<string, string>, rule: DupRule = DEFAULT_DUP_RULE, minWords: number = MIN_TELLING_WORDS): ScoredPair[] {
+  const cands = videos
+    .map((r) => ({ video_id: r.video_id, date_ms: effectiveDateMs(r), tokens: dupTokens(texts.get(r.video_id) ?? '') }))
+    .filter((c) => c.tokens.length >= minWords);
+  return dedupPerson(cands, rule, { personCode: videos[0].person_code, prefilterFloor: Math.min(DUP_BORDERLINE_RUN_FLOOR, rule.longRunMin) }).pairs;
 }
 
-/** All pairs of one person's videos with Jaccard and containment. `texts` must hold every video's transcript. */
-export function scorePersonPairs(videos: readonly SnapshotRow[], texts: ReadonlyMap<string, string>): ScoredPair[] {
-  const cands = videos.map((r) => ({
-    video_id: r.video_id, date_ms: effectiveDateMs(r), person_code: r.person_code, grams: ngramSet(tokensOf(texts.get(r.video_id) ?? ''), DUP_NGRAM),
-  }));
-  return scoreAllPairs(cands).map((p) => ({ ...p, score: p.jaccard }));
+/** The longest shared run of two transcripts as text, capped at maxWords. */
+export function longestRunExcerpt(textA: string, textB: string, rule: DupRule = DEFAULT_DUP_RULE, maxWords = 30): string {
+  const ta = dupTokens(textA);
+  const al = alignTokens(ta, dupTokens(textB), rule);
+  const best = al.blocks.reduce<{ i: number; j: number; size: number } | null>((m, x) => (m === null || x.size > m.size ? x : m), null);
+  return best ? ta.slice(rule.skipWords + best.i, rule.skipWords + best.i + Math.min(best.size, maxWords)).join(' ') : '';
 }
 
 export interface Deps { db?: Db; log?: (l: string) => void; env?: Env; outDir?: string }
@@ -59,7 +88,7 @@ export interface Deps { db?: Db; log?: (l: string) => void; env?: Env; outDir?: 
 export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const log = deps.log ?? ((l: string) => console.log(l));
   const parsed = parseCli(argv, OPTIONS);
-  if (parsed.help) { log(helpText('s1/dup-borderline.ts', 'Write the 30 same-person video pairs closest to the 0.50 duplicate threshold.', OPTIONS)); return; }
+  if (parsed.help) { log(helpText('s1/dup-borderline.ts', 'List the same-person video pairs nearest the two thresholds of the duplicate rule (coverage 0.27, 50-word run).', OPTIONS)); return; }
   const db = deps.db ?? createRtServiceClient(deps.env);
   const snap = await loadSnapshot(db, {
     fromDbPreview: parsed.values['from-db-preview'] === true, snapshotRun: str(parsed.values['snapshot-run']), snapshotSeed: str(parsed.values['snapshot-seed']), env: deps.env, log,
@@ -88,32 +117,26 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   }
   await flush();
   const meta = new Map(snap.rows.map((r) => [r.video_id, r]));
-  const above = all.filter((p) => p.score >= DUP_JACCARD_THRESHOLD).length;
-  log(`scored ${all.length} pairs; ${above} at or above ${DUP_JACCARD_THRESHOLD}`);
+  const same = all.filter((p) => p.same).length;
+  log(`${all.length} same-person pairs passed the pre-filter (floor ${DUP_BORDERLINE_RUN_FLOOR} words); ${same} are the same recording under the rule`);
 
-  const high: HighContainmentEntry[] = highContainmentPairs(all, DUP_JACCARD_THRESHOLD).map((p) => {
-    const ra = meta.get(p.a)!, rb = meta.get(p.b)!;
-    return { ...p, upload_a: ra.upload_date, upload_b: rb.upload_date, words_a: ra.word_count, words_b: rb.word_count };
-  });
-  const highOut = writeOut('dup_borderline_high_containment_pairs.csv', highContainmentCsv(high), deps.outDir ?? OUT_DIR);
-  log(`${high.length} same-person pairs have Jaccard < ${DUP_JACCARD_THRESHOLD} but containment >= 0.5 (kept by the frozen rule); listed in ${highOut.file}`);
-  const { below, atOrAbove } = pickBorderline(all);
-  if (below.length < DUP_BORDERLINE_PER_SIDE || atOrAbove.length < DUP_BORDERLINE_PER_SIDE) log(`WARNING: only ${below.length} pairs below and ${atOrAbove.length} at or above the threshold exist`);
-  const chosen = [...below.map((p) => ({ p, side: 'below' })), ...atOrAbove.map((p) => ({ p, side: 'at_or_above' }))];
-  const texts = await load([...new Set(chosen.flatMap(({ p }) => [p.a, p.b]))]);
-  const rows = chosen.map(({ p, side }) => {
+  const chosen = pickBorderline(all);
+  const counts = BORDERLINE_GROUPS.map((g) => `${g}: ${chosen.filter((c) => c.group === g).length}`).join(', ');
+  if (BORDERLINE_GROUPS.some((g) => chosen.filter((c) => c.group === g).length < DUP_BORDERLINE_PER_GROUP)) log(`WARNING: fewer than ${DUP_BORDERLINE_PER_GROUP} pairs in some group (${counts})`);
+  const texts = await load([...new Set(chosen.flatMap(({ pair }) => [pair.a, pair.b]))]);
+  const rows = chosen.map(({ group, pair: p }) => {
     const ra = meta.get(p.a)!;
     const rb = meta.get(p.b)!;
     return [
-      side, p.score.toFixed(4), p.containment.toFixed(4), p.a, p.b, `${p.a}|${p.b}`, p.person_code, ra.title ?? '', rb.title ?? '', ra.upload_date ?? '', rb.upload_date ?? '', p.nGramsA, p.nGramsB,
-      sharedExcerpt(tokensOf(texts.get(p.a) ?? ''), tokensOf(texts.get(p.b) ?? ''), DUP_NGRAM, 30),
+      group, p.coverage.toFixed(4), p.longest_run, p.a, p.b, `${p.a}|${p.b}`, p.person_code, ra.title ?? '', rb.title ?? '', ra.upload_date ?? '', rb.upload_date ?? '', p.words_a, p.words_b, p.same,
+      longestRunExcerpt(texts.get(p.a) ?? '', texts.get(p.b) ?? ''),
     ];
   });
   const out = writeOut('dup_borderline_pairs.csv', csvText(
-    ['side', 'jaccard', 'containment', 'video_id_a', 'video_id_b', 'target_id', 'person_code', 'title_a', 'title_b', 'upload_date_a', 'upload_date_b', 'ngrams_a', 'ngrams_b', 'shared_excerpt'],
+    ['group', 'coverage', 'longest_run', 'video_id_a', 'video_id_b', 'target_id', 'person_code', 'title_a', 'title_b', 'upload_date_a', 'upload_date_b', 'words_a', 'words_b', 'same_recording', 'shared_excerpt'],
     rows,
   ), deps.outDir ?? OUT_DIR);
-  log(`wrote ${out.file}: ${below.length} pairs below ${DUP_JACCARD_THRESHOLD} (scores ${below.length ? `${below[below.length - 1].score.toFixed(3)} to ${below[0].score.toFixed(3)}` : 'n/a'}), ${atOrAbove.length} at or above (${atOrAbove.length ? `${atOrAbove[0].score.toFixed(3)} to ${atOrAbove[atOrAbove.length - 1].score.toFixed(3)}` : 'n/a'})`);
+  log(`wrote ${out.file}: ${counts}`);
   log('The file holds titles and transcript excerpts: keep it in out/ (gitignored). Nothing was written to the database.');
 }
 
