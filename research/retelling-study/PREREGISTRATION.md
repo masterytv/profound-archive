@@ -3,7 +3,7 @@
 Status: **FROZEN.** Approved by the owner on 2026-12-07, margins confirmed as written. Nothing below
 may change without a dated entry in `PROTOCOL.md` §13 that says the change was made after freezing.
 
-Frozen at commit: `____________` on `__________` (to be filled in at approval).
+Frozen at commit: `39b9d9a4f95151ed33d07bfadb3526a28a5025bc` on `2026-12-07`.
 
 Definitions (codes, scores, cohort, the unit of analysis) are in `PROTOCOL.md` §5 to §9.
 

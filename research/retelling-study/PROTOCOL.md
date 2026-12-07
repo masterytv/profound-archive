@@ -3,7 +3,7 @@
 Version 1.0, approved by the owner on 2026-12-07 and frozen together with `PREREGISTRATION.md`
 (§12). Any later change is logged in §13 with the reason.
 
-Frozen at commit: `____________` on `__________`.
+Frozen at commit: `39b9d9a4f95151ed33d07bfadb3526a28a5025bc` on `2026-12-07`.
 
 ---
 
