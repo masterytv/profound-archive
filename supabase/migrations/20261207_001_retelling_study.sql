@@ -71,7 +71,7 @@ CREATE INDEX rt_runs_stage_idx ON public.rt_runs (stage, scope, created_at DESC)
 
 -- ── Frozen snapshot (S0; PROTOCOL 3) ─────────────────────────
 -- One row per eligible video at the cutoff. person_key comes from bt_effective_person_map as it
--- stood at the cutoff (the S0 script refuses to run if any link or merge decision is newer).
+-- stood at the cutoff (S0 rebuilds the map from bt_* rows created before the cutoff; see s0/personmap.ts).
 CREATE TABLE public.rt_snapshot (
     id                bigserial PRIMARY KEY,
     run_id            text NOT NULL REFERENCES public.rt_runs(id),
