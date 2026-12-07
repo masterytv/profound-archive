@@ -26,6 +26,9 @@
 --     never the transcript sent to the API.
 --   * Person codes (rt_snapshot.person_code) are pseudonymous. The mapping to person_key
 --     (which can name a profile) lives only here, in the database, and in no public file.
+--     NEVER publish anything per person keyed by person_code: the public manifest pairs codes with
+--     video ids, so a per-person figure could be traced back to a named person. Aggregates only
+--     (PROTOCOL section 11).
 --
 -- Table map (stage that writes it):
 --   rt_snapshot       S0  frozen eligible-video list (PROTOCOL 3)
@@ -275,7 +278,7 @@ CREATE TABLE public.rt_alignments (
     CONSTRAINT rt_alignments_not_covered_flag CHECK (
         NOT valid OR ((change_code = 'NOT_COVERED') = (covered IS FALSE))
     ),
-    CONSTRAINT rt_alignments_subtype CHECK ((similar_subtype IS NOT NULL) = (change_code IS NOT DISTINCT FROM 'SIMILAR')),
+    CONSTRAINT rt_alignments_subtype CHECK (NOT valid OR ((similar_subtype IS NOT NULL) = (change_code IS NOT DISTINCT FROM 'SIMILAR'))),
     CONSTRAINT rt_alignments_code_shape CHECK (
         NOT valid OR CASE change_code
             WHEN 'CONSISTENT'    THEN detail_id_a IS NOT NULL AND detail_id_b IS NOT NULL

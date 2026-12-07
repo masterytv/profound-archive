@@ -16,7 +16,8 @@ import {
   CAP_PER_PERSON, CAP_SEED, DUP_JACCARD_THRESHOLD, DUP_NGRAM, PILOT_GROUPS, PILOT_PER_GROUP, type PilotGroup,
 } from '../lib/config';
 import { selectCapped } from '../lib/cap';
-import { dedupPerson, type DupRemoval } from '../lib/dedup';
+import { dedupPerson, highContainmentPairs, scoreAllPairs, type DupRemoval, type ScoredPair } from '../lib/dedup';
+import { csvText } from '../lib/csv';
 import { FlowTable } from '../lib/flow';
 import { checkLanguage, STOPWORD_RATIO_MIN } from '../lib/language';
 import { compareStr, seedRank } from '../lib/hash';
@@ -36,6 +37,14 @@ export interface PrepareInput {
 
 export interface DupLogEntry extends DupRemoval {
   person_code: string;
+}
+
+/** A same-person pair the frozen rule keeps (Jaccard < threshold) although >= half of the shorter text is in the other. */
+export interface HighContainmentEntry extends ScoredPair {
+  upload_a: string | null;
+  upload_b: string | null;
+  words_a: number;
+  words_b: number;
 }
 
 export interface LanguageEntry {
@@ -63,6 +72,8 @@ export interface PersonOutcome {
 export interface PrepareResult {
   flow: FlowTable;
   dupRemovals: DupLogEntry[];
+  /** Same-person pairs with Jaccard below the threshold but containment >= 0.50 (kept by the frozen rule, shown for information). */
+  highContainment: HighContainmentEntry[];
   /** Every checked video's ratio (so borderline cases on either side can be listed). */
   language: LanguageEntry[];
   /** People with >= 2 prepared tellings (the cohort candidates), ordered by person_code. */
@@ -97,6 +108,7 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
   flow.step('1b people with one video in the snapshot', multiVideos, 'no second telling is possible (transcripts not read)', multi.length);
 
   const dupRemovals: DupLogEntry[] = [];
+  const highContainment: HighContainmentEntry[] = [];
   const language: LanguageEntry[] = [];
   const preparedByKey = new Map<string, SnapshotRow[]>();
   let afterDup = 0;
@@ -120,10 +132,13 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
         if (text === undefined) throw new Error(`transcript not returned for ${r.video_id}`);
         tokenLists.set(r.video_id, tokensOf(text));
       }
-      const { kept, removals } = dedupPerson(
-        vids.map((r) => ({ ...asTelling(r), grams: ngramSet(tokenLists.get(r.video_id)!, DUP_NGRAM) })),
-        dupThreshold,
-      );
+      const cands = vids.map((r) => ({ ...asTelling(r), grams: ngramSet(tokenLists.get(r.video_id)!, DUP_NGRAM) }));
+      const { kept, removals } = dedupPerson(cands, dupThreshold);
+      const byVid = new Map(vids.map((r) => [r.video_id, r]));
+      for (const p of highContainmentPairs(scoreAllPairs(cands.map((c) => ({ ...c, person_code: vids[0].person_code }))), dupThreshold)) {
+        const ra = byVid.get(p.a)!, rb = byVid.get(p.b)!;
+        highContainment.push({ ...p, upload_a: ra.upload_date, upload_b: rb.upload_date, words_a: ra.word_count, words_b: rb.word_count });
+      }
       for (const d of removals) dupRemovals.push({ ...d, person_code: vids[0].person_code });
       afterDup += kept.length;
       const keptRows = vids.filter((r) => kept.includes(r.video_id));
@@ -162,7 +177,8 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
   flow.step(`5 cap of ${CAP_PER_PERSON} tellings per person`, selectedVideos, 'earliest, latest and the two closest to evenly spaced in time; ties by seed', cohort.length);
 
   language.sort((a, b) => compareStr(a.video_id, b.video_id));
-  return { flow, dupRemovals, language, cohort, thresholds: { dupJaccard: dupThreshold, dupNgram: DUP_NGRAM, stopWordMin, capPerPerson: CAP_PER_PERSON, capSeed } };
+  highContainment.sort((x, y) => compareStr(x.person_code, y.person_code) || compareStr(x.a, y.a) || compareStr(x.b, y.b));
+  return { flow, dupRemovals, highContainment, language, cohort, thresholds: { dupJaccard: dupThreshold, dupNgram: DUP_NGRAM, stopWordMin, capPerPerson: CAP_PER_PERSON, capSeed } };
 }
 
 /** Pilot group by number of distinct tellings after dedup and the English check (PROTOCOL section 8a). */
@@ -204,4 +220,11 @@ export function samplePilot(
     picks.push(...ranked.slice(0, perGroup).sort((a, b) => compareStr(a.person_code, b.person_code)));
   }
   return { picks, available, shortfall };
+}
+
+export const HIGH_CONTAINMENT_HEADER = ['person_code', 'video_id_a', 'video_id_b', 'upload_date_a', 'upload_date_b', 'jaccard', 'containment', 'words_a', 'words_b'] as const;
+
+/** out/dup_high_containment_pairs.csv: ids, upload dates, both scores and word counts (no titles, no text). */
+export function highContainmentCsv(entries: readonly HighContainmentEntry[]): string {
+  return csvText(HIGH_CONTAINMENT_HEADER, entries.map((e) => [e.person_code, e.a, e.b, e.upload_a ?? '', e.upload_b ?? '', e.jaccard.toFixed(4), e.containment.toFixed(4), e.words_a, e.words_b]));
 }

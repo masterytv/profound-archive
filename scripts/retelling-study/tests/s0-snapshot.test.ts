@@ -7,7 +7,7 @@ import { assignPersonCodes, sha256Hex, wordCount } from '../lib/hash';
 import {
   fetchVerifiedTranscripts, manifestCsv, SnapshotHashMismatchError, verifySnapshotHash, type SnapshotRow,
 } from '../lib/snapshot';
-import { applyEligibilitySteps, checkMapPredatesCutoff, computeSnapshot } from '../s0/eligibility';
+import { applyEligibilitySteps, computeSnapshot } from '../s0/eligibility';
 import { main as s0 } from '../s0/snapshot';
 import { CUTOFF, fakeDb, insertedInto, updateCount, world, writeCount, type Row, type Vid } from './fakes';
 
@@ -34,7 +34,8 @@ describe('S0 eligibility steps and flow counts', () => {
     expect(rows).toEqual([
       ['0', 11, null],   // c1 is not an NDE; ghost counts (it is in nde_analysis)
       ['1', 10, 1],      // ghost has no nde_vids row
-      ['2', 8, 2],       // d1 (at the cutoff) and h1 (no created_at)
+      ['2a', 9, 1],      // h1: no created_at
+      ['2b', 8, 1],      // d1: ingested exactly at the cutoff
       ['3', 7, 1],       // e1: channel excluded
       ['4', 6, 1],       // f1: no accepted link
       ['5', 5, 1],       // g1: no transcript
@@ -57,6 +58,18 @@ describe('S0 eligibility steps and flow counts', () => {
     expect(by.get('a1')!.cutoff_ts).toBe(CUTOFF);
     // the exact text, not a trimmed one: a trailing newline changes the hash
     expect(sha256Hex('one two three four five\n')).not.toBe(sha256Hex('one two three four five'));
+  });
+  it('an unparsable created_at is its own flow step, separate from "at or after the cutoff"', () => {
+    const m = (id: string, created: string | null) => [id, { videoId: id, created_at: created, date: null, title: null, channelName: 'c', description: null }] as const;
+    const r = applyEligibilitySteps({
+      ndeVideoIds: ['a', 'b', 'c', 'd'],
+      meta: new Map([m('a', 'not a date'), m('b', null), m('c', '2026-12-08T00:00:00Z'), m('d', '2026-01-01T00:00:00Z')]),
+      personMap: new Map([['a', 'p'], ['b', 'p'], ['c', 'p'], ['d', 'p']]),
+    }, Date.parse(CUTOFF));
+    const rows = r.flow.rows.map((x) => [x.step.split(' ')[0], x.removed, x.remaining]);
+    expect(rows).toEqual([['0', null, 4], ['1', 0, 4], ['2a', 2, 2], ['2b', 1, 1], ['3', 0, 1], ['4', 0, 1]]);
+    expect(r.flow.rows[2].reason).toMatch(/missing \(1\).*not a date \(1\)/);
+    expect(r.detail).toMatchObject({ createdAtMissing: 1, createdAtUnreadable: 1 });
   });
   it('the channel and cutoff cuts are exact', () => {
     const meta = (id: string, created: string | null, channelName: string) => [id, { videoId: id, created_at: created, date: null, title: null, channelName, description: null }] as const;
@@ -81,16 +94,26 @@ describe('S0 eligibility steps and flow counts', () => {
   });
 });
 
-describe('cutoff guard on the person map', () => {
-  it('passes when no link/merge/person-link row is at or after the cutoff', async () => {
-    const f = fakeDb(world(vids));
-    expect(await checkMapPredatesCutoff(f.db, CUTOFF)).toEqual({ ok: true, counts: { bt_link_decisions: 0, bt_merge_decisions: 0, bt_person_links: 0 } });
+describe('the person map is rebuilt as of the cutoff', () => {
+  it('matches the live view when nothing changed after the cutoff (0 videos differ)', async () => {
+    const f = fakeDb({ ...world(vids), ...extra });
+    const comp = await computeSnapshot(f.db, { cutoffTs: CUTOFF, seed: 's' });
+    expect(comp.mapComparison).toMatchObject({ differing: 0, onlyInRebuilt: 0, onlyInLive: 0, differentKey: 0 });
+    expect(comp.mapComparison.rebuilt).toBe(comp.mapComparison.live);
   });
-  it.each(['bt_link_decisions', 'bt_merge_decisions', 'bt_person_links'])('fails when a %s row was created at or after the cutoff', async (table) => {
-    const f = fakeDb(world(vids, { [table]: [{ id: 1, created_at: '2026-12-07T00:00:00Z' }, { id: 2, created_at: '2026-11-01T00:00:00Z' }] }));
-    const g = await checkMapPredatesCutoff(f.db, CUTOFF);
-    expect(g.ok).toBe(false);
-    expect(g.counts[table]).toBe(1);
+  it('rows created after the cutoff are ignored, not refused: the snapshot keeps the cutoff-day map and reports the drift', async () => {
+    const w = world(vids);
+    // after the cutoff someone rejected the link of a1 and the live view lost it
+    w.bt_link_decisions.push({ id: 99, link_id: 1, decision: 'reject', created_at: '2026-12-07T08:00:00Z' });
+    w.bt_effective_person_map = w.bt_effective_person_map.filter((r) => r.video_id !== 'a1');
+    // and a brand new link was accepted after the cutoff for a video that had none
+    w.bt_person_links.push({ id: 100, video_id: 'f1', person_key: 'profile:50', source: 'profile_video_ids', created_at: '2026-12-07T09:00:00Z' });
+    w.bt_link_decisions.push({ id: 100, link_id: 100, decision: 'accept', created_at: '2026-12-07T09:00:00Z' });
+    w.bt_effective_person_map.push({ video_id: 'f1', person_key: 'profile:50' });
+    const f = fakeDb({ ...w, ...extra });
+    const comp = await computeSnapshot(f.db, { cutoffTs: CUTOFF, seed: 's' });
+    expect(comp.rows.map((r) => r.video_id).sort()).toEqual(['a1', 'a2', 'b1', 'd2', 'i1']);   // a1 stays in, f1 stays out
+    expect(comp.mapComparison).toMatchObject({ differing: 2, onlyInRebuilt: 1, onlyInLive: 1, differentKey: 0 });
   });
 });
 
@@ -130,17 +153,23 @@ describe('S0 snapshot CLI', () => {
     expect(writeCount(t.f)).toBe(0);
     expect(existsSync(t.manifest)).toBe(false);
   });
-  it('--write refuses, and writes nothing, when the person map changed after the cutoff', async () => {
-    const t = setup({ bt_person_links: [{ id: 1, created_at: '2026-12-07T08:00:00Z' }] });
-    await expect(t.run(['--write'])).rejects.toThrow(/person map changed after the cutoff/);
-    expect(writeCount(t.f)).toBe(0);
-    expect(existsSync(t.manifest)).toBe(false);
+  it('--write is not blocked by link or merge rows created after the cutoff; the drift count is stored in rt_runs.params', async () => {
+    const t = setup({
+      bt_person_links: [...world(vids).bt_person_links, { id: 500, video_id: 'f1', person_key: 'profile:50', source: 'profile_video_ids', created_at: '2026-12-07T08:00:00Z' }],
+      bt_link_decisions: [...world(vids).bt_link_decisions, { id: 500, link_id: 500, decision: 'accept', created_at: '2026-12-07T08:00:00Z' }],
+      bt_effective_person_map: [...world(vids).bt_effective_person_map, { video_id: 'f1', person_key: 'profile:50' }],
+    });
+    await t.run(['--write']);
+    expect(t.f.tables.rt_snapshot).toHaveLength(5);
+    const p = t.f.tables.rt_runs[0].params as { person_map: { differing: number; onlyInLive: number; rebuilt: number } };
+    expect(p.person_map).toMatchObject({ differing: 1, onlyInLive: 1 });
+    expect(t.logs.join('\n')).toMatch(/1 videos differ \(the live map changed after the cutoff/);
   });
-  it('dry-run with a changed person map still prints counts but exits with an error', async () => {
-    const t = setup({ bt_link_decisions: [{ id: 1, created_at: '2026-12-07T08:00:00Z' }] });
-    await expect(t.run([])).rejects.toThrow(/cutoff guard failed/);
-    expect(t.logs.join('\n')).toMatch(/REFUSED/);
-    expect(t.logs.join('\n')).toMatch(/snapshot: 5 videos/);
+  it('dry-run prints the rebuilt-vs-live comparison, 0 differences when nothing drifted', async () => {
+    const t = setup();
+    await t.run([]);
+    expect(t.logs.join('\n')).toMatch(/person map rebuilt as of the cutoff: \d+ videos; the live bt_effective_person_map has \d+; 0 videos differ/);
+    expect(t.logs.join('\n')).toMatch(/0 videos differ \(as expected\)/);
     expect(writeCount(t.f)).toBe(0);
   });
   it('--write inserts one rt_runs row and one rt_snapshot row per video, then the manifest; only bookkeeping is updated', async () => {
@@ -153,6 +182,8 @@ describe('S0 snapshot CLI', () => {
     expect(run).toMatchObject({ id: 'rt-s0-20261207', stage: 'S0', snapshot_run_id: null, status: 'completed' });
     expect((run.params as { cutoff_ts: string; person_code_seed: string }).cutoff_ts).toBe(CUTOFF_TS);
     expect((run.params as { person_code_seed: string }).person_code_seed).toBe('rt-snapshot-v1');
+    expect((run.params as { person_map: { differing: number } }).person_map.differing).toBe(0);
+    expect((run.params as { summary: { videos: number } }).summary.videos).toBe(5);
     const csv = readFileSync(t.manifest, 'utf8');
     expect(csv.split('\n')[0]).toBe('video_id,person_code,transcript_sha256,word_count,upload_date');
     expect(csv.trim().split('\n')).toHaveLength(6);

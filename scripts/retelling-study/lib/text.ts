@@ -25,6 +25,20 @@ export function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number 
 }
 
 /**
+ * Containment |A intersect B| / min(|A|, |B|): how much of the SHORTER text is inside the other. Used only to
+ * show clips of a longer interview that the frozen Jaccard rule keeps; it never decides a removal.
+ * An empty set gives 0.
+ */
+export function containment(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  const min = Math.min(a.size, b.size);
+  if (min === 0) return 0;
+  const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+  let inter = 0;
+  for (const g of small) if (big.has(g)) inter++;
+  return inter / min;
+}
+
+/**
  * Longest contiguous run of words shared by two token lists that contains at least one n-gram,
  * as text, capped at maxWords. Used only as a short excerpt for the by-hand duplicate check.
  * Returns '' when they share no n-gram.

@@ -11,11 +11,13 @@
 import { DEFAULT_S0_RUN_ID, DUP_BORDERLINE_PER_SIDE, DUP_JACCARD_THRESHOLD, DUP_NGRAM, SNAPSHOT_SEED } from '../lib/config';
 import { helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { csvText } from '../lib/csv';
+import { highContainmentPairs, scoreAllPairs, type ScoredPair as AllScores } from '../lib/dedup';
 import { compareStr } from '../lib/hash';
 import { effectiveDateMs, type SnapshotRow } from '../lib/snapshot';
 import { createRtServiceClient, type Db } from '../lib/supabase';
-import { jaccard, ngramSet, sharedExcerpt, tokensOf } from '../lib/text';
+import { ngramSet, sharedExcerpt, tokensOf } from '../lib/text';
 import { loadSnapshot, makeTextLoader, writeOut, OUT_DIR } from './load';
+import { highContainmentCsv, type HighContainmentEntry } from './pipeline';
 import type { Env } from '../lib/env';
 
 const OPTIONS: Record<string, OptDef> = {
@@ -24,14 +26,9 @@ const OPTIONS: Record<string, OptDef> = {
   'snapshot-seed': { type: 'string', help: `person-code seed, preview only (default ${SNAPSHOT_SEED})` },
 };
 
-export interface ScoredPair {
-  person_code: string;
-  /** Earlier upload first. */
-  a: string;
-  b: string;
+/** A scored same-person pair; `score` is the Jaccard similarity (the frozen rule's score). */
+export interface ScoredPair extends AllScores {
   score: number;
-  nGramsA: number;
-  nGramsB: number;
 }
 
 /**
@@ -49,17 +46,12 @@ export function pickBorderline<T extends { score: number; a: string; b: string }
   return { below, atOrAbove };
 }
 
-/** All pairs of one person's videos with their score. `texts` must hold every video's transcript. */
+/** All pairs of one person's videos with Jaccard and containment. `texts` must hold every video's transcript. */
 export function scorePersonPairs(videos: readonly SnapshotRow[], texts: ReadonlyMap<string, string>): ScoredPair[] {
-  const ordered = [...videos].sort((x, y) => effectiveDateMs(x) - effectiveDateMs(y) || compareStr(x.video_id, y.video_id));
-  const grams = ordered.map((r) => ngramSet(tokensOf(texts.get(r.video_id) ?? ''), DUP_NGRAM));
-  const out: ScoredPair[] = [];
-  for (let i = 0; i < ordered.length; i++) {
-    for (let j = i + 1; j < ordered.length; j++) {
-      out.push({ person_code: ordered[i].person_code, a: ordered[i].video_id, b: ordered[j].video_id, score: jaccard(grams[i], grams[j]), nGramsA: grams[i].size, nGramsB: grams[j].size });
-    }
-  }
-  return out;
+  const cands = videos.map((r) => ({
+    video_id: r.video_id, date_ms: effectiveDateMs(r), person_code: r.person_code, grams: ngramSet(tokensOf(texts.get(r.video_id) ?? ''), DUP_NGRAM),
+  }));
+  return scoreAllPairs(cands).map((p) => ({ ...p, score: p.jaccard }));
 }
 
 export interface Deps { db?: Db; log?: (l: string) => void; env?: Env; outDir?: string }
@@ -95,24 +87,30 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     batch.push(v); n += v.length;
   }
   await flush();
+  const meta = new Map(snap.rows.map((r) => [r.video_id, r]));
   const above = all.filter((p) => p.score >= DUP_JACCARD_THRESHOLD).length;
   log(`scored ${all.length} pairs; ${above} at or above ${DUP_JACCARD_THRESHOLD}`);
 
+  const high: HighContainmentEntry[] = highContainmentPairs(all, DUP_JACCARD_THRESHOLD).map((p) => {
+    const ra = meta.get(p.a)!, rb = meta.get(p.b)!;
+    return { ...p, upload_a: ra.upload_date, upload_b: rb.upload_date, words_a: ra.word_count, words_b: rb.word_count };
+  });
+  const highOut = writeOut('dup_high_containment_pairs.csv', highContainmentCsv(high), deps.outDir ?? OUT_DIR);
+  log(`${high.length} same-person pairs have Jaccard < ${DUP_JACCARD_THRESHOLD} but containment >= 0.5 (kept by the frozen rule); listed in ${highOut.file}`);
   const { below, atOrAbove } = pickBorderline(all);
   if (below.length < DUP_BORDERLINE_PER_SIDE || atOrAbove.length < DUP_BORDERLINE_PER_SIDE) log(`WARNING: only ${below.length} pairs below and ${atOrAbove.length} at or above the threshold exist`);
-  const meta = new Map(snap.rows.map((r) => [r.video_id, r]));
   const chosen = [...below.map((p) => ({ p, side: 'below' })), ...atOrAbove.map((p) => ({ p, side: 'at_or_above' }))];
   const texts = await load([...new Set(chosen.flatMap(({ p }) => [p.a, p.b]))]);
   const rows = chosen.map(({ p, side }) => {
     const ra = meta.get(p.a)!;
     const rb = meta.get(p.b)!;
     return [
-      side, p.score.toFixed(4), p.a, p.b, `${p.a}|${p.b}`, p.person_code, ra.title ?? '', rb.title ?? '', ra.upload_date ?? '', rb.upload_date ?? '', p.nGramsA, p.nGramsB,
+      side, p.score.toFixed(4), p.containment.toFixed(4), p.a, p.b, `${p.a}|${p.b}`, p.person_code, ra.title ?? '', rb.title ?? '', ra.upload_date ?? '', rb.upload_date ?? '', p.nGramsA, p.nGramsB,
       sharedExcerpt(tokensOf(texts.get(p.a) ?? ''), tokensOf(texts.get(p.b) ?? ''), DUP_NGRAM, 30),
     ];
   });
   const out = writeOut('dup_borderline_pairs.csv', csvText(
-    ['side', 'jaccard', 'video_id_a', 'video_id_b', 'target_id', 'person_code', 'title_a', 'title_b', 'upload_date_a', 'upload_date_b', 'ngrams_a', 'ngrams_b', 'shared_excerpt'],
+    ['side', 'jaccard', 'containment', 'video_id_a', 'video_id_b', 'target_id', 'person_code', 'title_a', 'title_b', 'upload_date_a', 'upload_date_b', 'ngrams_a', 'ngrams_b', 'shared_excerpt'],
     rows,
   ), deps.outDir ?? OUT_DIR);
   log(`wrote ${out.file}: ${below.length} pairs below ${DUP_JACCARD_THRESHOLD} (scores ${below.length ? `${below[below.length - 1].score.toFixed(3)} to ${below[0].score.toFixed(3)}` : 'n/a'}), ${atOrAbove.length} at or above (${atOrAbove.length ? `${atOrAbove[0].score.toFixed(3)} to ${atOrAbove[atOrAbove.length - 1].score.toFixed(3)}` : 'n/a'})`);

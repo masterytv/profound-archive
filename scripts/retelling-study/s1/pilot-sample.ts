@@ -7,7 +7,7 @@
  * Note: the protocol draws the pilot from the eligible cohort, which is final only after S2 event
  * matching. This uses the S1 cohort (people with >= 2 prepared tellings) as the frame.
  */
-import { DEFAULT_S0_RUN_ID, PILOT_PER_GROUP, PILOT_SEED, SNAPSHOT_SEED } from '../lib/config';
+import { DEFAULT_S0_RUN_ID, PILOT_GROUPS, PILOT_PER_GROUP, PILOT_SEED, SNAPSHOT_SEED } from '../lib/config';
 import { helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { csvText } from '../lib/csv';
 import type { Env } from '../lib/env';
@@ -43,6 +43,20 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     throw new Error(`not enough people for the pilot: ${shortfall.map((s) => `group ${s.group} has ${s.available}, needs ${s.wanted}`).join('; ')} (use --allow-short to write what exists)`);
   }
   const out = writeOut('pilot_sample.csv', csvText(['person_code', 'group', 'n_tellings', 'seed'], picks.map((p) => [p.person_code, p.group, p.n_tellings, seed])), deps.outDir ?? OUT_DIR);
+  // Machine-readable record for the S2 pilot run (rt_runs.params): seed, frame sizes, selected person codes. Deterministic content.
+  const record = {
+    kind: 'retelling-study-pilot-sample',
+    seed,
+    snapshot_run_id: snap.snapshotRunId,
+    snapshot_mode: snap.mode,
+    frame: { cohort_people: prep.cohort.length, available },
+    per_group: PILOT_PER_GROUP,
+    thresholds: prep.thresholds,
+    person_codes: Object.fromEntries(PILOT_GROUPS.map((g) => [g, picks.filter((p) => p.group === g).map((p) => p.person_code)])),
+  };
+  const json = writeOut('pilot_sample.json', JSON.stringify(record, null, 2) + '\n', deps.outDir ?? OUT_DIR);
+  log(`wrote ${json.file}`);
+  log(`pilot sample SHA-256 (record this in the S2 pilot run's rt_runs.params): ${json.sha256}`);
   log(`wrote ${out.file}: ${picks.length} people (${['2', '3-5', '6+'].map((g) => `${g}: ${picks.filter((p) => p.group === g).length}`).join(', ')}); seed ${seed}`);
   log('Nothing was written to the database.');
 }

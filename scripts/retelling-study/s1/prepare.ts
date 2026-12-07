@@ -19,7 +19,7 @@ import { careerMention, offeringsNonEmpty, profileTexts, type CareerMention } fr
 import { effectiveDateMs } from '../lib/snapshot';
 import { createRtServiceClient, rtInsert, rtTablesExist, rtUpdateRun, type Db } from '../lib/supabase';
 import { loadSnapshot, makeTextLoader, writeOut, OUT_DIR } from './load';
-import { pilotGroup, runPrepare, type PrepareResult } from './pipeline';
+import { highContainmentCsv, pilotGroup, runPrepare, type PrepareResult } from './pipeline';
 
 const OPTIONS: Record<string, OptDef> = {
   'from-db-preview': { type: 'boolean', help: 'compute the S0 eligibility read-only instead of reading rt_snapshot (no writes of any kind to the database)' },
@@ -118,9 +118,10 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
       selectedRows.map(({ p, r, d }) => [p.person_code, r.video_id, r.upload_date ?? '', d?.date ?? '', d?.precision ?? '', d?.kind ?? 'upload_only', d?.source ?? '', d?.cue ?? '']),
     ), outDir),
     duplicates: writeOut('s1_duplicates_removed.csv', csvText(
-      ['person_code', 'video_kept', 'video_removed', 'jaccard'],
-      result.dupRemovals.map((d) => [d.person_code, d.kept, d.removed, d.score.toFixed(4)]),
+      ['person_code', 'video_kept', 'video_removed', 'jaccard', 'containment'],
+      result.dupRemovals.map((d) => [d.person_code, d.kept, d.removed, d.score.toFixed(4), d.containment.toFixed(4)]),
     ), outDir),
+    highContainment: writeOut('dup_high_containment_pairs.csv', highContainmentCsv(result.highContainment), outDir),
     language: writeOut('s1_language_flags.csv', csvText(
       ['video_id', 'person_code', 'stopword_ratio', 'tokens', 'status'],
       result.language.filter((l) => l.flagged || l.borderline).map((l) => [l.video_id, l.person_code, l.ratio.toFixed(4), l.tokens, `${l.flagged ? 'excluded' : 'kept'}${l.borderline ? '_borderline' : ''}`]),
@@ -132,6 +133,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   log(result.flow.toString());
   log('');
   log(`duplicates removed: ${result.dupRemovals.length} (video kept, removed, score in ${files.duplicates.file})`);
+  log(`same-person pairs with Jaccard < ${result.thresholds.dupJaccard} but containment >= 0.5 (clips the frozen rule keeps): ${result.highContainment.length}, listed in ${files.highContainment.file}`);
   const flagged = result.language.filter((l) => l.flagged);
   const border = result.language.filter((l) => l.borderline);
   log(`language: ${result.language.length} videos checked, ${flagged.length} excluded (ratio < ${result.thresholds.stopWordMin}); ${border.length} borderline (within 0.05 of the threshold), listed in ${files.language.file}`);
@@ -150,7 +152,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     snapshot_run_id: snap.snapshotRunId,
     thresholds: result.thresholds,
     flow: result.flow.toJSON(),
-    counts: { cohort_people: result.cohort.length, duplicates_removed: result.dupRemovals.length, language_excluded: flagged.length, language_borderline: border.length, pairs_consecutive: consecutive, pairs_first_last: firstLast, pilot_groups_available: groupCount },
+    counts: { cohort_people: result.cohort.length, duplicates_removed: result.dupRemovals.length, high_containment_pairs_kept: result.highContainment.length, language_excluded: flagged.length, language_borderline: border.length, pairs_consecutive: consecutive, pairs_first_last: firstLast, pilot_groups_available: groupCount },
     file_hashes: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),
   };
   const { data, error } = await db.from('rt_runs').select('id, status, params').eq('id', runId);
@@ -158,7 +160,15 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const prev = ((data ?? []) as unknown as Array<{ id: string; status: string; params: { file_hashes?: unknown } }>)[0];
   if (prev) {
     if (JSON.stringify(prev.params.file_hashes) !== JSON.stringify(params.file_hashes)) throw new CliError(`run ${runId} already recorded with different outputs; refusing (use a new --run-id if the inputs legitimately changed)`);
-    log(`run ${runId} already recorded with identical outputs (status ${prev.status}); nothing to do`);
+    if (prev.status === 'completed') {
+      log(`run ${runId} already recorded with identical outputs (status completed); nothing to do`);
+    } else if (prev.status === 'running') {
+      // An earlier --write inserted the row and stopped before the bookkeeping update. The outputs are identical, so finish it.
+      await rtUpdateRun(db, runId, { status: 'completed', finished_at: new Date().toISOString() });
+      log(`run ${runId} was left "${prev.status}" with identical outputs; marked completed`);
+    } else {
+      throw new CliError(`run ${runId} has status "${prev.status}"; refusing to touch it (use a new --run-id)`);
+    }
     return;
   }
   await rtInsert(db, 'rt_runs', { id: runId, stage: 'S1', scope: null, snapshot_run_id: snap.snapshotRunId, status: 'running', params, script: 's1/prepare.ts', git_sha: gitSha() }, { validateRefs: false });

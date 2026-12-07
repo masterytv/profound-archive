@@ -1,5 +1,5 @@
 /** Duplicate-recording removal (PROTOCOL section 4.2). */
-import { jaccard } from './text';
+import { containment, jaccard } from './text';
 import { compareStr } from './hash';
 
 export interface DupCandidate {
@@ -12,7 +12,10 @@ export interface DupCandidate {
 export interface DupRemoval {
   kept: string;
   removed: string;
+  /** Jaccard similarity: the frozen rule's score. */
   score: number;
+  /** Containment of the shorter text in the longer; informational only. */
+  containment: number;
 }
 
 /**
@@ -31,8 +34,40 @@ export function dedupPerson(videos: readonly DupCandidate[], threshold: number):
       const score = jaccard(k.grams, v.grams);
       if (best === null || score > best.score) best = { c: k, score };
     }
-    if (best && best.score >= threshold) removals.push({ kept: best.c.video_id, removed: v.video_id, score: best.score });
+    if (best && best.score >= threshold) removals.push({ kept: best.c.video_id, removed: v.video_id, score: best.score, containment: containment(best.c.grams, v.grams) });
     else kept.push(v);
   }
   return { kept: kept.map((k) => k.video_id), removals };
+}
+
+export interface ScoredPair {
+  person_code: string;
+  /** Earlier upload first (ties by video id). */
+  a: string;
+  b: string;
+  jaccard: number;
+  containment: number;
+  nGramsA: number;
+  nGramsB: number;
+}
+
+/** Jaccard and containment for every pair of one person's videos. */
+export function scoreAllPairs(videos: ReadonlyArray<DupCandidate & { person_code: string }>): ScoredPair[] {
+  const ordered = [...videos].sort((x, y) => x.date_ms - y.date_ms || compareStr(x.video_id, y.video_id));
+  const out: ScoredPair[] = [];
+  for (let i = 0; i < ordered.length; i++) {
+    for (let j = i + 1; j < ordered.length; j++) {
+      out.push({
+        person_code: ordered[i].person_code, a: ordered[i].video_id, b: ordered[j].video_id,
+        jaccard: jaccard(ordered[i].grams, ordered[j].grams), containment: containment(ordered[i].grams, ordered[j].grams),
+        nGramsA: ordered[i].grams.size, nGramsB: ordered[j].grams.size,
+      });
+    }
+  }
+  return out;
+}
+
+/** Pairs the frozen rule keeps (Jaccard below the threshold) although the shorter text is mostly inside the other. */
+export function highContainmentPairs<T extends { jaccard: number; containment: number }>(pairs: readonly T[], jaccardThreshold: number, containmentMin = 0.5): T[] {
+  return pairs.filter((p) => p.jaccard < jaccardThreshold && p.containment >= containmentMin);
 }

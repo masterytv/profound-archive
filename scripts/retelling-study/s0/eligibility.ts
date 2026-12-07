@@ -4,17 +4,22 @@
  * Steps, each counted for the flow diagram:
  *   0  nde_analysis.experience_type = 'nde'
  *   1  has an nde_vids row
- *   2  nde_vids.created_at < CUTOFF_TS
+ *   2a nde_vids.created_at is present and readable
+ *   2b nde_vids.created_at < CUTOFF_TS
  *   3  channelName <> EXCLUDED_CHANNEL ("Life After Life NDE")
- *   4  has an accepted person link in bt_effective_person_map
+ *   4  has an accepted person link in the person map AS IT STOOD AT THE CUTOFF (s0/personmap.ts)
  *   5  has a transcript (book-tally tier order: punctuated, cleaned, raw)
  * Transcript text is only hashed here and discarded; it is never printed or stored.
  */
-import { CUTOFF_GUARDED_TABLES, EXCLUDED_CHANNEL, PERSON_MAP_VIEW } from '../lib/config';
+import { EXCLUDED_CHANNEL, PERSON_MAP_VIEW } from '../lib/config';
 import { FlowTable } from '../lib/flow';
 import { assignPersonCodes, sha256Hex, wordCount } from '../lib/hash';
 import type { SnapshotRow } from '../lib/snapshot';
-import { countCreatedAtOrAfter, selectAll, selectAllKeyset, type Db } from '../lib/supabase';
+import { selectAll, selectAllKeyset, type Db } from '../lib/supabase';
+import {
+  compareMaps, rebuildPersonMap,
+  type CandidateRow, type LinkDecisionRow, type LinkRow, type MapComparison, type MergeDecisionRow,
+} from './personmap';
 import { fetchTranscripts } from '../../book-tally/lib/transcript';
 
 export interface VideoMeta {
@@ -31,8 +36,10 @@ export interface EligibilityInputs {
   ndeVideoIds: readonly string[];
   /** nde_vids rows by videoId. */
   meta: ReadonlyMap<string, VideoMeta>;
-  /** bt_effective_person_map: video_id -> person_key. */
+  /** The person map as it stood at the cutoff (rebuilt, s0/personmap.ts): video_id -> person_key. */
   personMap: ReadonlyMap<string, string>;
+  /** Rebuilt map compared with the live view (expected 0 differences while nothing changed after the cutoff). */
+  mapComparison?: MapComparison;
 }
 
 export interface PreTranscriptResult {
@@ -40,7 +47,7 @@ export interface PreTranscriptResult {
   /** Videos that passed steps 0 to 4, with their person key, ordered by video id. */
   candidates: Array<{ meta: VideoMeta; person_key: string }>;
   /** Counts that explain the steps, for the report. */
-  detail: { duplicateNdeRows: number; createdAtMissing: number; uploadDateMissing: number };
+  detail: { duplicateNdeRows: number; createdAtMissing: number; createdAtUnreadable: number; uploadDateMissing: number };
 }
 
 const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -54,19 +61,22 @@ export function applyEligibilitySteps(input: EligibilityInputs, cutoffMs: number
   flow.step('1 has an nde_vids row', withRow.length, 'analysed video with no video record');
 
   let createdAtMissing = 0;
-  const beforeCutoff = withRow.filter((id) => {
+  let createdAtUnreadable = 0;
+  const readable = withRow.filter((id) => {
     const c = input.meta.get(id)!.created_at;
-    if (c === null) { createdAtMissing++; return false; }
-    const t = Date.parse(c);
-    return Number.isFinite(t) && t < cutoffMs;
+    if (c === null || c === undefined) { createdAtMissing++; return false; }
+    if (!Number.isFinite(Date.parse(c))) { createdAtUnreadable++; return false; }
+    return true;
   });
-  flow.step('2 ingested before the cutoff (created_at < CUTOFF_TS)', beforeCutoff.length, `ingested at or after the cutoff${createdAtMissing ? ` (or created_at missing: ${createdAtMissing})` : ''}`);
+  flow.step('2a created_at present and readable', readable.length, `created_at missing (${createdAtMissing}) or not a date (${createdAtUnreadable})`);
+  const beforeCutoff = readable.filter((id) => Date.parse(input.meta.get(id)!.created_at!) < cutoffMs);
+  flow.step('2b ingested before the cutoff (created_at < CUTOFF_TS)', beforeCutoff.length, 'ingested at or after the cutoff');
 
   const notExcluded = beforeCutoff.filter((id) => input.meta.get(id)!.channelName !== excludedChannel);
   flow.step(`3 not from channel "${excludedChannel}"`, notExcluded.length, 'channel deleted from YouTube; matches the book tally');
 
   const linked = notExcluded.filter((id) => input.personMap.has(id));
-  flow.step('4 accepted person link (bt_effective_person_map)', linked.length, 'no accepted person link at the cutoff; not linked, not treated as anonymous', new Set(linked.map((id) => input.personMap.get(id)!)).size);
+  flow.step('4 accepted person link at the cutoff', linked.length, 'no accepted person link at the cutoff; not linked, not treated as anonymous', new Set(linked.map((id) => input.personMap.get(id)!)).size);
 
   const candidates = linked.map((id) => ({ meta: input.meta.get(id)!, person_key: input.personMap.get(id)! }));
   return {
@@ -75,6 +85,7 @@ export function applyEligibilitySteps(input: EligibilityInputs, cutoffMs: number
     detail: {
       duplicateNdeRows: input.ndeVideoIds.length - ids.length,
       createdAtMissing,
+      createdAtUnreadable,
       uploadDateMissing: candidates.filter((c) => c.meta.date === null).length,
     },
   };
@@ -82,7 +93,7 @@ export function applyEligibilitySteps(input: EligibilityInputs, cutoffMs: number
 
 // ---- IO ---------------------------------------------------------------------------
 
-export async function loadEligibilityInputs(db: Db): Promise<EligibilityInputs> {
+export async function loadEligibilityInputs(db: Db, cutoffTs: string): Promise<EligibilityInputs> {
   const nde = await selectAll<{ video_id: string }>(db, 'nde_analysis', 'video_id', {
     orderBy: 'video_id',
     filter: (q) => q.eq('experience_type', 'nde'),
@@ -96,21 +107,17 @@ export async function loadEligibilityInputs(db: Db): Promise<EligibilityInputs> 
     if (error) throw new Error(`nde_vids metadata read failed: ${error.message}`);
     for (const r of (data ?? []) as unknown as VideoMeta[]) meta.set(r.videoId, r);
   }
-  const map = await selectAllKeyset<{ video_id: string; person_key: string }>(db, PERSON_MAP_VIEW, 'video_id, person_key', 'video_id');
-  return { ndeVideoIds, meta, personMap: new Map(map.map((r) => [r.video_id, r.person_key])) };
-}
-
-export interface CutoffGuardResult {
-  ok: boolean;
-  /** Rows created at or after the cutoff, per guarded table. */
-  counts: Record<string, number>;
-}
-
-/** The person map must reflect the cutoff: no link, merge or person-link row may be newer than it. */
-export async function checkMapPredatesCutoff(db: Db, cutoffTs: string): Promise<CutoffGuardResult> {
-  const counts: Record<string, number> = {};
-  for (const t of CUTOFF_GUARDED_TABLES) counts[t] = await countCreatedAtOrAfter(db, t, cutoffTs);
-  return { ok: Object.values(counts).every((n) => n === 0), counts };
+  // The person map as it stood at the cutoff: only rows created before it, views re-implemented in code.
+  const before = (q: any) => q.lt('created_at', cutoffTs);
+  const rebuilt = rebuildPersonMap({
+    links: await selectAllKeyset<LinkRow & Record<string, unknown>>(db, 'bt_person_links', 'id, video_id, person_key, source, created_at', 'id', before),
+    linkDecisions: await selectAllKeyset<LinkDecisionRow & Record<string, unknown>>(db, 'bt_link_decisions', 'id, link_id, decision, created_at', 'id', before),
+    candidates: await selectAllKeyset<CandidateRow & Record<string, unknown>>(db, 'bt_merge_candidates', 'id, key_a, key_b, created_at', 'id', before),
+    mergeDecisions: await selectAllKeyset<MergeDecisionRow & Record<string, unknown>>(db, 'bt_merge_decisions', 'id, candidate_id, decision, created_at', 'id', before),
+  }, cutoffTs);
+  const live = await selectAllKeyset<{ video_id: string; person_key: string }>(db, PERSON_MAP_VIEW, 'video_id, person_key', 'video_id');
+  const mapComparison = compareMaps(rebuilt, new Map(live.map((r) => [r.video_id, r.person_key])));
+  return { ndeVideoIds, meta, personMap: rebuilt, mapComparison };
 }
 
 export interface SnapshotComputation {
@@ -119,6 +126,8 @@ export interface SnapshotComputation {
   detail: PreTranscriptResult['detail'];
   /** Distinct people (including anon:*) in the snapshot. */
   people: number;
+  /** Rebuilt (as of the cutoff) person map against the live view. */
+  mapComparison: MapComparison;
 }
 
 /**
@@ -132,7 +141,9 @@ export async function computeSnapshot(
   const log = opts.log ?? (() => {});
   const cutoffMs = Date.parse(opts.cutoffTs);
   if (!Number.isFinite(cutoffMs)) throw new Error(`bad cutoff ${opts.cutoffTs}`);
-  const inputs = await loadEligibilityInputs(db);
+  const inputs = await loadEligibilityInputs(db, opts.cutoffTs);
+  const mc = inputs.mapComparison!;
+  log(`  person map rebuilt as of the cutoff: ${mc.rebuilt} videos; the live bt_effective_person_map has ${mc.live}; ${mc.differing} videos differ (${mc.differentKey} other person, ${mc.onlyInRebuilt} only in the rebuilt map, ${mc.onlyInLive} only in the live view)`);
   const pre = applyEligibilitySteps(inputs, cutoffMs, opts.excludedChannel);
   log(`  eligible before the transcript step: ${pre.candidates.length}; reading transcripts (hash only)`);
 
@@ -167,5 +178,5 @@ export async function computeSnapshot(
       cutoff_ts: opts.cutoffTs,
     };
   });
-  return { rows, flow: pre.flow, detail: pre.detail, people: codes.size };
+  return { rows, flow: pre.flow, detail: pre.detail, people: codes.size, mapComparison: mc };
 }

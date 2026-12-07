@@ -119,10 +119,3 @@ export async function rtTablesExist(db: Db): Promise<boolean> {
   if (/does not exist|schema cache|Could not find the table/i.test(error.message)) return false;
   throw new Error(`rt_runs probe failed: ${error.message}`);
 }
-
-/** Counts rows of `table` with created_at >= `ts` (read-only; head request, no rows returned). */
-export async function countCreatedAtOrAfter(db: Db, table: string, ts: string): Promise<number> {
-  const { count, error } = await db.from(table).select('id', { count: 'exact', head: true }).gte('created_at', ts);
-  if (error) throw new Error(`count on ${table} failed: ${error.message}`);
-  return count ?? 0;
-}

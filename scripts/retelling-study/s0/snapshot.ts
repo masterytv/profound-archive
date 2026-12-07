@@ -6,6 +6,10 @@
  *                        research/retelling-study/results/snapshot-manifest.csv (no names, no titles).
  *                        Only works after migration 20261207_001_retelling_study.sql has been applied.
  *
+ * The person map is rebuilt as it stood at the cutoff from bt_* rows created before it (s0/personmap.ts), so link or
+ * merge decisions made after the cutoff cannot change the snapshot and never block it. The count of videos on which the
+ * rebuilt map and the live view differ is printed and stored in rt_runs.params.person_map.
+ *
  * No model calls. Transcript text is hashed and discarded; nothing prints it.
  * Idempotent and resumable: re-running --write with the same run id and identical inputs adds only
  * missing rows; different inputs under the same run id are refused. A second S0 run id is refused once one
@@ -20,7 +24,7 @@ import { manifestCsv, manifestSha256, type SnapshotRow } from '../lib/snapshot';
 import {
   createRtServiceClient, rtInsert, rtTablesExist, rtUpdateRun, selectAll, type Db,
 } from '../lib/supabase';
-import { checkMapPredatesCutoff, computeSnapshot, type SnapshotComputation } from './eligibility';
+import { computeSnapshot, type SnapshotComputation } from './eligibility';
 
 const OPTIONS: Record<string, OptDef> = {
   'dry-run': { type: 'boolean', help: 'compute and print counts; write nothing (default)' },
@@ -57,7 +61,7 @@ export function summarise(rows: readonly SnapshotRow[]) {
   };
 }
 
-function runParams(c: SnapshotComputation, o: { cutoffTs: string; seed: string; manifestSha: string; guard: Record<string, number> }) {
+function runParams(c: SnapshotComputation, o: { cutoffTs: string; seed: string; manifestSha: string }) {
   return {
     cutoff_ts: o.cutoffTs,
     excluded_channel: EXCLUDED_CHANNEL,
@@ -66,7 +70,7 @@ function runParams(c: SnapshotComputation, o: { cutoffTs: string; seed: string; 
     flow: c.flow.toJSON(),
     summary: summarise(c.rows),
     detail: c.detail,
-    cutoff_guard_counts: o.guard,
+    person_map: { method: 'rebuilt from bt_* rows created before the cutoff (s0/personmap.ts)', ...c.mapComparison },
     file_hashes: { manifest_sha256: o.manifestSha },
   };
 }
@@ -87,18 +91,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
 
   log(`S0 snapshot ${write ? '--write' : '--dry-run'}: run ${runId}, cutoff ${cutoffTs}, seed ${seed}`);
 
-  // 1. The person map must reflect the cutoff.
-  const guard = await checkMapPredatesCutoff(db, cutoffTs);
-  const guardMsg = Object.entries(guard.counts).map(([t, n]) => `${t}=${n}`).join(', ');
-  if (!guard.ok) {
-    log(`REFUSED: rows created at or after the cutoff exist (${guardMsg}); bt_effective_person_map no longer reflects the cutoff.`);
-    if (write) throw new CliError('person map changed after the cutoff; refusing to write the snapshot');
-    log('  (dry-run: continuing so the counts can be seen, but the exit status will be non-zero)');
-  } else {
-    log(`cutoff guard ok: no link/merge/person-link rows at or after the cutoff (${guardMsg})`);
-  }
-
-  // 2. Write-mode preconditions, before the expensive read.
+  // 1. Write-mode preconditions, before the expensive read.
   let existingRun: { id: string; status: string; params: Record<string, unknown> } | null = null;
   if (write) {
     if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist: the owner must apply supabase/migrations/20261207_001_retelling_study.sql first');
@@ -110,7 +103,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     existingRun = runs.find((r) => r.id === runId) ?? null;
   }
 
-  // 3. Compute.
+  // 2. Compute (the person map is rebuilt as of the cutoff; later link or merge decisions do not matter).
   const comp = await computeSnapshot(db, { cutoffTs, seed, log });
   const s = summarise(comp.rows);
   log('');
@@ -123,17 +116,18 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   log(`  NDE rows repeated in nde_analysis: ${comp.detail.duplicateNdeRows}`);
   const csv = manifestCsv(comp.rows);
   const manifestSha = manifestSha256(csv);
+  const mc = comp.mapComparison;
+  log(`person map: rebuilt as of the cutoff ${mc.rebuilt} videos vs live view ${mc.live}; ${mc.differing} videos differ${mc.differing === 0 ? ' (as expected)' : ' (the live map changed after the cutoff; the snapshot uses the rebuilt map)'}`);
   log(`manifest: ${comp.rows.length} rows, sha256 ${manifestSha}`);
 
   if (!write) {
     log('');
     log('dry-run: nothing was written (no database rows, no manifest file).');
-    if (!guard.ok) throw new CliError('cutoff guard failed (see above)');
     return;
   }
 
-  // 4. Write (idempotent / resumable).
-  const params = runParams(comp, { cutoffTs, seed, manifestSha, guard: guard.counts });
+  // 3. Write (idempotent / resumable).
+  const params = runParams(comp, { cutoffTs, seed, manifestSha });
   const manifestPath = path.join(root, MANIFEST_RELATIVE_PATH);
   if (existingRun) {
     const prev = (existingRun.params?.file_hashes as { manifest_sha256?: string } | undefined)?.manifest_sha256;

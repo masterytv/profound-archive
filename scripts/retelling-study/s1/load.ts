@@ -9,7 +9,7 @@ import { getCutoffTs, type Env } from '../lib/env';
 import { DEFAULT_S0_RUN_ID, SNAPSHOT_SEED } from '../lib/config';
 import { fetchVerifiedTranscripts, readSnapshot, type SnapshotRow } from '../lib/snapshot';
 import { rtTablesExist, type Db } from '../lib/supabase';
-import { checkMapPredatesCutoff, computeSnapshot } from '../s0/eligibility';
+import { computeSnapshot } from '../s0/eligibility';
 import { fetchTranscripts } from '../../book-tally/lib/transcript';
 import { sha256Hex } from '../lib/hash';
 
@@ -33,9 +33,6 @@ export interface LoadOptions {
 export async function loadSnapshot(db: Db, o: LoadOptions): Promise<LoadedSnapshot> {
   if (o.fromDbPreview) {
     const cutoffTs = getCutoffTs(o.env);
-    const guard = await checkMapPredatesCutoff(db, cutoffTs);
-    const msg = Object.entries(guard.counts).map(([t, n]) => `${t}=${n}`).join(', ');
-    o.log(guard.ok ? `cutoff guard ok (${msg})` : `WARNING: rows created at or after the cutoff exist (${msg}); the person map no longer reflects the cutoff`);
     o.log('PREVIEW: recomputing the S0 eligibility read-only (nothing is written); no frozen hashes to verify against');
     const comp = await computeSnapshot(db, { cutoffTs, seed: o.snapshotSeed ?? SNAPSHOT_SEED, log: o.log });
     o.log(`  preview snapshot: ${comp.rows.length} videos, ${comp.people} people`);

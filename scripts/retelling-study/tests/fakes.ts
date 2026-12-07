@@ -49,6 +49,7 @@ export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     eq(col: string, val: unknown) { this.filters.push((r) => r[col] === val); return this; }
     in(col: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[col])); return this; }
     gte(col: string, val: string) { this.filters.push((r) => r[col] != null && Date.parse(String(r[col])) >= Date.parse(val)); return this; }
+    lt(col: string, val: string) { this.filters.push((r) => r[col] != null && Date.parse(String(r[col])) < Date.parse(val)); return this; }
     gt(col: string, val: unknown) { this.filters.push((r) => (r[col] as string) > (val as string)); return this; }
     order(col: string, o: { ascending?: boolean } = {}) { this.orderBy = { col, asc: o.ascending !== false }; return this; }
     range(a: number, b: number) { this.from_ = a; this.to_ = b; return this; }
@@ -144,10 +145,12 @@ export function world(vids: Vid[], extra: Record<string, Row[]> = {}): Record<st
       subtitles_cleaned: v.cleaned ?? null,
       subtitles: v.raw ?? null,
     })),
+    // the live view and the tables it is built from (all created well before the cutoff)
     bt_effective_person_map: vids.filter((v) => v.person).map((v) => ({ video_id: v.id, person_key: v.person })),
-    bt_link_decisions: [],
+    bt_person_links: vids.filter((v) => v.person).map((v, i) => ({ id: i + 1, video_id: v.id, person_key: v.person, source: 'profile_video_ids', created_at: '2026-01-01T00:00:00Z' })),
+    bt_link_decisions: vids.filter((v) => v.person).map((_v, i) => ({ id: i + 1, link_id: i + 1, decision: 'accept', created_at: '2026-01-02T00:00:00Z' })),
+    bt_merge_candidates: [],
     bt_merge_decisions: [],
-    bt_person_links: [],
     ...extra,
   };
 }

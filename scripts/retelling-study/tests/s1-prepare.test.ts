@@ -4,12 +4,14 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { PILOT_PER_GROUP } from '../lib/config';
 import { sha256Hex } from '../lib/hash';
-import { SnapshotHashMismatchError, type SnapshotRow } from '../lib/snapshot';
+import { assertSnapshotComplete, IncompleteSnapshotError, manifestCsv, manifestSha256, SnapshotHashMismatchError, type SnapshotRow } from '../lib/snapshot';
 import { main as s0 } from '../s0/snapshot';
+import { containment, jaccard, ngramSet, tokensOf } from '../lib/text';
+import { highContainmentPairs } from '../lib/dedup';
 import { main as prepare } from '../s1/prepare';
 import { main as dupBorderline, pickBorderline, scorePersonPairs } from '../s1/dup-borderline';
 import { main as pilotMain } from '../s1/pilot-sample';
-import { pilotGroup, runPrepare, samplePilot } from '../s1/pipeline';
+import { highContainmentCsv, pilotGroup, runPrepare, samplePilot } from '../s1/pipeline';
 import { english, fakeDb, writeCount, world, words, type Vid } from './fakes';
 
 let n = 0;
@@ -55,7 +57,7 @@ describe('runPrepare: flow, duplicates, language, cap', () => {
   });
   it('logs each duplicate removal (kept, removed, score) and each language decision', async () => {
     const r = await runPrepare({ rows, loadTexts: loader([]) });
-    expect(r.dupRemovals).toEqual([{ kept: 'a1', removed: 'a2', score: 1, person_code: 'P0001' }]);
+    expect(r.dupRemovals).toEqual([{ kept: 'a1', removed: 'a2', score: 1, containment: 1, person_code: 'P0001' }]);
     const es = r.language.find((l) => l.video_id === 'b2')!;
     expect(es.flagged).toBe(true);
     expect(r.language.find((l) => l.video_id === 'b1')!.flagged).toBe(false);
@@ -184,6 +186,8 @@ describe('S1 scripts on a fake database', () => {
     const txt = t.logs.join('\n');
     expect(txt).toMatch(/PREVIEW/);
     expect(txt).toMatch(/2 duplicate recordings/);
+    expect(txt).toMatch(/containment >= 0\.5 \(clips the frozen rule keeps\): \d+/);
+    expect(existsSync(path.join(t.out, 'dup_high_containment_pairs.csv'))).toBe(true);
     expect(txt).toMatch(/pairs to compare: 3 consecutive \+ 1 first-to-last = 4/);   // a: 2 tellings -> 1 pair; b: 3 -> 2 + 1
     expect(txt).toMatch(/book or speaking mention.*: 1/);
     for (const f of ['s1_cohort.csv', 's1_selected_tellings.csv', 's1_duplicates_removed.csv', 's1_language_flags.csv']) expect(existsSync(path.join(t.out, f))).toBe(true);
@@ -191,7 +195,7 @@ describe('S1 scripts on a fake database', () => {
     expect(tellings).toMatch(/stated|inferred/);
     expect(tellings).not.toMatch(/Interview|profile:|named:|anon:/);     // no titles, names or person keys
     expect(readFileSync(path.join(t.out, 's1_cohort.csv'), 'utf8')).not.toMatch(/profile:|named:/);
-    expect(readFileSync(path.join(t.out, 's1_duplicates_removed.csv'), 'utf8')).toMatch(/a1,a2,1\.0000/);
+    expect(readFileSync(path.join(t.out, 's1_duplicates_removed.csv'), 'utf8')).toMatch(/person_code,video_kept,video_removed,jaccard,containment\nP\d+,a1,a2,1\.0000,1\.0000/);
   });
   it('--write is refused in preview mode', async () => {
     const t = setup();
@@ -229,9 +233,9 @@ describe('S1 scripts on a fake database', () => {
     await dupBorderline(['--from-db-preview'], { db: t.f.db, log: t.log, outDir: t.out, env: {} });
     expect(writeCount(t.f)).toBe(0);
     const csv = readFileSync(path.join(t.out, 'dup_borderline_pairs.csv'), 'utf8');
-    expect(csv.split('\n')[0]).toBe('side,jaccard,video_id_a,video_id_b,target_id,person_code,title_a,title_b,upload_date_a,upload_date_b,ngrams_a,ngrams_b,shared_excerpt');
-    expect(csv).toMatch(/at_or_above,1\.0000,a1,a2,a1\|a2,/);       // the duplicate
-    expect(csv).toMatch(/below,0\.0000/);
+    expect(csv.split('\n')[0]).toBe('side,jaccard,containment,video_id_a,video_id_b,target_id,person_code,title_a,title_b,upload_date_a,upload_date_b,ngrams_a,ngrams_b,shared_excerpt');
+    expect(csv).toMatch(/at_or_above,1\.0000,1\.0000,a1,a2,a1\|a2,/);       // the duplicate
+    expect(csv).toMatch(/below,0\.0000,0\.0000,/);
     expect(t.logs.join('\n')).toMatch(/WARNING: only/);               // far fewer than 15 per side in this tiny world
   });
   it('pilot-sample refuses a short group unless allowed, prints the seed and writes the list without names', async () => {
@@ -245,5 +249,156 @@ describe('S1 scripts on a fake database', () => {
     expect(csv).not.toMatch(/profile:|named:/);
     expect(csv.trim().split('\n')).toHaveLength(3);                  // 2 people (a: 2 tellings, b: 3)
     expect(writeCount(t.f)).toBe(0);
+  });
+});
+
+describe('containment (informational; never changes the dedup rule)', () => {
+  const g = (t: string) => ngramSet(tokensOf(t), 8);
+  it('is |A and B| / min(|A|,|B|): a short clip inside a long interview scores 1 while Jaccard stays low', () => {
+    const long = words('w', 300);
+    const clip = long.split(' ').slice(100, 160).join(' ');
+    expect(containment(g(clip), g(long))).toBe(1);
+    expect(containment(g(long), g(clip))).toBe(1);
+    expect(jaccard(g(clip), g(long))).toBeLessThan(0.5);
+    expect(containment(new Set(), g(long))).toBe(0);
+    expect(containment(g(words('x', 30)), g(words('y', 30)))).toBe(0);
+  });
+  it('highContainmentPairs lists Jaccard < threshold with containment >= 0.5, and not duplicates', () => {
+    const ps = [{ jaccard: 0.2, containment: 0.9 }, { jaccard: 0.2, containment: 0.5 }, { jaccard: 0.2, containment: 0.49 }, { jaccard: 0.5, containment: 1 }, { jaccard: 0.9, containment: 1 }];
+    expect(highContainmentPairs(ps, 0.5)).toEqual([ps[0], ps[1]]);
+  });
+  it('runPrepare keeps the clip (frozen Jaccard rule) but lists it, with upload dates and word counts, and the CSV has no titles', async () => {
+    const longText = english('L', 400);
+    const clipText = longText.split(' ').slice(100, 200).join(' ');
+    const rows = [
+      row('long', 'profile:1', 'P0001', 1, { word_count: 400 }), row('clip', 'profile:1', 'P0001', 40, { word_count: 100 }), row('other', 'profile:1', 'P0001', 90, { word_count: 80 }),
+    ];
+    const t = new Map([['long', longText], ['clip', clipText], ['other', english('O', 80)]]);
+    const r = await runPrepare({ rows, loadTexts: async (ids) => new Map(ids.map((i) => [i, t.get(i)!])) });
+    expect(r.dupRemovals).toEqual([]);                                       // both kept: Jaccard is below 0.50
+    expect(r.cohort[0].prepared.map((x) => x.video_id)).toEqual(['long', 'clip', 'other']);
+    expect(r.highContainment).toHaveLength(1);
+    expect(r.highContainment[0]).toMatchObject({ a: 'long', b: 'clip', containment: 1, words_a: 400, words_b: 100 });
+    expect(r.highContainment[0].jaccard).toBeLessThan(0.5);
+    const csv = highContainmentCsv(r.highContainment);
+    expect(csv.split('\n')[0]).toBe('person_code,video_id_a,video_id_b,upload_date_a,upload_date_b,jaccard,containment,words_a,words_b');
+    expect(csv).toMatch(/^P0001,long,clip,2015-01-02T00:00:00\.000Z,2015-02-10T00:00:00\.000Z,0\.\d{4},1\.0000,400,100$/m);
+    expect(csv).not.toMatch(/(^|,)T\d+(,|$)/m);                             // no titles
+  });
+});
+
+describe('S1 refuses an incomplete snapshot', () => {
+  const rowsOf = (n: number): SnapshotRow[] => Array.from({ length: n }, (_, i) => row(`v${i}`, 'profile:1', 'P0001', i));
+  const runFor = (rows: SnapshotRow[], over: Record<string, unknown> = {}) => ({
+    id: 'rt-s0-20261207', stage: 'S0', status: 'completed',
+    params: { summary: { videos: rows.length }, file_hashes: { manifest_sha256: manifestSha256(manifestCsv(rows)) } }, ...over,
+  }) as Parameters<typeof assertSnapshotComplete>[1];
+
+  it('accepts a completed run whose row count and manifest hash match', () => {
+    const rows = rowsOf(3);
+    expect(() => assertSnapshotComplete('r', runFor(rows), rows)).not.toThrow();
+  });
+  it('refuses when there is no run row', () => {
+    expect(() => assertSnapshotComplete('r', null, rowsOf(3))).toThrow(/no rt_runs row/);
+  });
+  it('refuses a run that is not completed (an interrupted S0 --write)', () => {
+    const rows = rowsOf(3);
+    expect(() => assertSnapshotComplete('r', runFor(rows, { status: 'running' }), rows)).toThrow(/status is "running"/);
+    expect(() => assertSnapshotComplete('r', runFor(rows, { status: 'failed' }), rows)).toThrow(IncompleteSnapshotError);
+  });
+  it('refuses when the row count differs from the video count the run recorded', () => {
+    const rows = rowsOf(3);
+    expect(() => assertSnapshotComplete('r', runFor(rows), rows.slice(0, 2))).toThrow(/2 rows but the run recorded 3/);
+  });
+  it('refuses when the stored rows no longer hash to the recorded manifest', () => {
+    const rows = rowsOf(3);
+    const tampered = rows.map((r, i) => (i === 1 ? { ...r, word_count: r.word_count + 1 } : r));
+    expect(() => assertSnapshotComplete('r', runFor(rows), tampered)).toThrow(/manifest hash/);
+  });
+  it('refuses a run that did not record its video count; skips the hash check when none was recorded', () => {
+    const rows = rowsOf(2);
+    expect(() => assertSnapshotComplete('r', { id: 'r', stage: 'S0', status: 'completed', params: {} }, rows)).toThrow(/did not record its video count/);
+    expect(() => assertSnapshotComplete('r', { id: 'r', stage: 'S0', status: 'completed', params: { summary: { videos: 2 } } }, rows)).not.toThrow();
+  });
+  it('refuses a run that is not an S0 run and reports every reason at once', () => {
+    const rows = rowsOf(3);
+    try { assertSnapshotComplete('r', runFor(rows, { stage: 'S1', status: 'running' }), rows.slice(1)); } catch (e) {
+      expect((e as IncompleteSnapshotError).reasons).toHaveLength(4);
+      return;
+    }
+    throw new Error('expected a refusal');
+  });
+
+  const vids: Vid[] = [
+    { id: 'a1', person: 'profile:1', text: english('a', 90), date: '2015-01-01T00:00:00Z' },
+    { id: 'a2', person: 'profile:1', text: english('b', 90), date: '2016-01-01T00:00:00Z' },
+    { id: 'a3', person: 'profile:1', text: english('c', 90), date: '2017-01-01T00:00:00Z' },
+  ];
+  const frozen = async () => {
+    const f = fakeDb(world(vids));
+    const out = mkdtempSync(path.join(os.tmpdir(), 'rt-inc-'));
+    const root = mkdtempSync(path.join(os.tmpdir(), 'rt-incroot-'));
+    await s0(['--write'], { db: f.db, repoRoot: root, log: () => {}, env: {} });
+    return { f, out, run: (argv: string[] = []) => prepare(argv, { db: f.db, log: () => {}, outDir: out, env: {} }) };
+  };
+  it('prepare, dup-borderline and pilot-sample all refuse a snapshot whose S0 run is still "running"', async () => {
+    const t = await frozen();
+    t.f.tables.rt_runs[0].status = 'running';
+    await expect(t.run()).rejects.toThrow(/not "completed"/);
+    await expect(dupBorderline([], { db: t.f.db, log: () => {}, outDir: t.out, env: {} })).rejects.toBeInstanceOf(IncompleteSnapshotError);
+    await expect(pilotMain(['--allow-short'], { db: t.f.db, log: () => {}, outDir: t.out, env: {} })).rejects.toBeInstanceOf(IncompleteSnapshotError);
+  });
+  it('prepare refuses when snapshot rows are missing', async () => {
+    const t = await frozen();
+    t.f.tables.rt_snapshot.pop();
+    await expect(t.run()).rejects.toThrow(/2 rows but the run recorded 3/);
+  });
+  it('prepare refuses when a snapshot row was altered (manifest hash)', async () => {
+    const t = await frozen();
+    t.f.tables.rt_snapshot[0].word_count = 12345;
+    await expect(t.run()).rejects.toThrow(/manifest hash/);
+  });
+  it('prepare refuses an unknown snapshot run id', async () => {
+    const t = await frozen();
+    await expect(t.run(['--snapshot-run', 'nope'])).rejects.toThrow(/no rt_runs row/);
+  });
+  it('a completed, intact snapshot is accepted', async () => {
+    const t = await frozen();
+    await expect(t.run()).resolves.toBeUndefined();
+  });
+  it('an S1 run left "running" with identical outputs is finished, not ignored; a failed one is refused', async () => {
+    const t = await frozen();
+    await t.run(['--write']);
+    const s1 = t.f.tables.rt_runs.find((r) => r.id === 'rt-s1-20261207')!;
+    s1.status = 'running'; s1.finished_at = null;
+    await t.run(['--write']);
+    expect(s1.status).toBe('completed');
+    expect(s1.finished_at).not.toBeNull();
+    s1.status = 'failed';
+    await expect(t.run(['--write'])).rejects.toThrow(/status "failed"/);
+    s1.status = 'running';
+    (s1.params as { file_hashes: Record<string, string> }).file_hashes.tellings = 'x';
+    await expect(t.run(['--write'])).rejects.toThrow(/different outputs/);
+  });
+});
+
+describe('pilot sample record for the S2 run', () => {
+  it('writes pilot_sample.json (seed, frame, person codes per group) and prints its SHA-256', async () => {
+    const vids: Vid[] = ['a', 'b'].flatMap((p) => [1, 2, 3].map((i) => ({ id: `${p}${i}`, person: `profile:${p === 'a' ? 1 : 2}`, text: english(`${p}${i}`, 90), date: `201${i}-01-01T00:00:00Z` })));
+    const f = fakeDb(world(vids));
+    const out = mkdtempSync(path.join(os.tmpdir(), 'rt-pj-'));
+    const logs: string[] = [];
+    await pilotMain(['--from-db-preview', '--allow-short', '--seed', 'abc'], { db: f.db, log: (l) => logs.push(l), outDir: out, env: {} });
+    const json = readFileSync(path.join(out, 'pilot_sample.json'), 'utf8');
+    const rec = JSON.parse(json);
+    expect(rec).toMatchObject({ kind: 'retelling-study-pilot-sample', seed: 'abc', snapshot_mode: 'preview', per_group: 12 });
+    expect(rec.person_codes['3-5']).toHaveLength(2);
+    expect(rec.person_codes['2']).toEqual([]);
+    expect(json).not.toMatch(/profile:|named:/);
+    expect(logs.join('\n')).toContain(`pilot sample SHA-256 (record this in the S2 pilot run's rt_runs.params): ${sha256Hex(json)}`);
+    // deterministic: same inputs and seed give the same bytes
+    const out2 = mkdtempSync(path.join(os.tmpdir(), 'rt-pj2-'));
+    await pilotMain(['--from-db-preview', '--allow-short', '--seed', 'abc'], { db: f.db, log: () => {}, outDir: out2, env: {} });
+    expect(readFileSync(path.join(out2, 'pilot_sample.json'), 'utf8')).toBe(json);
   });
 });

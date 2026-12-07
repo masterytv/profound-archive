@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dedupPerson } from '../lib/dedup';
 import { DUP_JACCARD_THRESHOLD, DUP_NGRAM } from '../lib/config';
-import { jaccard, ngramSet, sharedExcerpt, tokensOf } from '../lib/text';
+import { containment, jaccard, ngramSet, sharedExcerpt, tokensOf } from '../lib/text';
 import { words } from './fakes';
 
 const grams = (t: string) => ngramSet(tokensOf(t), DUP_NGRAM);
@@ -50,7 +50,7 @@ describe('duplicate recordings: keep the earliest upload', () => {
   it('removes the later copy and logs kept / removed / score', () => {
     const r = dedupPerson([D('late', 9, base), D('early', 2, base)], DUP_JACCARD_THRESHOLD);
     expect(r.kept).toEqual(['early']);
-    expect(r.removals).toEqual([{ kept: 'early', removed: 'late', score: 1 }]);
+    expect(r.removals).toEqual([{ kept: 'early', removed: 'late', score: 1, containment: 1 }]);
   });
   it('threshold is inclusive: a score of exactly 0.50 is a duplicate, just below is not', () => {
     // Build sets with a known score: 10 shared grams of 20 total (union) -> 0.5. Use raw sets.
@@ -92,6 +92,6 @@ describe('duplicate recordings: keep the earliest upload', () => {
     expect(sAC).toBeLessThan(0.5);
     const r = dedupPerson([D('A', 1, A), D('B', 2, B), D('C', 3, C)], 0.5);
     expect(r.kept).toEqual(['A', 'C']);
-    expect(r.removals).toEqual([{ kept: 'A', removed: 'B', score: sAB }]);
+    expect(r.removals).toEqual([{ kept: 'A', removed: 'B', score: sAB, containment: containment(grams(A), grams(B)) }]);
   });
 });

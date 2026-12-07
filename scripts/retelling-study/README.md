@@ -38,6 +38,9 @@ paging helpers), not copied.
 - **Transcript text is never printed or stored.** It is read, hashed or tokenised, and dropped. The
   only transcript-derived text written anywhere is the short shared excerpt in
   `out/dup_borderline_pairs.csv` (gitignored), which the owner needs for the by-hand check.
+- **S7 must NEVER publish anything per person keyed by `person_code`** (no per-person score, rank, count,
+  example or table row; aggregates only, PROTOCOL section 11). The public manifest pairs each code with
+  video ids, so a per-person figure keyed by code can be traced back to a named person through the video.
 - **No names in public files.** `results/snapshot-manifest.csv` has video id, pseudonymous person
   code, transcript hash, word count and upload date only. Outputs in `out/` have person codes and
   video ids; the dup-borderline file also has titles, because the owner has to see them.
@@ -80,16 +83,35 @@ Eligibility, in this order, each step counted for the flow diagram:
 
 0. `nde_analysis.experience_type = 'nde'`
 1. has an `nde_vids` row
-2. `nde_vids.created_at < CUTOFF_TS` (`2026-12-07T00:00:00Z`, `lib/config.ts`, PROTOCOL section 3). A
-   video ingested exactly at the cutoff is out; a missing `created_at` is out and counted.
+2a. `created_at` present and readable (missing or unparsable ones are counted in their own step)
+2b. `nde_vids.created_at < CUTOFF_TS` (`2026-12-07T00:00:00Z`, `lib/config.ts`, PROTOCOL section 3). A
+   video ingested exactly at the cutoff is out.
 3. channel is not `Life After Life NDE` (exact match; PROTOCOL section 13, post-freeze clarification 1)
-4. has an accepted person link in `bt_effective_person_map` (section 13, clarification 2); videos with
+4. has an accepted person link in the person map at the cutoff (section 13, clarification 2); videos with
    no link are excluded, not linked and not treated as anonymous
 5. has a transcript (book-tally order: punctuated, cleaned, raw)
 
-`--write` also **refuses** if any row of `bt_link_decisions`, `bt_merge_decisions` or
-`bt_person_links` has `created_at >= CUTOFF_TS`, because the person map would no longer be the map at
-the cutoff. (`--dry-run` prints the same refusal and still prints the counts, but exits non-zero.)
+**The person map is rebuilt as it stood at the cutoff** (`s0/personmap.ts`), not read from the live view.
+`bt_*` tables are append-only, so rows created after the cutoff can never be removed, and a refuse-if-newer
+guard would block S0 for good. Instead the script reads `bt_person_links`, `bt_link_decisions`,
+`bt_merge_candidates` and `bt_merge_decisions` filtered to `created_at < CUTOFF_TS` and reproduces the logic of
+the views `bt_latest_link_decision`, `bt_latest_merge_decision`, `bt_person_canonical` and
+`bt_effective_person_map` (migration `20261118_001_book_tally.sql`) in TypeScript:
+
+- the latest decision (highest id) per link or merge candidate wins; only `accept` links count; `merge`
+  decisions are undirected edges and connected components are one person (transitive);
+- a video with several accepted links takes the best source: `profile_video_ids` > `exact_name_match` >
+  `transcript_self_name` > anything else, then the lowest link id;
+- the canonical key of a merged group: `profile:` first (lowest numeric id), then `named:`, then `anon:`;
+  ties lexicographic (JavaScript string order; the view uses the database collation, which can differ only
+  for keys with unusual characters);
+- a decision, link or candidate made at or after the cutoff does not exist for this purpose.
+
+Every `--dry-run` and `--write` report prints the rebuilt map against the live `bt_effective_person_map` and how
+many videos differ (expected 0 while nothing changed after the cutoff; a non-zero count is reported, not
+refused, because the snapshot deliberately uses the rebuilt map). The counts are stored in
+`rt_runs.params.person_map`. The TypeScript is tested against the view's rules with synthetic data; the live
+comparison is the check against the real database.
 
 Recorded per video: person key (`profile:<id>`, `named:<name>`, `anon:<video>`), pseudonymous person
 code, transcript column, SHA-256 of the exact transcript text (UTF-8, untrimmed), word count
@@ -104,6 +126,9 @@ channel, description, cutoff.
   adds nothing. A crashed run is resumed by inserting only the missing rows. Different inputs under
   the same run id are refused (compared by the manifest hash). A second S0 run id is refused: the
   snapshot is frozen once. A published manifest that differs is never overwritten.
+- **Incomplete snapshots are refused.** S1 (`readSnapshot()`) only uses an S0 run whose `rt_runs` row is
+  `completed`, whose `rt_snapshot` row count equals `params.summary.videos`, and whose rows rebuild the recorded
+  manifest SHA-256. Otherwise it stops with `IncompleteSnapshotError` listing every reason.
 - **`verifySnapshotHash()`** (`lib/snapshot.ts`) is the check later stages call. It compares the
   current transcript's column and SHA-256 with the frozen ones and throws `SnapshotHashMismatchError`
   (naming video ids, never text). `fetchVerifiedTranscripts()` does the fetch and the check together
@@ -123,6 +148,7 @@ All constants are in `lib/config.ts` / `lib/language.ts` with their protocol sec
 | 5 | Cap of 4 | earliest, latest, and the two interior tellings closest to 1/3 and 2/3 of the time span, filled one after the other. Time is the upload date (`nde_vids.date`, falling back to ingestion time when missing). Ties (equal dates or equal distance) are broken by `sha256(cap-seed, person_key, video_id)`, seed `rt-cap-v1`, so the result does not depend on input order. |
 | 6 | Teller profile | tellings in the snapshot; book / speaking-career mention by regex (`lib/profile.ts`) over `experiencer_profiles.bio`, `.summary`, `.offerings` (as JSON text) and the video descriptions, reported separately for profile and description text (descriptions are written by hosts and can promote the host's own book). Conservative phrase matching, not bare words ("my new book", "bestselling author", "keynote speaker", "speaking engagements"). |
 | 7 | SET_PIECE | `lib/setpiece.ts` `findSetPieces()`: 12+ word runs identical (after normalisation) in at least two of a person's tellings; returns the runs, their word counts, the other tellings that share them and a per-telling share. **Not run in S1**: it must run on the experiencer's speech after S2, or interviewer boilerplate would count as rehearsal. One changed word breaks a run (conservative: can only under-count). |
+| 2' | Containment (information only) | `containment = |A and B| / min(|A|,|B|)` on the same 8-gram sets is written next to the Jaccard score in `out/s1_duplicates_removed.csv` and `out/dup_borderline_pairs.csv`. It **never changes the dedup rule** (frozen: Jaccard >= 0.50). `out/dup_high_containment_pairs.csv` lists same-person pairs with Jaccard < 0.50 but containment >= 0.50 (ids, upload dates, both scores, word counts): clips of a longer interview that the frozen rule keeps. Their count is printed in the S1 flow output and stored in `rt_runs.params.counts`. |
 | 8 | Stated recording date | regex only (`lib/dates.ts`): a recording cue ("recorded", "filmed", "interviewed on", "aired", "originally published", "live from", ...) followed within 40 characters by a date (ISO, "March 5, 2019", "5 March 2019", "March 2019", "05/06/2019", or a bare year). A bare year with no cue is **not** accepted (it may be the year of the NDE). A bracketed year in the title is reported as `inferred`. A date after the upload date, or before 1950, is rejected. The AI search of the opening minutes is out of scope here. |
 
 Pairs (`lib/pairs.ts`): consecutive pairs in time order, plus first-to-last for 3 or more tellings.
@@ -135,6 +161,12 @@ check, before the cap (2; 3 to 5; 6 or more); within a group people are ranked b
 `sha256(seed, person_code)` and the first 12 are taken (seed `rt-pilot-v1`, `--seed`). It refuses if a
 group has fewer than 12 people unless `--allow-short`. The protocol draws the pilot from the final
 cohort, which exists only after S2 event matching; this uses the S1 cohort as the frame.
+
+The pilot script also writes `out/pilot_sample.json` (seed, frame sizes, the selected person codes per group;
+deterministic bytes) and prints its SHA-256, so the S2 pilot run can record both in `rt_runs.params`.
+
+An S1 run left `running` with identical outputs is finished (bookkeeping update to `completed`) on the next
+`--write`; one with different outputs, or with status `failed`, is refused.
 
 Duplicate check (`s1/dup-borderline.ts`): scores every pair of videos of the same named person in the
 snapshot, writes the 15 highest scores below 0.50 and the 15 lowest at or above it.

@@ -29,13 +29,48 @@ export function effectiveDateMs(r: Pick<SnapshotRow, 'upload_date' | 'created_at
 export const SNAPSHOT_COLUMNS =
   'video_id, person_key, person_code, transcript_column, transcript_sha256, word_count, upload_date, created_at_source, title, channel_name, description, cutoff_ts';
 
-/** Reads the frozen snapshot of one S0 run, ordered by video_id. */
+export class IncompleteSnapshotError extends Error {
+  constructor(public readonly runId: string, public readonly reasons: readonly string[]) {
+    super(`snapshot run "${runId}" is not a complete frozen snapshot; refusing to use it: ${reasons.join('; ')}`);
+    this.name = 'IncompleteSnapshotError';
+  }
+}
+
+export interface SnapshotRunRow {
+  id: string;
+  stage: string;
+  status: string;
+  params: { summary?: { videos?: number }; file_hashes?: { manifest_sha256?: string } } | null;
+}
+
+/**
+ * A frozen snapshot is usable only if its S0 run is 'completed', the rt_snapshot row count equals the
+ * video count the run recorded (params.summary.videos), and (when the run recorded one) the manifest
+ * rebuilt from the stored rows has the recorded SHA-256. Throws IncompleteSnapshotError listing every reason.
+ */
+export function assertSnapshotComplete(runId: string, run: SnapshotRunRow | null, rows: ReadonlyArray<SnapshotRow>): void {
+  if (!run) throw new IncompleteSnapshotError(runId, ['no rt_runs row with this id']);
+  const why: string[] = [];
+  if (run.stage !== 'S0') why.push(`run stage is ${run.stage}, not S0`);
+  if (run.status !== 'completed') why.push(`run status is "${run.status}", not "completed" (an interrupted S0 --write must be finished first)`);
+  const expected = run.params?.summary?.videos;
+  if (typeof expected !== 'number') why.push('the run did not record its video count (params.summary.videos)');
+  else if (rows.length !== expected) why.push(`rt_snapshot has ${rows.length} rows but the run recorded ${expected}`);
+  const recorded = run.params?.file_hashes?.manifest_sha256;
+  if (recorded !== undefined && manifestSha256(manifestCsv(rows)) !== recorded) why.push('manifest hash of the stored rows differs from the recorded one');
+  if (why.length) throw new IncompleteSnapshotError(runId, why);
+}
+
+/** Reads the frozen snapshot of one S0 run, ordered by video_id, and refuses an incomplete one. */
 export async function readSnapshot(db: Db, runId: string): Promise<SnapshotRow[]> {
+  const { data, error } = await db.from('rt_runs').select('id, stage, status, params').eq('id', runId);
+  if (error) throw new Error(`read rt_runs failed: ${error.message}`);
+  const run = ((data ?? []) as unknown as SnapshotRunRow[])[0] ?? null;
   const rows = await selectAll<SnapshotRow>(db, 'rt_snapshot', SNAPSHOT_COLUMNS, {
     orderBy: 'video_id',
     filter: (q) => q.eq('run_id', runId),
   });
-  if (rows.length === 0) throw new Error(`no rt_snapshot rows for run "${runId}"`);
+  assertSnapshotComplete(runId, run, rows);
   return rows;
 }
 

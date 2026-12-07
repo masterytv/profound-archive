@@ -191,6 +191,11 @@ SELECT pg_temp.expect_fail(pg_temp.aln('v1','v1',:'d_a',:'d_a','CONSISTENT',NULL
 SELECT pg_temp.expect_fail(pg_temp.aln('v2','v1',:'d_a',:'d_b','CONSISTENT',NULL,'true'), '23503', 'detail ids must belong to the named videos');
 SELECT pg_temp.expect_fail(pg_temp.aln('v1','ghost',:'d_a',NULL,'OMITTED',NULL,'true'), '23503', 'both videos must be in the snapshot');
 SELECT pg_temp.expect_fail(pg_temp.aln('v1','v2',:'d_a',:'d_b','CONSISTENT',NULL,'true','qa','qb',NULL), '23514', 'a story part is required');
+-- an invalid (failed) response can be stored even if its fields are inconsistent; a valid row cannot
+INSERT INTO public.rt_alignments (run_id, snapshot_run_id, pair_id, person_code, pair_kind, video_id_a, video_id_b, valid, error, similar_subtype, model, prompt_hash)
+VALUES ('s2p','s0','P0001:v1:v2','P0001','consecutive','v1','v2',false,'schema failure','MORE_SPECIFIC','m',repeat('a',64));
+INSERT INTO public.rt_alignments (run_id, snapshot_run_id, pair_id, person_code, pair_kind, video_id_a, video_id_b, valid, error, model, prompt_hash)
+VALUES ('s2p','s0','P0001:v1:v2','P0001','consecutive','v1','v2',false,'schema failure','m',repeat('a',64));
 SELECT pg_temp.expect_fail($$UPDATE public.rt_alignments SET change_code='NEW'$$, '23001', 'alignment update blocked');
 SELECT pg_temp.expect_fail($$DELETE FROM public.rt_alignments$$, '23001', 'alignment delete blocked');
 

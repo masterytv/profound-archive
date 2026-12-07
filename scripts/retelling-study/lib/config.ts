@@ -16,10 +16,20 @@ export const EXCLUDED_CHANNEL = 'Life After Life NDE';
 /** PROTOCOL section 3 and section 13 (clarification 2): only videos with an accepted person link are eligible. */
 export const PERSON_MAP_VIEW = 'bt_effective_person_map';
 
-/** Tables whose newest row must predate the cutoff, so the person map reflects the cutoff (PROTOCOL section 3). */
-export const CUTOFF_GUARDED_TABLES = ['bt_link_decisions', 'bt_merge_decisions', 'bt_person_links'] as const;
+/**
+ * Tables that define the person map (PROTOCOL section 3). The map is REBUILT from rows created before
+ * CUTOFF_TS (s0/personmap.ts), not read from the live view, because bt_* is append-only and later rows
+ * can never be removed.
+ */
+export const PERSON_MAP_SOURCE_TABLES = ['bt_person_links', 'bt_link_decisions', 'bt_merge_candidates', 'bt_merge_decisions'] as const;
 
-/** Recorded seed for the pseudonymous person codes (S0). Overridable with --seed; the value used is stored in rt_runs.params. */
+/**
+ * ETHICS (PROTOCOL section 11): person codes are pseudonyms in a PUBLIC manifest next to video ids, so anyone
+ * can map a code back to a person through the video. S7 and every report must therefore NEVER publish
+ * anything per person keyed by person_code (no per-person score, rank, count, example or table row).
+ * Aggregates only.
+ *
+ * Recorded seed for the pseudonymous person codes (S0). Overridable with --seed; the value used is stored in rt_runs.params. */
 export const SNAPSHOT_SEED = 'rt-snapshot-v1';
 /** Recorded seed for tie-breaks in the per-person cap (S1; PROTOCOL section 5). */
 export const CAP_SEED = 'rt-cap-v1';
