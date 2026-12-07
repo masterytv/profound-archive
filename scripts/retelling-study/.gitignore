@@ -1,0 +1,4 @@
+# Generated outputs (may contain transcript-derived text and video titles).
+out/
+# vitest cache when run with this directory as root
+node_modules/
