@@ -214,18 +214,19 @@ filter; the round order is checked per marker, so the roles can be imported in e
 every pilot run **refuses** unless `out/pilot_sample.json` hashes to it and carries its seed, **whatever `--run-id` is used**
 (a missing file refuses too). S3 and S4 pilot runs also refuse an upstream run made with another sample. `--pilot-sha`, and the
 hash an earlier pilot S2 run recorded, are extra checks on top of that file. Set `RT_MODEL_SEGMENT` (S2, S3) and `RT_MODEL_ALIGN`
-(S4) first; `RT_MODEL_RECALL` (optional) is the model of the recall check.
+(S4) first; `RT_MODEL_RECALL` is the model of the recall check and is **required** for it (no fallback; it must differ from the primary model).
 
 ```bash
 # 1. ESTIMATE. Counts the real input tokens of every request with the free countTokens endpoint (no spend), prints the
-#    expected cost, the first-attempt worst case, the cap, what is left of the $100 study budget and (pilot) the projected
-#    cost of the full cohort. Refuses if the expected cost is over the cap. Records an 'estimated' rt_runs row.
+#    expected cost, the first-attempt worst case, the WORST CASE OVER ALL ATTEMPTS, the cap, what is left of the $100 study
+#    budget and (pilot) the projected cost of the full cohort. Refuses (and records nothing) if the expected cost or the
+#    worst case is over the cap. Records an 'estimated' rt_runs row.
 $R/s2/segment.ts --pilot --pilot-sha <sha256> --estimate --budget-usd 5
 #    add --dry-run for characters/3.5 instead of countTokens, and no database write at all.
 
 # 2. SUBMIT: the only command that spends. The cap must equal the estimate's. One Message Batches batch.
 #    The flag is --submit (PROTOCOL section 7 calls it --confirm-spend, accepted as an alias).
-$R/s2/segment.ts --pilot --submit --budget-usd 5          # add --accept-worst-case if the estimate said it was needed
+$R/s2/segment.ts --pilot --submit --budget-usd 5          # refused unless the worst case fits the cap; no flag changes that
 
 # 3. RESUME: waits for the batch, stores every raw response FIRST, then parses and writes rows, then records actual usage and cost.
 $R/s2/segment.ts --pilot --resume                          # --no-wait: do not wait. Safe to repeat: it never stores twice.
@@ -253,13 +254,22 @@ A recorded plan is never changed: a different request set or cap under the same 
   (submitted, collecting with retries pending, failed, and also a run voided back to `estimated` or `canceled` that holds billed
   batches) and its actual cost once completed; only a run with no real batch id counts nothing (an unresolved `pending:` marker
   counts: it may hide a created batch). S1 runs that recorded an `actual_cost_usd` count that. Two runs with caps 60 + 60 can
-  therefore never both stand against $100: the second estimate is refused, and so is the second submit. Residual risk: the check
-  and the submit are not atomic across processes; do not submit two runs at the same moment.
-- **`--accept-worst-case` and `--confirm-retries` lift the cap, never the study budget.** Even with either flag, a submit or a
-  retry is refused when its worst case plus what other runs have committed exceeds $100.
+  therefore never both stand against $100: the second estimate is refused, and so is the second submit.
+- **The worst case must fit the cap; there is no flag to accept more.** The `--accept-worst-case` and `--confirm-retries` flags
+  were removed. A run's worst case (`allAttemptsWorstUsd`, recorded as `estimate.all_attempts_worst_usd`) is every request on all 3
+  permitted attempts, each at the `max_tokens` that attempt would be sent with (doubled per attempt up to 64,000, the input paid
+  again each time). `--estimate` refuses, and records nothing, when that is above the cap; `--submit` refuses again
+  (`assertSubmitGate`) unless (1) the cap equals the recorded cap, (2) worst case <= cap, and (3) cap + every other run's
+  commitment <= $100. So the worst cases of all runs that hold batches sum to at most $100. If the worst case is over the cap
+  the operator re-estimates with a larger cap (a new `--run-id`: a recorded run is never changed) or splits the run. Note the
+  worst case is several times the expected cost (three attempts at doubled output); that is the price of a guarantee.
 - **Estimate over cap: refused.** Expected cost = counted input tokens + an assumed output size (`OUTPUT_ASSUMPTION` in
-  `lib/config.ts`; output includes reasoning tokens), at **batch prices** (50% of `src/lib/ai/pricing.ts`). The **first-attempt
-  worst case** (every response at its own `max_tokens`) is also printed; if it is above the cap, `--submit` needs `--accept-worst-case`.
+  `lib/config.ts`; output includes reasoning tokens), at **batch prices** (50% of `src/lib/ai/pricing.ts`). The
+  first-attempt worst case (every response at its own `max_tokens`) is printed too, next to the all-attempts worst case.
+- **One submit at a time.** Before every batch is created, `--submit` refuses when ANOTHER run holds an unresolved `pending:` marker
+  younger than 15 minutes (`SUBMIT_LOCK_WINDOW_MS`: a creation is in flight or its response was lost), and re-reads the study
+  commitments. This is a guard, not a lock: two submits started within the same few milliseconds could still both pass, so run
+  one `--submit` at a time and wait for it to print its batch id (then `--resume` settles anything lost).
 - **max_tokens is sized per request** (`requestMaxTokens`): twice the request's expected output, never below the stage floor
   (`STAGE_SETTINGS`, `--max-tokens` changes the floor) and never above `MAX_TOKENS_CAP` = 64,000 (Haiku 5.5 and Sonnet 5.5 document
   128K output; requests above about 16K must be streamed or batched, and all of these are batched; 64K is the cap book-tally's
@@ -274,8 +284,10 @@ A recorded plan is never changed: a different request set or cap under the same 
   `pending:<time>:<n>:<hash>` marker is written before `batches.create`, so a lost response can be adopted (`--adopt-batch`)
   or, after 30 minutes and a fresh batch listing, voided (`--void-pending <marker>`) and the run is never submitted twice.
 - **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled up to the cap) are at most two per request, are priced
-  on their own counted tokens, and must fit the cap together with what was already spent, unless `--confirm-retries` (which
-  still cannot exceed the study budget).
+  on their own counted tokens, and must fit the run's OWN recorded cap together with what was already spent (and the study budget
+  together with the other runs); nothing lifts that. A request truncated when it already had the 64,000-token output cap is **not**
+  retried (the same truncation would be paid for again): it fails with `error = truncated_at_output_cap_64000`. An S4 answer whose
+  same-event evidence is unverified (below) is retried the same way, inside the cap, at most 3 attempts in all.
 - **Transcript hashes are verified against `rt_snapshot` before any text is sent** (every estimate, every submit, every
   parse). A changed transcript stops the run with no API call.
 - Token counting uses the **free `countTokens` endpoint** (as in book-tally) except under `--dry-run`.
@@ -308,13 +320,17 @@ as A and B only; which of them is the earlier one is drawn per pair from a recor
 is never shown. To keep that blinding the prompt cannot say "earlier" and "later", so **OMITTED and NEW are asked for as `ONLY_A` and
 `ONLY_B`** (same wording as the protocol's rows with A and B for earlier and later, and the same coverage rule), and code stores
 OMITTED or NEW depending on which telling the model saw as A; the SIMILAR subtype is mirrored the same way; error names that name a
-side (`quote_a_...`, `unknown_b_id`) follow the stored side. Every other code row is the protocol's, word for word.
+side (`quote_a_...`, `unknown_b_id`, `only_a_needs_only_a` / `only_b_needs_only_b`) follow the stored side. Every other code row is the protocol's, word for word.
 Storage without a migration change: every parsed answer writes **one judgement row** (`valid = false`, `error` =
 `same_event_yes` / `same_event_no` / `same_event_unclear`, the evidence quotes in `quote_a` / `quote_b` with their verification flags,
 no detail ids, no change code). It is a judgement, not a failure. A pair judged no or unclear gets only that row; its raw
 response is stored as always. `s4/flow.ts` turns the rows into the flow lines (printed when an S4 run completes): pairs yes / no /
 unclear / no usable answer; pairs aligned (yes with at least one valid alignment row); people left with no aligned pair, who drop
 out. **S7 must apply the same rule** (only pairs with same event yes and valid alignment rows count toward C1/C2).
+**Unverified evidence is an invalid answer.** If either evidence quote of the verdict (yes, no or unclear) is not found in that telling's
+experiencer segments, the answer is invalid: it is stored as one judgement row with `error = same_event_evidence_unverified` (no alignment
+rows), the engine asks again like for any retryable failure (inside the cap, at most 3 attempts), and if it is still unverified after the last
+attempt the pair gets its own flow line, `same-event evidence unverified`, and is excluded; it is counted as neither yes, no nor unclear.
 
 **S2 and the experiencer's name (decision 3).** Every S2 message starts with `Experiencer name (from the public video listing): <name>`
 or `... not known`: `experiencer_profiles.full_name` for `profile:<id>` persons, else `nde_vids.experiencerFullName` of that video, else the
@@ -325,11 +341,17 @@ a plan).
 (`rt-s2-full-20261207`, `rt-s3-full-20261207`; `--upstream-run` is not used for this, they are refused if missing) and code only the
 extra tellings of people the full run already coded; `plan.reuse` records which tellings come from which run, and later stages read each
 telling from the run that holds it. `params.mode` tells the runs apart. S4 of the long run aligns all consecutive pairs afresh.
+Reuse is refused unless the full run used the **identical prompt sha256 and model id** as the long run would (S2 and S3 plans). The S3
+reuse covers only the tellings the **full S3 run actually extracted** (present in its plan); a telling the full S2 run coded but the full
+S3 run did not (for example its person was dropped there) is extracted by the long S3 run, with its segments still read from the full S2
+run (`reuse.s2_videos`). `SET_PIECE` of the long run is recomputed by code over ALL tellings of each person in the long S3 finalize;
+readers of a reused telling drop the full run's `SET_PIECE` rows and read the long run's.
 
 **The recall check (PROTOCOL 8a).** `s4/align.ts --pilot --recall-check` is a separate S4 run (`rt-s4-recall-20261207`, params
 `recall_check`, its own estimate and cap) that re-aligns a seeded sample of 15 pairs of the completed primary pilot run (`RECALL_SEED`;
-`--upstream-run` = the primary S4 run) with **a different model than the primary used**: `RT_MODEL_RECALL` when set, else the first of
-`RT_MODEL_ALIGN` / `RT_MODEL_SEGMENT` that differs (no model id is in the code). It uses the primary run's own prompt and writes
+`--upstream-run` = the primary S4 run) with **a different model than the primary used**: `RT_MODEL_RECALL`, which must be set explicitly and
+must differ from the primary run's model (there is no fallback to the other configured models; no model id is in the code). In pilot mode the
+committed `pilot-sample.sha256` record is required for the S3, S4 and recall plans, not optional. It uses the primary run's own prompt and writes
 `rt_alignments` rows with `check_role = 'recall_check'`. When it completes (and with `--recall-report`, read-only) it prints the
 disagreements for the owner, ids only: CONTRADICTORY detail pairs found only by the recall check (possible misses), found only by the
 primary run, and pairs on which the same-event verdicts differ. The owner rules on each (S6); the miss rate is computed from the rulings.
@@ -387,7 +409,7 @@ the live models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN`; the first paid cal
 10. **The "recorded" pilot hash** is the one in the `params` of an earlier pilot S2 run (no other place stores it).
 11. **TEMPLATE_TERM "first appears in a later telling"** is not computed here: each telling's terms are stored (with
    the `term` text), so S7 can derive it from the per-telling rows.
-12. **First-attempt worst case** is shown and needs `--accept-worst-case` when above the cap (stricter than book-tally).
+12. **Worst case over all attempts** must fit the cap or the run is neither recorded nor submitted; there is no flag to accept it (stricter than book-tally).
 
 ## Database objects
 

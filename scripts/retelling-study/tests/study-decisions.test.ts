@@ -12,7 +12,7 @@ import { cleanDisplayName, loadDisplayNames, nameFromKey, s2UserPrefix } from '.
 import { groupByRun, ownVideos, reusableVideos } from '../lib/reuse';
 import { readS2SegmentsFor } from '../s3/stage';
 import { readS3DetailsFor } from '../s4/stage';
-import { pairStates, sameEventFlow, sameEventFlowLines, type FlowRow } from '../s4/flow';
+import { judgementOf, pairStates, sameEventFlow, sameEventFlowLines, type FlowRow } from '../s4/flow';
 import { compareRecall, recallModelEnv, recallParams, recallPlan, recallReportLines, sampleRecallPairs, RecallCheckError } from '../s4/recall';
 import { fakeDb } from './fakes';
 
@@ -74,13 +74,30 @@ describe('same-event flow', () => {
     row('P3:f:g', 'same_event_yes'),                    // yes but nothing valid: not an aligned pair
     // P4: no rows at all (failed answer / never answered)
   ];
+  const unverified = [{ pair_id: 'P5:j:k', person_code: 'P5' }];
   it('counts yes / no / unclear / no answer, excluded pairs, and people left without an aligned pair', () => {
     const f = sameEventFlow(pairs, rows);
-    expect(f.pairs).toEqual({ total: 5, yes: 2, no: 1, unclear: 1, no_answer: 1, aligned: 1 });
+    expect(f.pairs).toEqual({ total: 5, yes: 2, no: 1, unclear: 1, unverified: 0, no_answer: 1, aligned: 1 });
     expect(f.alignedPairIds).toEqual(['P1:a:b']);
     expect(f.people).toEqual({ total: 4, withAlignedPair: 1, dropped: 3 });
     expect(f.droppedPeople).toEqual(['P2', 'P3', 'P4']);
     expect(sameEventFlowLines(f).join('\n')).toMatch(/same event yes 2 \(aligned 1\), no 1, unclear 1, no usable answer 1[\s\S]*excluded from C1\/C2: 4 pairs.*dropped \(no aligned pair\): 3/);
+  });
+  it('S3: a verdict whose evidence stayed unverified after all attempts is its own flow line: excluded, counted as neither yes, no nor unclear', () => {
+    const f = sameEventFlow([...pairs, ...unverified], [...rows, row('P5:j:k', 'same_event_evidence_unverified', false, 1), row('P5:j:k', 'same_event_evidence_unverified', false, 2), row('P5:j:k', 'same_event_evidence_unverified', false, 3)]);
+    expect(f.pairs).toEqual({ total: 6, yes: 2, no: 1, unclear: 1, unverified: 1, no_answer: 1, aligned: 1 });
+    expect(f.alignedPairIds).toEqual(['P1:a:b']);
+    expect(f.droppedPeople).toEqual(['P2', 'P3', 'P4', 'P5']);
+    const text = sameEventFlowLines(f).join('\n');
+    expect(text).toMatch(/same event yes 2 \(aligned 1\), no 1, unclear 1, no usable answer 1/);
+    expect(text).toMatch(/same-event evidence unverified: 1 pairs/);
+    expect(judgementOf('same_event_evidence_unverified')).toBe('unverified');
+  });
+  it('S3: an unverified first attempt followed by a verified second one counts as the second (only the highest attempt counts)', () => {
+    const st = pairStates(unverified, [row('P5:j:k', 'same_event_evidence_unverified', false, 1), row('P5:j:k', 'same_event_yes', false, 2), row('P5:j:k', null, true, 2)]);
+    expect(st.get('P5:j:k')).toEqual({ person_code: 'P5', verdict: 'yes', validRows: 1 });
+    const last = pairStates(unverified, [row('P5:j:k', 'same_event_yes', false, 1), row('P5:j:k', 'same_event_evidence_unverified', false, 2)]);
+    expect(last.get('P5:j:k')!.verdict).toBe('unverified');
   });
   it('only the highest attempt of a pair counts', () => {
     const st = pairStates([pairs[0]], [row('P1:a:b', 'same_event_no', false, 1), row('P1:a:b', 'same_event_yes', false, 2), row('P1:a:b', null, true, 2)]);
@@ -110,12 +127,13 @@ describe('recall check pieces', () => {
     expect(() => recallPlan({ ...primary, pairs: pool.slice(0, 14) })).toThrow(RecallCheckError);
     expect(recallParams({ primaryRunId: 'x', primaryModel: 'm', modelEnv: 'RT_MODEL_RECALL', seed: 's', sampleSize: 15, poolSize: 40, pairIds: ['b', 'a'] })).toMatchObject({ check_role: 'recall_check', pool_pairs: 40 });
   });
-  it('the recall model is never the primary model: RT_MODEL_RECALL first, else the other of ALIGN / SEGMENT', () => {
+  it('N3: the recall model must be set explicitly in RT_MODEL_RECALL and differ from the primary model; no fallback to the other models', () => {
     // opaque ids on purpose: the code never needs to know which is Haiku or Sonnet
     expect(recallModelEnv('m-small', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-small', RT_MODEL_RECALL: 'm-big' })).toEqual({ envName: 'RT_MODEL_RECALL', model: 'm-big' });
-    expect(recallModelEnv('m-small', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-big' })).toEqual({ envName: 'RT_MODEL_SEGMENT', model: 'm-big' });
-    expect(recallModelEnv('m-big', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-big' })).toEqual({ envName: 'RT_MODEL_ALIGN', model: 'm-small' });
-    expect(() => recallModelEnv('m-small', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-small' })).toThrow(/set RT_MODEL_RECALL/);
+    expect(() => recallModelEnv('m-small', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-big' })).toThrow(/RT_MODEL_RECALL is not set/);       // used to fall back to RT_MODEL_SEGMENT
+    expect(() => recallModelEnv('m-big', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-big' })).toThrow(RecallCheckError);
+    expect(() => recallModelEnv('m-small', {})).toThrow(/RT_MODEL_RECALL is not set/);
+    expect(() => recallModelEnv('m-small', { RT_MODEL_RECALL: '   ' })).toThrow(/RT_MODEL_RECALL is not set/);
     expect(() => recallModelEnv('m-small', { RT_MODEL_ALIGN: 'm-small', RT_MODEL_SEGMENT: 'm-big', RT_MODEL_RECALL: 'm-small' })).toThrow(/same model the primary/);
   });
   it('compares CONTRADICTORY detail pairs and same-event verdicts; every disagreement is listed with ids only', () => {

@@ -7,7 +7,7 @@
  * What this produces:
  *   - a separate rt_runs row (stage S4, scope pilot, its own estimate and cap, params.recall_check) whose requests are
  *     the same align prompt on a seeded sample of 15 of the pilot's pairs, sent to a DIFFERENT model than the primary
- *     run used (RT_MODEL_RECALL, else the other configured model); its A/B order is drawn with its own seed;
+ *     run used (RT_MODEL_RECALL, which must be set); its A/B order is drawn with its own seed;
  *   - rt_alignments rows with check_role = 'recall_check' (the migration's allowed value) under that run id;
  *   - a code-only disagreement list for the owner (ids only, never text): details the recall model codes CONTRADICTORY
  *     that the primary run did not (possible misses), and details the primary run coded CONTRADICTORY that the recall
@@ -21,7 +21,7 @@ import { readEnv, type Env } from '../lib/env';
 import { selectAllKeyset, type Db } from '../lib/supabase';
 import { chunk, planSha256 } from '../lib/stage-common';
 import type { StudyPerson } from '../lib/cohort';
-import { pairStates, type PairVerdict } from './flow';
+import { judgementOf, pairStates, type PairVerdict } from './flow';
 import type { PlannedPair, S4Plan } from './stage';
 
 export class RecallCheckError extends Error {
@@ -42,22 +42,16 @@ export function sampleRecallPairs<T extends { pair_id: string }>(pairs: Readonly
 export type RecallEnvName = 'RT_MODEL_RECALL' | 'RT_MODEL_ALIGN' | 'RT_MODEL_SEGMENT';
 
 /**
- * The model of the recall check: always a model DIFFERENT from the one the primary run used, whichever that was
- * (PROTOCOL 13, 2026-12-07 decision 5: primary on Haiku -> recall on Sonnet, and the reverse). Taken from RT_MODEL_RECALL
- * when it is set (then it must differ from the primary model, or the run is refused); otherwise the first of
- * RT_MODEL_ALIGN, RT_MODEL_SEGMENT that differs from the primary model. No model id is written in the code.
+ * The model of the recall check: RT_MODEL_RECALL, which MUST be set explicitly and MUST differ from the model the primary
+ * run used (PROTOCOL 13, 2026-12-07 decision 5: primary on Haiku -> recall on Sonnet, and the reverse). There is no fallback
+ * to the other configured models: a silent choice of the second model is how a recall check ends up not independent.
+ * No model id is written in the code.
  */
 export function recallModelEnv(primaryModel: string, env: Env): { envName: RecallEnvName; model: string } {
   const explicit = readEnv('RT_MODEL_RECALL', env);
-  if (explicit !== undefined) {
-    if (explicit === primaryModel) throw new RecallCheckError('RT_MODEL_RECALL is the same model the primary run used; the recall check needs a different one');
-    return { envName: 'RT_MODEL_RECALL', model: explicit };
-  }
-  for (const envName of ['RT_MODEL_ALIGN', 'RT_MODEL_SEGMENT'] as const) {
-    const m = readEnv(envName, env);
-    if (m !== undefined && m !== primaryModel) return { envName, model: m };
-  }
-  throw new RecallCheckError(`no model different from the primary run's "${primaryModel}" is configured: set RT_MODEL_RECALL (or point RT_MODEL_ALIGN / RT_MODEL_SEGMENT at another model)`);
+  if (explicit === undefined) throw new RecallCheckError('RT_MODEL_RECALL is not set: the recall check needs an explicitly chosen second model (different from the primary run\'s)');
+  if (explicit === primaryModel) throw new RecallCheckError('RT_MODEL_RECALL is the same model the primary run used; the recall check needs a different one');
+  return { envName: 'RT_MODEL_RECALL', model: explicit };
 }
 
 export interface RecallParamsInput {
@@ -127,7 +121,8 @@ function contradictions(rows: ReadonlyArray<AlignRowLite>): { byPair: Map<string
   const answered = new Set<string>();
   for (const r of rows) {
     if (r.attempt !== top.get(r.pair_id)) continue;
-    if (r.valid || (r.error ?? '').startsWith('same_event_')) answered.add(r.pair_id);
+    const j = judgementOf(r.error ?? null);
+    if (r.valid || j === 'yes' || j === 'no' || j === 'unclear') answered.add(r.pair_id);
     if (r.valid && r.change_code === 'CONTRADICTORY' && r.detail_id_a !== null && r.detail_id_b !== null) {
       (byPair.get(r.pair_id) ?? byPair.set(r.pair_id, new Set()).get(r.pair_id)!).add(`${r.detail_id_a}:${r.detail_id_b}`);
     }

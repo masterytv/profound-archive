@@ -11,8 +11,36 @@ export interface Reuse {
   s2_run_id: string;
   /** The completed full-mode S3 run that holds their details (set from S3 on). */
   s3_run_id?: string;
-  /** Video ids coded by those runs and reused here. */
+  /**
+   * Video ids whose DETAILS (S3) are reused from `s3_run_id`: only tellings the full S3 run actually extracted (present in the
+   * full S3 plan). In the S2 plan this is the list of reused S2 tellings.
+   */
   videos: string[];
+  /**
+   * From S3 on: the tellings whose S2 SEGMENTS are in `s2_run_id` (every telling the full S2 run coded). Wider than `videos`: a
+   * telling the full S3 run did not extract is coded again by the long S3 run, but its segments are still the full S2 run's.
+   * Absent in the S2 plan, where it is `videos`.
+   */
+  s2_videos?: string[];
+}
+
+/** The reuse of S2 rows as groupByRun wants it: the tellings whose segments sit in the reused S2 run. */
+export function s2Reuse(reuse: Reuse | undefined): Pick<Reuse, 'videos'> | undefined {
+  return reuse ? { videos: reuse.s2_videos ?? reuse.videos } : undefined;
+}
+
+/**
+ * Long-run reuse is only valid when the full run used the SAME frozen prompt (sha256) and the SAME model id as the long run
+ * would use: otherwise the long run would mix rows made by two different instruments. Refuses with both values named (shortened).
+ */
+export function assertReuseCompatible(full: { id: string; model: string | null; params: Record<string, any> }, prompt: { sha256: string }, model: string): void {
+  const fullSha = (full.params.prompt as { sha256?: string } | undefined)?.sha256;
+  if (fullSha !== prompt.sha256) {
+    throw new Error(`long-run reuse refused: full run ${full.id} used prompt ${String(fullSha).slice(0, 12)}, the long run would use ${prompt.sha256.slice(0, 12)}; reuse needs the identical prompt`);
+  }
+  if (full.model !== model) {
+    throw new Error(`long-run reuse refused: full run ${full.id} used model "${String(full.model)}", the long run would use "${model}"; reuse needs the identical model`);
+  }
 }
 
 /** The tellings a long run must code itself (everything except the reused ones), order kept. */

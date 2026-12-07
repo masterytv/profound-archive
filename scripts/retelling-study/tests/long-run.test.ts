@@ -1,0 +1,157 @@
+/**
+ * Long-run reuse of the full run (PROTOCOL 13, 2026-12-07 decision 4), second review fixes:
+ *  S1  reuse only the tellings the FULL S3 run actually extracted (present in its plan); the others are extracted again;
+ *  S2  reuse needs the identical prompt sha256 and model id;
+ *  and SET_PIECE of the long run is recomputed over ALL tellings of each person, never mixed with the full run's rows.
+ * Hand-built run rows on the in-memory database; no network, no API.
+ */
+import { describe, expect, it } from 'vitest';
+import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
+import { STAGE_SETTINGS } from '../lib/config';
+import type { EngineCtx } from '../lib/engine';
+import { sha256Hex, wordCount } from '../lib/hash';
+import { prepareTranscript } from '../lib/quotes';
+import { assertReuseCompatible, s2Reuse } from '../lib/reuse';
+import { loadStagePrompt } from '../lib/rt-prompts';
+import { stageParams } from '../lib/stage-common';
+import type { SnapshotRow } from '../lib/snapshot';
+import { planS3, readS2SegmentsFor } from '../s3/stage';
+import { readS3DetailsFor } from '../s4/stage';
+import { fakeDb, world, type Row } from './fakes';
+
+const MODEL = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-sonnet-5-5'))!;
+const OTHER_MODEL = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-haiku-5-5'))!;
+const ENV = { RT_MODEL_SEGMENT: MODEL, RT_MODEL_ALIGN: MODEL };
+const SNAP = 'rt-s0-20261207';
+const S1 = 'rt-s1-20261207';
+const SHARED = 'and then I floated up above my body and I could see the doctors working on me and I felt completely peaceful and calm';
+const own = (v: string) => Array.from({ length: 25 }, (_, i) => `${v}word${i}`).join(' ');
+const text = (v: string) => `Hello my name is somebody and this is telling ${v} about the night of my accident in March. ${v === 'a1' || v === 'a5' ? SHARED : own(v)}. Thank you for listening to my story today.`;
+
+const VIDEOS = ['a1', 'a2', 'a3', 'a4', 'a5'];
+const person = (videos: string[]) => ({ person_code: 'P0001', group: '6+' as const, videos });
+
+function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3PromptSha?: string } = {}) {
+  const snap: SnapshotRow[] = VIDEOS.map((video_id) => ({
+    video_id, person_key: `profile:${video_id}`, person_code: 'P0001', transcript_column: 'subtitles_punctuated', transcript_sha256: sha256Hex(text(video_id)), word_count: wordCount(text(video_id)),
+    upload_date: `2020-01-0${VIDEOS.indexOf(video_id) + 1}T00:00:00Z`, created_at_source: '2020-01-01T00:00:00Z', title: null, channel_name: null, description: null, cutoff_ts: '2026-12-07T00:00:00Z',
+  }));
+  const seg = (run_id: string, video_id: string, id: number): Row => {
+    const nt = prepareTranscript(text(video_id));
+    const endQuote = 'to my story today';
+    return {
+      id, run_id, video_id, attempt: 1, seq: 0, speaker: 'EXPERIENCER', segment_type: 'NDE', event_id: 'accident-1', start_quote: 'Hello my name is somebody', end_quote: endQuote,
+      start_norm_offset: 0, end_norm_offset: nt.normalized.indexOf(endQuote), target_person_confident: true, valid: true, error: null,
+    };
+  };
+  const s2p = loadStagePrompt('segment'), s3p = loadStagePrompt('extract');
+  const fullS2Plan = { people: [person(['a1', 'a2', 'a3', 'a4'])] };
+  const longS2Plan = { people: [person(VIDEOS)], reuse: { s2_run_id: 'rt-s2-full-20261207', videos: ['a1', 'a2', 'a3', 'a4'] } };
+  const fullS3Plan = { s2_run_id: 'rt-s2-full-20261207', people: [person(opts.fullS3Videos ?? ['a1', 'a2', 'a3', 'a4'])] };
+  const run = (id: string, stage: string, params: Record<string, unknown>, model = MODEL) => ({ id, stage, status: 'completed', model, scope: null, batch_ids: ['msgbatch_1'], params });
+  const f = fakeDb({
+    ...world(VIDEOS.map((id) => ({ id, text: text(id) }))),
+    rt_runs: [
+      { id: SNAP, stage: 'S0', status: 'completed', params: { summary: { videos: snap.length } }, batch_ids: [] },
+      run('rt-s2-full-20261207', 'S2', stageParams({ stage: 'S2', mode: 'full', prompt: s2p, maxTokens: 16000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: fullS2Plan })),
+      run('rt-s2-long-20261207', 'S2', stageParams({ stage: 'S2', mode: 'long_run', prompt: s2p, maxTokens: 16000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: longS2Plan })),
+      run('rt-s3-full-20261207', 'S3', {
+        ...stageParams({ stage: 'S3', mode: 'full', prompt: s3p, maxTokens: 24000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: fullS3Plan }),
+        ...(opts.fullS3PromptSha ? { prompt: { name: 'extract', version: 'v1', sha256: opts.fullS3PromptSha } } : {}),
+      }, opts.fullS3Model ?? MODEL),
+    ],
+    rt_snapshot: snap.map((r) => ({ run_id: SNAP, ...r })),
+    rt_segments: [
+      ...['a1', 'a2', 'a3', 'a4'].map((v, i) => seg('rt-s2-full-20261207', v, 100 + i)),
+      seg('rt-s2-long-20261207', 'a5', 200),
+    ],
+    rt_prompts: [], rt_raw_responses: [], rt_details: [],
+  });
+  const logs: string[] = [];
+  const ctx: EngineCtx = { db: f.db, makeClient: () => { throw new Error('no API in this test'); }, log: (l) => logs.push(l), now: () => new Date('2026-12-07T12:00:00Z'), sleep: async () => undefined, pollMs: 1 };
+  return { f, ctx, snap };
+}
+
+describe('S2: long-run reuse needs the identical prompt sha256 and model id', () => {
+  const prompt = loadStagePrompt('extract');
+  const full = { id: 'rt-s3-full-20261207', model: MODEL, params: { prompt: { sha256: prompt.sha256 } } };
+  it('passes with the same prompt and model; refuses a different prompt or model, naming both', () => {
+    expect(() => assertReuseCompatible(full, prompt, MODEL)).not.toThrow();
+    expect(() => assertReuseCompatible({ ...full, params: { prompt: { sha256: 'f'.repeat(64) } } }, prompt, MODEL)).toThrow(/long-run reuse refused: full run rt-s3-full-20261207 used prompt ffffffffffff/);
+    expect(() => assertReuseCompatible({ ...full, model: OTHER_MODEL }, prompt, MODEL)).toThrow(/used model ".*", the long run would use ".*"; reuse needs the identical model/);
+    expect(() => assertReuseCompatible({ ...full, model: null }, prompt, MODEL)).toThrow(/identical model/);
+    expect(() => assertReuseCompatible({ ...full, params: {} }, prompt, MODEL)).toThrow(/identical prompt/);
+  });
+  it('planS3 (long run) refuses a full S3 run made with another model or another prompt, before anything is planned', async () => {
+    const a = fixture({ fullS3Model: OTHER_MODEL });
+    await expect(planS3(a.ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: .*model/);
+    const b = fixture({ fullS3PromptSha: 'e'.repeat(64) });
+    await expect(planS3(b.ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: .*prompt/);
+  });
+});
+
+describe('S1: long-run S3 reuses only the tellings the full S3 run actually extracted', () => {
+  it('a telling the full S2 run coded but the full S3 plan does not hold is extracted again (its segments are still read from the full S2 run)', async () => {
+    const { ctx, f } = fixture({ fullS3Videos: ['a1', 'a2'] });           // the full S3 run extracted a1 and a2 only
+    const p = await planS3(ctx, { mode: 'long_run', env: ENV });
+    const plan = p.params.plan as { s2_run_id: string; reuse: { s2_run_id: string; s3_run_id: string; videos: string[]; s2_videos: string[] } };
+    expect(plan.reuse).toEqual({ s2_run_id: 'rt-s2-full-20261207', s3_run_id: 'rt-s3-full-20261207', videos: ['a1', 'a2'], s2_videos: ['a1', 'a2', 'a3', 'a4'] });
+    expect(p.def.keys).toEqual(['a3', 'a4', 'a5']);                          // a3, a4 are extracted by the long run too
+    // building the requests of a3 / a4 must find their S2 segments in the FULL S2 run, a5's in the long S2 run
+    const built: string[] = [];
+    for await (const r of p.def.build()) built.push(r.key);
+    expect(built).toEqual(['a3', 'a4', 'a5']);
+    expect(f.ops.every((o) => o.op === 'select')).toBe(true);
+  });
+  it('with everything extracted by the full run the reuse is the full list (a1..a4) and only the extra is requested', async () => {
+    const { ctx } = fixture();
+    const p = await planS3(ctx, { mode: 'long_run', env: ENV });
+    expect((p.params.plan as { reuse: { videos: string[] } }).reuse.videos).toEqual(['a1', 'a2', 'a3', 'a4']);
+    expect(p.def.keys).toEqual(['a5']);
+  });
+  it('S2 rows are located by s2_videos (wider than the S3 reuse); without it by videos (the S2 plan)', async () => {
+    const seg = (run_id: string, video_id: string, id: number) => ({ id, run_id, video_id, attempt: 1, seq: 0, speaker: 'EXPERIENCER', segment_type: 'NDE', event_id: null, start_quote: 'q', end_quote: 'q', start_norm_offset: 0, end_norm_offset: 1, target_person_confident: true, valid: true, error: null });
+    const f = fakeDb({ rt_segments: [seg('s2-full', 'a3', 1), seg('s2-long', 'a5', 2)] });
+    const reuse = { s2_run_id: 's2-full', s3_run_id: 's3-full', videos: ['a1'], s2_videos: ['a1', 'a3'] };
+    expect(s2Reuse(reuse)).toEqual({ videos: ['a1', 'a3'] });
+    expect(s2Reuse({ s2_run_id: 'x', videos: ['a1'] })).toEqual({ videos: ['a1'] });
+    expect(s2Reuse(undefined)).toBeUndefined();
+    const segs = await readS2SegmentsFor(f.db, { s2_run_id: 's2-long', reuse }, ['a3', 'a5']);
+    expect([...segs].map(([v, rows]) => [v, rows.map((r) => r.id)]).sort()).toEqual([['a3', [1]], ['a5', [2]]]);
+  });
+});
+
+describe('long run: SET_PIECE is recomputed over all tellings of the person, never mixed with the full run\'s rows', () => {
+  it('the long run\'s finalize writes SET_PIECE for the reused tellings too, found with the extra telling the full run never saw', async () => {
+    const { ctx, f } = fixture();
+    const p = await planS3(ctx, { mode: 'long_run', env: ENV });
+    const notes = await p.def.finalize!();
+    expect(notes[0]).toMatch(/SET_PIECE \(by code, experiencer segments only\): \d+ rows for 1 people/);
+    const sp = f.tables.rt_details.filter((r) => r.telling_code === 'SET_PIECE');
+    expect(sp.every((r) => r.run_id === 'rt-s3-long-20261207')).toBe(true);
+    expect(new Set(sp.map((r) => r.video_id))).toEqual(new Set(['a1', 'a5']));            // the passage is shared by a1 (reused) and a5 (extra) only
+    expect(sp.every((r) => r.valid === true && r.quote_verified === true)).toBe(true);
+    // idempotent: a second finalize adds nothing
+    const n = f.tables.rt_details.length;
+    await p.def.finalize!();
+    expect(f.tables.rt_details).toHaveLength(n);
+  });
+  it('readers never take SET_PIECE of a reused telling from the full run: the full run\'s rows are dropped, the long run\'s own are read', async () => {
+    const det = (run_id: string, video_id: string, id: number, telling_code: string | null, row_kind = telling_code ? 'telling_code' : 'detail') => ({
+      id, run_id, video_id, attempt: 1, row_kind, telling_code, seq: id, segment_id: null, segment_type: null, origin: telling_code ? null : 'VOLUNTEERED', detail_text: 't', quote: 'q', quote_verified: true, valid: true,
+    });
+    const f = fakeDb({
+      rt_details: [
+        det('s3-full', 'a1', 1, null), det('s3-full', 'a1', 2, 'MEANING'), det('s3-full', 'a1', 3, 'SET_PIECE'),    // the full run's SET_PIECE (over fewer tellings): must not be used
+        det('s3-long', 'a1', 4, 'SET_PIECE'),                                                                         // recomputed by the long run: used
+        det('s3-long', 'a5', 5, null), det('s3-long', 'a5', 6, 'SET_PIECE'),
+      ],
+    });
+    const dets = await readS3DetailsFor(f.db, { s3_run_id: 's3-long', reuse: { s2_run_id: 's2-full', s3_run_id: 's3-full', videos: ['a1'] } }, ['a1', 'a5']);
+    expect([...dets].map(([v, rows]) => [v, rows.map((r) => r.id).sort((x, y) => x - y)]).sort()).toEqual([['a1', [1, 2, 4]], ['a5', [5, 6]]]);
+    // without reuse (full / pilot runs) nothing is filtered
+    const plain = await readS3DetailsFor(f.db, { s3_run_id: 's3-full' }, ['a1']);
+    expect(plain.get('a1')!.map((r) => r.id)).toEqual([1, 2, 3]);
+    expect(STAGE_SETTINGS.S3.promptName).toBe('extract');
+  });
+});

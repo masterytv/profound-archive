@@ -70,7 +70,17 @@ export interface ParsedAlignment {
 
 export type AlignParse =
   | { kind: 'failed'; error: string }
-  | { kind: 'ok'; sameEvent: SameEvent; /** the judgement row (stored labelling) */ judgement: ParsedAlignment; rows: ParsedAlignment[] };
+  | {
+    kind: 'ok';
+    /** 'unverified': the verdict's evidence quotes are not in the tellings' experiencer segments; the verdict is NOT used (the judgement row says so). */
+    sameEvent: SameEvent | 'unverified';
+    /** the judgement row (stored labelling) */
+    judgement: ParsedAlignment;
+    rows: ParsedAlignment[];
+  };
+
+/** Error of the judgement row of an answer whose same-event evidence quotes do not verify (an invalid answer, see parseAlignment). */
+export const SAME_EVENT_UNVERIFIED = 'same_event_evidence_unverified';
 
 /** A normalised-offset range [start, endExcl) of a transcript. */
 export interface Span { start: number; endExcl: number }
@@ -145,7 +155,11 @@ export function storedSubtype(sub: SimilarSubtype | null, swapped: boolean): Sim
 /** Error names that name a side (quote_a_..., unknown_b_id) are renamed with the side when a row is moved to the stored labelling. */
 export function storedError(error: string | null, swapped: boolean): string | null {
   if (!swapped || error === null) return error;
-  return error.replace(/^quote_([ab])_/, (_m, x: string) => `quote_${x === 'a' ? 'b' : 'a'}_`).replace(/^unknown_([ab])_id$/, (_m, x: string) => `unknown_${x === 'a' ? 'b' : 'a'}_id`);
+  const other = (x: string) => (x === 'a' ? 'b' : 'a');
+  return error
+    .replace(/^quote_([ab])_/, (_m, x: string) => `quote_${other(x)}_`)
+    .replace(/^unknown_([ab])_id$/, (_m, x: string) => `unknown_${other(x)}_id`)
+    .replace(/^only_([ab])_needs_only_([ab])$/, (_m, x: string, y: string) => `only_${other(x)}_needs_only_${other(y)}`);
 }
 
 /** Moves a row built in the model's A/B sides to the stored sides (a = earlier). */
@@ -187,12 +201,17 @@ export function parseAlignment(
   // the same-event judgement, with its evidence quotes verified like every other quote
   const ja = verifyQuoteInSpans(d.event_quote_a, ntA, spansA);
   const jb = verifyQuoteInSpans(d.event_quote_b, ntB, spansB);
+  // A verdict (yes, no or unclear) whose evidence is not found in the experiencer's own segments of BOTH tellings is not a usable
+  // answer: it is an invalid one (error SAME_EVENT_UNVERIFIED, no alignment rows). The engine asks again within the cap
+  // (StageDef.retryableAnswers); after the last attempt the pair is counted on its own flow line and excluded (s4/flow.ts).
+  const evidenceOk = ja.verified && jb.verified;
   const judgement = toStored({
     ...blank(), quote_a: d.event_quote_a, quote_b: d.event_quote_b,
     quote_a_verified: ja.verified, quote_b_verified: jb.verified,
     quote_a_norm_offset: ja.verified ? ja.offset : null, quote_b_norm_offset: jb.verified ? jb.offset : null,
-    valid: false, error: `same_event_${d.same_event}`,
+    valid: false, error: evidenceOk ? `same_event_${d.same_event}` : SAME_EVENT_UNVERIFIED,
   }, swapped);
+  if (!evidenceOk) return { kind: 'ok', sameEvent: 'unverified', judgement, rows: [] };
   if (d.same_event !== 'yes') return { kind: 'ok', sameEvent: d.same_event, judgement, rows: [] };
 
   const itemSchema = ((((schema.properties ?? {}) as Record<string, JsonSchema>).alignments?.items) as JsonSchema | undefined) ?? {};

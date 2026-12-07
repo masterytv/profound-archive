@@ -17,7 +17,7 @@ import { readS2SegmentsFor, requireUpstream, segInfos } from '../s3/stage';
 import { isAlignable } from '../s3/logic';
 import { readSameEventFlow, sameEventFlowLines } from './flow';
 import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
-import { alignmentRows, assignmentSwapped, labelDetails, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
+import { SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, labelDetails, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
 
 export interface PlannedPair {
   pair_id: string;
@@ -41,6 +41,7 @@ export interface StoredDetail {
   video_id: string;
   attempt: number;
   row_kind: string;
+  telling_code?: string | null;
   seq: number;
   segment_id: number | null;
   segment_type: 'NDE' | 'BACKSTORY' | null;
@@ -51,7 +52,7 @@ export interface StoredDetail {
   valid: boolean;
 }
 
-const DETAIL_COLUMNS = 'id, video_id, attempt, row_kind, seq, segment_id, segment_type, origin, detail_text, quote, quote_verified, valid';
+const DETAIL_COLUMNS = 'id, video_id, attempt, row_kind, telling_code, seq, segment_id, segment_type, origin, detail_text, quote, quote_verified, valid';
 
 export async function readS3Details(db: Db, s3RunId: string, videoIds: readonly string[]): Promise<Map<string, StoredDetail[]>> {
   const out = new Map<string, StoredDetail[]>();
@@ -62,11 +63,26 @@ export async function readS3Details(db: Db, s3RunId: string, videoIds: readonly 
   return out;
 }
 
-/** rt_details of the given videos, each read from the run that holds it (the long run reuses the full run's rows). */
+/**
+ * rt_details of the given videos, each read from the run that holds it (the long run reuses the full run's rows).
+ * SET_PIECE is the exception: it depends on ALL tellings of a person, so for a reused telling the full run's SET_PIECE rows
+ * (computed over the full run's fewer tellings) are dropped and the long run's own rows (recomputed over every telling of the
+ * person by code, s3 finalize) are read instead. Never a mix of the two.
+ */
 export async function readS3DetailsFor(db: Db, src: { s3_run_id: string; reuse?: Reuse }, videoIds: readonly string[]): Promise<Map<string, StoredDetail[]>> {
   const out = new Map<string, StoredDetail[]>();
-  for (const [run, ids] of groupByRun(videoIds, src.s3_run_id, src.reuse, src.reuse?.s3_run_id)) {
-    for (const [v, rows] of await readS3Details(db, run, ids)) out.set(v, rows);
+  const reusedRun = src.reuse?.s3_run_id;
+  const reusedIds: string[] = [];
+  for (const [run, ids] of groupByRun(videoIds, src.s3_run_id, src.reuse, reusedRun)) {
+    const fromReused = run !== src.s3_run_id;
+    if (fromReused) reusedIds.push(...ids);
+    for (const [v, rows] of await readS3Details(db, run, ids)) out.set(v, fromReused ? rows.filter((r) => r.telling_code !== 'SET_PIECE') : rows);
+  }
+  if (reusedIds.length) {
+    for (const [v, rows] of await readS3Details(db, src.s3_run_id, reusedIds)) {
+      const sp = rows.filter((r) => r.telling_code === 'SET_PIECE');
+      if (sp.length) out.set(v, [...(out.get(v) ?? []), ...sp]);
+    }
   }
   return out;
 }
@@ -213,6 +229,12 @@ export function makeS4Stage(i: S4StageInput): StageDef {
       return rows.length;
     },
     rowCountsByRaw: () => rowCountsByRaw(i.db, 'rt_alignments', i.runId),
+    async retryableAnswers() {
+      const rows = await selectAllKeyset<{ id: number; video_id_a: string; video_id_b: string; attempt: number }>(
+        i.db, 'rt_alignments', 'id, video_id_a, video_id_b, attempt', 'id', (q) => q.eq('run_id', i.runId).eq('error', SAME_EVENT_UNVERIFIED),
+      );
+      return rows.map((r) => ({ key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt }));
+    },
     ...(i.finalize ? { finalize: i.finalize } : {}),
   };
   // custom_ids must satisfy the API pattern for every key (run id + key + pass + attempt)
@@ -245,7 +267,10 @@ export interface S4Planned {
 export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planned> {
   const runId = o.runId ?? defaultRunId('S4', o.mode);
   const s3 = await requireUpstream(ctx, o.s3RunId ?? defaultRunId('S3', o.mode), 'S3', o.mode);
-  if (o.mode === 'pilot' && o.pilotShaFile) assertUpstreamPilotSha(s3.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), s3.id);
+  if (o.mode === 'pilot') {
+    if (!o.pilotShaFile) throw new Error('pilot mode needs the committed pilot-sample.sha256 record (pilotShaFile); the S3 run must descend from exactly that sample');
+    assertUpstreamPilotSha(s3.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), s3.id);
+  }
   const s3Plan = s3.params.plan as { s2_run_id: string; people: StudyPerson[]; reuse?: Reuse };
   const snapshotRunId = String(s3.params.snapshot_run_id);
   const all = s3Plan.people.flatMap((p) => p.videos);
@@ -302,7 +327,8 @@ export async function planS4Recall(ctx: EngineCtx, o: PlanS4Options & { primaryR
   if (o.mode !== 'pilot') throw new RecallCheckError('the recall check is a pilot step (PROTOCOL 8a): use --pilot');
   const runId = o.runId ?? defaultRunId('S4', 'pilot').replace('-pilot-', '-recall-');
   const primary = await requireUpstream(ctx, o.primaryRunId ?? defaultRunId('S4', o.mode), 'S4', 'pilot');
-  if (o.pilotShaFile) assertUpstreamPilotSha(primary.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), primary.id);
+  if (!o.pilotShaFile) throw new RecallCheckError('the recall check needs the committed pilot-sample.sha256 record (pilotShaFile); the primary run must descend from exactly that sample');
+  assertUpstreamPilotSha(primary.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), primary.id);
   if (primary.params.recall_check) throw new RecallCheckError(`run ${primary.id} is itself a recall check; give the primary S4 pilot run`);
   if (runId === primary.id) throw new RecallCheckError('the recall check needs its own run id, different from the primary run');
   if (!primary.model) throw new RecallCheckError(`primary run ${primary.id} has no model recorded`);

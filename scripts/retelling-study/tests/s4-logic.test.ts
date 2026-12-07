@@ -3,7 +3,7 @@ import { ALIGN_ORDER_SEED, RECALL_ORDER_SEED } from '../lib/config';
 import { loadStagePrompt } from '../lib/rt-prompts';
 import { prepareTranscript } from '../lib/quotes';
 import {
-  alignmentRows, assignmentSwapped, labelDetails, parseAlignment, shapeError, storedCode, storedSubtype, verifyQuoteInSpans, type AlignDetail,
+  SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, labelDetails, parseAlignment, shapeError, storedCode, storedError, storedSubtype, verifyQuoteInSpans, type AlignDetail,
 } from '../s4/logic';
 import { alignUserMessage } from '../s4/stage';
 import { checkRow } from './rt-checks';
@@ -133,13 +133,26 @@ describe('same-event judgement', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ valid: false, error: `same_event_${v}`, change_code: null });
   });
-  it('evidence quotes that are not in the transcript (or outside the experiencer) are flagged but the judgement still counts', () => {
-    const p = parse([al()], { event_quote_b: 'nothing like it in this telling at all' });
+  it.each(['yes', 'no', 'unclear'] as const)('S3: a %s verdict whose evidence quote is not in the telling is an INVALID answer: one judgement row, error same_event_evidence_unverified, nothing aligned', (v) => {
+    const p = parse([al()], { same_event: v, event_quote_b: 'nothing like it in this telling at all' });
     if (p.kind !== 'ok') throw new Error('x');
-    expect(p.judgement).toMatchObject({ error: 'same_event_yes', quote_a_verified: true, quote_b_verified: false, quote_b_norm_offset: null });
+    expect(p.sameEvent).toBe('unverified');
+    expect(p.rows).toEqual([]);
+    expect(p.judgement).toMatchObject({ valid: false, error: SAME_EVENT_UNVERIFIED, quote_a_verified: true, quote_b_verified: false, quote_b_norm_offset: null });
+    expect(SAME_EVENT_UNVERIFIED).toBe('same_event_evidence_unverified');
+  });
+  it('S3: evidence that exists in the transcript but outside the experiencer segments is unverified too', () => {
     const outside = parseAlignment(answer([al()]), 'end_turn', ntA, ntB, A, B, schema, [{ start: 0, endExcl: 5 }], spansB);
     if (outside.kind !== 'ok') throw new Error('x');
-    expect(outside.judgement.quote_a_verified).toBe(false);
+    expect(outside).toMatchObject({ sameEvent: 'unverified', rows: [] });
+    expect(outside.judgement).toMatchObject({ quote_a_verified: false, quote_b_verified: true, error: SAME_EVENT_UNVERIFIED });
+  });
+  it('S3: on a swapped pair the unverified judgement row is moved to the stored sides like any other row', () => {
+    const p = parseAlignment(answer([al()], { event_quote_a: 'nothing like it in this telling at all' }), 'end_turn', ntA, ntB, A, B, schema, spansA, spansB, true);
+    if (p.kind !== 'ok') throw new Error('x');
+    expect(p.judgement).toMatchObject({ error: SAME_EVENT_UNVERIFIED, quote_a_verified: true, quote_b_verified: false });      // model A is the stored b
+    const rows = alignmentRows({ run_id: 'r4', snapshot_run_id: 'r0', pair_id: 'P1:va:vb', person_code: 'P1', pair_kind: 'consecutive', video_id_a: 'va', video_id_b: 'vb', attempt: 1, raw_response_id: 5, model: 'm', model_version: null, prompt_hash: 'c'.repeat(64) }, p);
+    expect(rows).toHaveLength(1);
   });
   it('a missing same_event or evidence quote is a schema failure of the whole answer', () => {
     expect(parseAlignment(JSON.stringify({ alignments: [] }), 'end_turn', ntA, ntB, A, B, schema, spansA, spansB)).toMatchObject({ kind: 'failed', error: expect.stringMatching(/^schema: /) });
@@ -217,16 +230,39 @@ describe('S6: quotes are verified only inside the experiencer segments of their 
   it('quote_a / quote_b outside the experiencer spans make the row invalid, kept with the reason', () => {
     const a = run([al({ a_id: 'A2', quote_a: 'I saw a bright light above the road', b_id: 'B1' })]);
     expect(a[0]).toMatchObject({ valid: false, quote_a_verified: false, quote_a_norm_offset: null, error: 'quote_a_not_in_experiencer_segment' });
-    const b = run([al()], firstHalf, [{ start: 0, endExcl: 10 }]);
+    const b = run([al({ a_id: 'A1', b_id: 'B2', change_code: 'CONSISTENT', quote_b: 'a tall being of light spoke to me kindly' })], firstHalf, [{ start: 0, endExcl: 40 }]);       // the evidence quote B (first 40 characters) verifies, B2's quote does not
     expect(b[0]).toMatchObject({ valid: false, quote_a_verified: true, quote_b_verified: false, error: 'quote_b_not_in_experiencer_segment' });
   });
   it('no experiencer spans at all verifies nothing', () => {
-    expect(run([al()], [], [])[0]).toMatchObject({ valid: false, quote_a_verified: false, quote_b_verified: false });
+    const p = parseAlignment(answer([al()]), 'end_turn', ntA, ntB, A, B, schema, [], []);
+    expect(p).toMatchObject({ kind: 'ok', sameEvent: 'unverified', rows: [] });         // not even the evidence of the verdict verifies
+    expect(run([al({ a_id: 'A2', quote_a: 'I saw a bright light above the road' })], firstHalf, spansB)[0]).toMatchObject({ valid: false, quote_a_verified: false });
   });
   it('a quote inside any one of several spans verifies, with the offset in the whole transcript', () => {
     const spans = [{ start: 0, endExcl: 5 }, { start: ntA.normalized.indexOf('i saw a bright'), endExcl: lenA }];
     const v = verifyQuoteInSpans('I saw a bright light above the road', ntA, spans);
     expect(v).toMatchObject({ verified: true, offset: ntA.normalized.indexOf('i saw a bright') });
+  });
+});
+
+describe('N1: storedError names the stored side on swapped pairs', () => {
+  it.each([
+    ['only_a_needs_only_a', 'only_b_needs_only_b'], ['only_b_needs_only_b', 'only_a_needs_only_a'],
+    ['quote_a_not_found', 'quote_b_not_found'], ['quote_b_too_short', 'quote_a_too_short'], ['unknown_a_id', 'unknown_b_id'], ['unknown_b_id', 'unknown_a_id'],
+  ])('%s -> %s when swapped, unchanged when not', (e, swapped) => {
+    expect(storedError(e, true)).toBe(swapped);
+    expect(storedError(e, false)).toBe(e);
+  });
+  it('names without a side stay as they are', () => {
+    for (const e of ['needs_both_details', 'detail_used_twice', 'detail_not_aligned', 'covered_flag_mismatch', 'schema: x', null]) expect(storedError(e, true)).toBe(e);
+  });
+  it('end to end: a swapped ONLY_A row with both ids reports only_b_needs_only_b (the model\'s A is the stored b)', () => {
+    const p = parseAlignment(answer([al({ change_code: 'ONLY_A' })]), 'end_turn', ntA, ntB, A, B, schema, spansA, spansB, true);
+    if (p.kind !== 'ok') throw new Error('x');
+    expect(p.rows[0].error).toBe('only_b_needs_only_b');
+    const q = parseAlignment(answer([al({ change_code: 'ONLY_A' })]), 'end_turn', ntA, ntB, A, B, schema, spansA, spansB, false);
+    if (q.kind !== 'ok') throw new Error('x');
+    expect(q.rows[0].error).toBe('only_a_needs_only_a');
   });
 });
 

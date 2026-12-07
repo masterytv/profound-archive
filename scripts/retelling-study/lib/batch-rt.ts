@@ -17,7 +17,7 @@ import {
   realBatchIds, streamResults, unresolvedMarkers,
   type BatchRequest, type MessageBatch, type PendingMarker, type PollOptions,
 } from '../../book-tally/lib/batch';
-import { rtUpdateRun, type Db } from './supabase';
+import { rtUpdateRun, selectAll, type Db } from './supabase';
 
 export { realBatchIds, unresolvedMarkers };
 
@@ -251,4 +251,22 @@ export async function voidPending(i: VoidPendingInput): Promise<{ status: string
   const n = await rtUpdateRun(i.db, i.runId, { batch_ids: ids, ...(reset ? { status: 'estimated' } : {}) }, { ifStatus: state.status });
   if (n === 0) throw new Error(`run ${i.runId} changed while voiding; retry`);
   return { status: reset ? 'estimated' : state.status, voided };
+}
+
+/**
+ * Runs OTHER than `selfRunId` that have a pending marker (a batch creation in flight or a lost response) created within
+ * `windowMs` before `now`. The guard behind "one submit at a time": the check is made right before each batch is created.
+ * (Not a lock: two processes that check within the same few milliseconds could both pass; the README says to run one submit at a time.)
+ */
+export async function otherSubmitsInFlight(db: Db, selfRunId: string, now: Date, windowMs: number): Promise<Array<{ runId: string; marker: string }>> {
+  const rows = await selectAll<{ id: string; batch_ids: string[] | null }>(db, 'rt_runs', 'id, batch_ids', { orderBy: 'id' });
+  const out: Array<{ runId: string; marker: string }> = [];
+  for (const r of rows) {
+    if (r.id === selfRunId) continue;
+    for (const m of unresolvedMarkers(r.batch_ids ?? [])) {
+      const age = now.getTime() - m.at.getTime();
+      if (age < windowMs) out.push({ runId: r.id, marker: m.raw });
+    }
+  }
+  return out;
 }

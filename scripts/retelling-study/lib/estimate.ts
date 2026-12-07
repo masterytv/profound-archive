@@ -9,7 +9,7 @@
  * OUTPUT_ASSUMPTION in lib/config.ts.
  */
 import type Anthropic from '@anthropic-ai/sdk';
-import { CHARS_PER_TOKEN, LONG_CONTEXT_GUARD_TOKENS, MAX_TOKENS_CAP, STUDY_BUDGET_USD, type PilotGroup } from './config';
+import { CHARS_PER_TOKEN, LONG_CONTEXT_GUARD_TOKENS, MAX_TOKENS_CAP, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, raisedMaxTokens, type PilotGroup } from './config';
 import { realBatchIds, unresolvedMarkers } from './batch-rt';
 import { formatUsd, priceFor, requestCostUsd } from './model';
 import { rtTablesExist, selectAll, type Db } from './supabase';
@@ -40,6 +40,12 @@ export interface StageEstimate {
   expectedUsd: number;
   /** Every request once, every response at max_tokens: the most the first batch can cost. */
   firstAttemptWorstUsd: number;
+  /**
+   * The WORST CASE of the whole run: every request on all RT_MAX_ATTEMPTS attempts, each response at the max_tokens that
+   * attempt would be sent with (doubled per earlier attempt, never above MAX_TOKENS_CAP), each attempt paying its input again.
+   * A run may be submitted only when this fits within its recorded cap.
+   */
+  allAttemptsWorstUsd: number;
   /** The stage's max_tokens floor (the request sizes are in `maxTokensTotal`, and per request in the items). */
   maxTokens: number;
   /** Sum of the per-request max_tokens of the first attempt. */
@@ -70,7 +76,7 @@ export async function countPromptTokens(client: Anthropic, p: Anthropic.Messages
  */
 export function estimateItems(model: string, items: readonly EstItem[], floorMaxTokens: number, cap = MAX_TOKENS_CAP): StageEstimate {
   const price = priceFor(model);
-  let input = 0, output = 0, expected = 0, worst = 0, maxTotal = 0;
+  let input = 0, output = 0, expected = 0, worst = 0, worstAll = 0, maxTotal = 0;
   const oversize: string[] = [];
   const overCap: string[] = [];
   for (const it of items) {
@@ -81,12 +87,13 @@ export function estimateItems(model: string, items: readonly EstItem[], floorMax
     maxTotal += maxTokens;
     expected += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: out });
     worst += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: maxTokens });
+    for (let k = 0; k < RT_MAX_ATTEMPTS; k++) worstAll += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: raisedMaxTokens(maxTokens, k) });
     if (it.promptTokens > LONG_CONTEXT_GUARD_TOKENS) oversize.push(it.key);
     if (it.outputTokens > cap) overCap.push(it.key);
   }
   return {
     model, requests: items.length, inputTokens: input, outputTokens: output, expectedUsd: expected,
-    firstAttemptWorstUsd: worst, maxTokens: floorMaxTokens, maxTokensTotal: maxTotal,
+    firstAttemptWorstUsd: worst, allAttemptsWorstUsd: worstAll, maxTokens: floorMaxTokens, maxTokensTotal: maxTotal,
     meanPromptTokens: items.length ? input / items.length : 0, oversize, overCap,
   };
 }
@@ -105,24 +112,44 @@ export function queuedRetriesWorstUsd(
 }
 
 /**
- * Throws unless spent + queued worst case stays within the approved cap. --confirm-retries lifts the CAP only: even
- * confirmed, this run's spend + queued worst case plus what other runs have committed must stay within the
- * whole-study budget (`committedOthersUsd`; omitted = 0, which only tests may do).
+ * Throws unless spent + queued worst case stays within the run's OWN recorded cap, and, together with what the other runs
+ * commit, within the whole-study budget. There is no flag that lifts either limit: a retry never goes beyond the cap.
  */
-export function assertRetryBudget(b: { capUsd: number; spentUsd: number; queuedWorstUsd: number; confirmedRetries?: boolean; committedOthersUsd?: number; studyBudgetUsd?: number }): void {
+export function assertRetryBudget(b: { capUsd: number; spentUsd: number; queuedWorstUsd: number; committedOthersUsd: number; studyBudgetUsd?: number }): void {
   const projected = b.spentUsd + b.queuedWorstUsd;
   const study = b.studyBudgetUsd ?? STUDY_BUDGET_USD;
-  const others = b.committedOthersUsd ?? 0;
-  if (projected + others > study + 1e-9) {
+  if (projected > b.capUsd + 1e-9) {
     throw new BudgetRefusal(
-      `retry budget exceeded the whole-study budget (no flag overrides this): spent ${formatUsd(b.spentUsd)} + queued worst case ${formatUsd(b.queuedWorstUsd)} + ${formatUsd(others)} committed by other runs = ${formatUsd(projected + others)} > ${formatUsd(study)}`,
+      `retry budget exceeded: spent ${formatUsd(b.spentUsd)} + queued worst case ${formatUsd(b.queuedWorstUsd)} = ${formatUsd(projected)} > the run's cap ${formatUsd(b.capUsd)}. ` +
+      'Retries never go beyond the cap; the unresolved requests stay as they are (invalid rows).',
     );
   }
-  if (projected <= b.capUsd + 1e-9 || b.confirmedRetries === true) return;
-  throw new BudgetRefusal(
-    `retry budget exceeded: spent ${formatUsd(b.spentUsd)} + queued worst case ${formatUsd(b.queuedWorstUsd)} = ${formatUsd(projected)} > cap ${formatUsd(b.capUsd)}. ` +
-    'Re-run with --confirm-retries to go beyond the cap.',
-  );
+  if (projected + b.committedOthersUsd > study + 1e-9) {
+    throw new BudgetRefusal(
+      `retry budget exceeded the whole-study budget: spent ${formatUsd(b.spentUsd)} + queued worst case ${formatUsd(b.queuedWorstUsd)} + ${formatUsd(b.committedOthersUsd)} committed by other runs = ${formatUsd(projected + b.committedOthersUsd)} > ${formatUsd(study)}`,
+    );
+  }
+}
+
+/**
+ * The submit gate, one pure function (the engine calls it; tests drive it directly). A run may be submitted only when
+ *  1. the cap given now equals the cap recorded with the estimate;
+ *  2. its WORST CASE (first attempts + all permitted retries, at the max_tokens that would be sent) fits within that cap;
+ *  3. its cap plus every other run's commitment fits within the whole-study budget.
+ * No flag lifts any of the three: with 2 and 3, the sum of the worst cases of all submitted runs can never exceed the budget
+ * (each run's worst case <= its cap, and the caps of runs holding batches sum to at most the budget).
+ */
+export function assertSubmitGate(g: { capUsd: number; recordedCapUsd: number; worstCaseUsd: number | null; committedOthersUsd: number; studyBudgetUsd?: number }): void {
+  const study = g.studyBudgetUsd ?? STUDY_BUDGET_USD;
+  if (!Number.isFinite(g.capUsd) || g.capUsd <= 0) throw new BudgetRefusal(`Refusing to spend: the cap must be a positive number of USD (got ${g.capUsd})`);
+  if (g.recordedCapUsd !== g.capUsd) throw new BudgetRefusal(`Refusing to spend: --budget-usd ${g.capUsd} differs from the cap recorded with the estimate (${g.recordedCapUsd}); re-run --estimate with the new cap`);
+  if (g.worstCaseUsd === null || !Number.isFinite(g.worstCaseUsd)) throw new BudgetRefusal('Refusing to spend: the recorded estimate has no worst case over all attempts (recorded by an older version); re-estimate under a new --run-id');
+  if (g.worstCaseUsd > g.capUsd + 1e-9) {
+    throw new BudgetRefusal(`Refusing to spend: the worst case ${formatUsd(g.worstCaseUsd)} (all requests, all ${RT_MAX_ATTEMPTS} permitted attempts, at the max_tokens sent) is above the cap ${formatUsd(g.capUsd)}; re-estimate with a cap of at least ${formatUsd(g.worstCaseUsd)} (no flag accepts a worst case above the cap)`);
+  }
+  if (g.committedOthersUsd + g.capUsd > study + 1e-9) {
+    throw new BudgetRefusal(`Refusing to spend: cap ${formatUsd(g.capUsd)} plus ${formatUsd(g.committedOthersUsd)} committed by other runs is over the ${formatUsd(study)} study budget`);
+  }
 }
 
 // ---- budget gate --------------------------------------------------------------------------------------------
@@ -132,16 +159,17 @@ export interface BudgetCheck {
   committedUsd: number;
   studyBudgetUsd: number;
   remainingStudyUsd: number;
-  /** True when the first batch could cost more than the cap if every response hit max_tokens. */
-  worstCaseAboveCap: boolean;
+  /** The worst case of the run over all attempts (always within the cap: the estimate is refused otherwise). */
+  worstCaseUsd: number;
 }
 
 /**
  * The estimate is refused when: the cap is not a positive number; the cap is more than what is left of the
- * whole-study budget after the money already committed; or the EXPECTED cost exceeds the cap. A first-attempt worst
- * case above the cap is not refused here (reported, and --accept-worst-case is then needed to submit).
+ * whole-study budget after the money already committed; the EXPECTED cost exceeds the cap; or the WORST CASE (all
+ * requests, all permitted attempts, at the max_tokens sent) exceeds the cap. A run whose worst case does not fit its cap
+ * is not recorded: re-estimate with a larger cap (there is no flag to accept it).
  */
-export function checkBudget(est: Pick<StageEstimate, 'expectedUsd' | 'firstAttemptWorstUsd'>, budgetUsd: number | undefined, committedUsd: number, studyBudgetUsd = STUDY_BUDGET_USD): BudgetCheck {
+export function checkBudget(est: Pick<StageEstimate, 'expectedUsd' | 'allAttemptsWorstUsd'>, budgetUsd: number | undefined, committedUsd: number, studyBudgetUsd = STUDY_BUDGET_USD): BudgetCheck {
   if (budgetUsd === undefined) throw new BudgetRefusal('--budget-usd <cap> is required (an explicit dollar cap for this run)');
   if (!Number.isFinite(budgetUsd) || budgetUsd <= 0) throw new BudgetRefusal(`--budget-usd must be a positive number of USD (got ${budgetUsd})`);
   const remaining = studyBudgetUsd - committedUsd;
@@ -151,10 +179,13 @@ export function checkBudget(est: Pick<StageEstimate, 'expectedUsd' | 'firstAttem
   if (est.expectedUsd > budgetUsd + 1e-9) {
     throw new BudgetRefusal(`expected cost ${formatUsd(est.expectedUsd)} exceeds the cap ${formatUsd(budgetUsd)}; refusing`);
   }
-  return {
-    budgetUsd, committedUsd, studyBudgetUsd, remainingStudyUsd: remaining,
-    worstCaseAboveCap: est.firstAttemptWorstUsd > budgetUsd + 1e-9,
-  };
+  if (est.allAttemptsWorstUsd > budgetUsd + 1e-9) {
+    throw new BudgetRefusal(
+      `the worst case ${formatUsd(est.allAttemptsWorstUsd)} (all requests, all ${RT_MAX_ATTEMPTS} permitted attempts, each at the max_tokens it would be sent with) exceeds the cap ${formatUsd(budgetUsd)}; ` +
+      `re-estimate with a cap of at least ${formatUsd(est.allAttemptsWorstUsd)} (${formatUsd(Math.max(0, remaining))} of the study budget is left), or split the run`,
+    );
+  }
+  return { budgetUsd, committedUsd, studyBudgetUsd, remainingStudyUsd: remaining, worstCaseUsd: est.allAttemptsWorstUsd };
 }
 
 export interface CommitRow {

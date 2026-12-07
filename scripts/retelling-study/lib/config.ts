@@ -109,6 +109,12 @@ export const RECALL_ORDER_SEED = 'rt-align-order-recall-v1';
 /** Attempts per request: the first submission plus at most two retries (same rule as book-tally). */
 export const RT_MAX_ATTEMPTS = 3;
 
+/**
+ * "One submit at a time" (README): a submit is refused while ANOTHER run holds an unresolved pending marker younger than
+ * this (its batch creation is in flight, or its response was lost and is not settled yet).
+ */
+export const SUBMIT_LOCK_WINDOW_MS = 15 * 60_000;
+
 /** Prompt versions in use. A prompt is never edited in place: a change is a -v2 file with a new hash. */
 export const PROMPT_VERSION = 'v1';
 

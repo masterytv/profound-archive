@@ -5,8 +5,10 @@
  *
  *  - ESTIMATE  builds every request (transcript hashes verified against rt_snapshot first), counts input tokens,
  *              prices them with the app's price table, applies the budget gate and records an 'estimated' rt_runs row.
- *  - SUBMIT    only with an explicit cap equal to the estimate's; compare-and-set locks the run before the batch is
- *              created (lib/batch-rt.ts); retries stay inside the cap unless --confirm-retries.
+ *  - SUBMIT    only with an explicit cap equal to the estimate's, and only when the run's worst case (every request on all
+ *              permitted attempts at the max_tokens sent) fits within that cap and the cap fits the study budget together
+ *              with every other run's commitment; compare-and-set locks the run before the batch is created
+ *              (lib/batch-rt.ts); retries stay inside the cap, with no flag to go beyond it; one submit at a time.
  *  - COLLECT   polls the recorded batches, stores EVERY raw response in rt_raw_responses first (append-only), then
  *              parses and writes rows (one INSERT per response, all or nothing), then records actual usage and cost.
  * Transcripts flow DB -> API only; logs carry ids, counts and token totals, never text.
@@ -18,16 +20,16 @@ import {
 } from '../../book-tally/lib/batch';
 import { classifyOutcome } from '../../book-tally/job2/rows';
 import { fingerprint } from '../../book-tally/job2/estimate';
-import { MAX_TOKENS_CAP, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
+import { MAX_TOKENS_CAP, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
 import { sha256Hex } from './hash';
 import {
-  BudgetRefusal, assertRetryBudget, checkBudget, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
+  BudgetRefusal, assertRetryBudget, assertSubmitGate, checkBudget, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
   type BudgetCheck, type EstItem, type StageEstimate,
 } from './estimate';
 import { addUsageTotals, emptyTotals, formatUsd, type UsageTotals } from './model';
 import type { StagePrompt } from './rt-prompts';
 import { ensureStagePrompt } from './rt-prompts';
-import { readRunState, realBatchIds, resolvePending, submitGuarded, unresolvedMarkers } from './batch-rt';
+import { otherSubmitsInFlight, readRunState, realBatchIds, resolvePending, submitGuarded, unresolvedMarkers } from './batch-rt';
 import { rtInsert, rtInsertReturning, rtUpdateRun, selectAllKeyset, type Db } from './supabase';
 
 export class EngineError extends Error {
@@ -97,6 +99,12 @@ export interface StageDef {
   store(input: StoreInput): Promise<number>;
   /** raw_response_id -> number of rows already written for it. */
   rowCountsByRaw(): Promise<Map<number, number>>;
+  /**
+   * Answers that parsed but are not usable and may be asked again within the attempts left (S4: a same-event verdict whose
+   * evidence quotes do not verify). Each entry is the key and the attempt whose stored rows are such an answer; only the
+   * newest attempt of a key matters. Retried like any other retry: inside the run's cap, at most RT_MAX_ATTEMPTS attempts.
+   */
+  retryableAnswers?(): Promise<ReadonlyArray<{ key: string; attempt: number }>>;
   /** Optional code-only step once every request is resolved; returns log lines. */
   finalize?(): Promise<string[]>;
 }
@@ -214,6 +222,7 @@ export function estimateLines(def: Pick<StageDef, 'stage' | 'runId' | 'model' | 
       `${s.outputTokens.toLocaleString('en-US')} assumed output tokens incl. reasoning (${Math.round(s.outputTokens / Math.max(1, s.requests))}/request)`,
     `  expected cost ${formatUsd(s.expectedUsd)} (batch prices, 50% discount, no cache); first-attempt worst case ${formatUsd(s.firstAttemptWorstUsd)} ` +
       `(every response at its own max_tokens: floor ${s.maxTokens.toLocaleString('en-US')}, sized up to ${MAX_TOKENS_CAP.toLocaleString('en-US')} from the expected output; ${s.maxTokensTotal.toLocaleString('en-US')} in total)`,
+    `  WORST CASE over all ${RT_MAX_ATTEMPTS} permitted attempts (max_tokens doubled per attempt up to ${MAX_TOKENS_CAP.toLocaleString('en-US')}, input paid again each time): ${formatUsd(s.allAttemptsWorstUsd)}; the run can be submitted only when this fits the cap`,
     `  token count: ${e.tokenMethod}`,
     `  cap ${formatUsd(e.budget.budgetUsd)}; study budget ${formatUsd(e.budget.studyBudgetUsd)}, ${formatUsd(e.budget.committedUsd)} committed by other runs, ${formatUsd(e.budget.remainingStudyUsd)} left`,
   ];
@@ -223,7 +232,6 @@ export function estimateLines(def: Pick<StageDef, 'stage' | 'runId' | 'model' | 
       `(their output is counted at the cap): ${s.overCap.slice(0, 10).join(', ')}${s.overCap.length > 10 ? ', ...' : ''}`,
     );
   }
-  if (e.budget.worstCaseAboveCap) out.push('  NOTE: the first-attempt worst case is above the cap; submitting then needs --accept-worst-case (which still cannot exceed the whole-study budget), or a lower --max-tokens floor.');
   return out;
 }
 
@@ -244,7 +252,7 @@ export interface RecordInput {
 export async function recordEstimate(ctx: EngineCtx, r: RecordInput): Promise<'inserted' | 'same'> {
   const e = r.outcome;
   const estimate = {
-    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd,
+    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd, all_attempts_worst_usd: e.est.allAttemptsWorstUsd,
     requests: e.est.requests, input_tokens: e.est.inputTokens, assumed_output_tokens: e.est.outputTokens, max_tokens: e.est.maxTokens, max_tokens_total: e.est.maxTokensTotal,
     over_cap_requests: e.est.overCap.length,
     max_attempts: RT_MAX_ATTEMPTS, prompt_tokens_by_key: e.promptTokensByKey, output_assumption: 'assumed (lib/config.ts OUTPUT_ASSUMPTION); replace with pilot actuals',
@@ -300,9 +308,20 @@ function keyStates(refs: readonly RawRef[], runId: string): Map<string, KeyState
   return by;
 }
 
-function outcomeOf(r: RawRef, attempt: number) {
+export function outcomeOf(r: RawRef, attempt: number) {
   const status = r.err_status === null || r.err_status === undefined || r.err_status === '' ? null : Number(r.err_status);
-  return classifyOutcome({ resultType: r.result_type, stopReason: r.stop_reason, errorType: r.err_type, errorStatus: Number.isFinite(status) ? status : null, attempt }, RT_MAX_ATTEMPTS);
+  const o = classifyOutcome({ resultType: r.result_type, stopReason: r.stop_reason, errorType: r.err_type, errorStatus: Number.isFinite(status) ? status : null, attempt }, RT_MAX_ATTEMPTS);
+  // A response cut off when it had ALREADY been given the output cap cannot be helped by a retry (max_tokens cannot be raised any
+  // further): it fails with a clear reason instead of paying for the same truncation again.
+  if (o.action === 'retry' && r.stop_reason === 'max_tokens' && outputTokensOf(r) >= MAX_TOKENS_CAP) {
+    return { action: 'invalid' as const, error: `truncated_at_output_cap_${MAX_TOKENS_CAP}` };
+  }
+  return o;
+}
+
+function outputTokensOf(r: Pick<RawRef, 'usage'>): number {
+  const n = Number((r.usage as { output_tokens?: unknown } | null)?.output_tokens);
+  return Number.isFinite(n) ? n : 0;
 }
 
 export function spentUsd(model: string, refs: readonly RawRef[]): number {
@@ -315,8 +334,6 @@ export function spentUsd(model: string, refs: readonly RawRef[]): number {
 
 export interface SubmitOptions {
   budgetUsd: number | undefined;
-  acceptWorstCase: boolean;
-  confirmRetries: boolean;
   adoptBatch?: string;
 }
 
@@ -357,25 +374,33 @@ export async function settlePending(ctx: EngineCtx, def: Pick<StageDef, 'runId'>
   }
 }
 
+/** Refuses while another run has an unresolved pending marker younger than SUBMIT_LOCK_WINDOW_MS (a submit is in flight). */
+export async function assertNoConcurrentSubmit(ctx: Pick<EngineCtx, 'db' | 'now'>, runId: string): Promise<void> {
+  const busy = await otherSubmitsInFlight(ctx.db, runId, ctx.now(), SUBMIT_LOCK_WINDOW_MS);
+  if (busy.length) {
+    throw new BudgetRefusal(
+      `Refusing to submit: run ${busy.map((b) => b.runId).join(', ')} has a submission in flight (pending marker created within the last ${SUBMIT_LOCK_WINDOW_MS / 60_000} minutes). ` +
+      'One submit at a time: wait for it to finish (--resume of that run settles it), then try again. Nothing was sent.',
+    );
+  }
+}
+
+async function contentRetrySet(def: Pick<StageDef, 'retryableAnswers'>): Promise<Set<string>> {
+  return new Set(def.retryableAnswers ? (await def.retryableAnswers()).map((r) => `${r.key}|${r.attempt}`) : []);
+}
+
 export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number; retries: number }> {
   if (o.budgetUsd === undefined) throw new BudgetRefusal('Refusing to spend: --submit needs --budget-usd <cap> equal to the cap of the estimate');
   if (!SUBMITTABLE.includes(run.status)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has status "${run.status}"`);
   if (!run.estimate?.fingerprint) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has no stored estimate; run --estimate first`);
   if (Number(run.budget_usd) !== o.budgetUsd) throw new BudgetRefusal(`Refusing to spend: --budget-usd ${o.budgetUsd} differs from the cap recorded with the estimate (${run.budget_usd}); re-run --estimate with the new cap`);
   const committed = await committedSpendUsd(ctx.db, run.id);
-  if (committed + o.budgetUsd > STUDY_BUDGET_USD + 1e-9) {
-    throw new BudgetRefusal(`Refusing to spend: cap ${formatUsd(o.budgetUsd)} plus ${formatUsd(committed)} committed by other runs is over the ${formatUsd(STUDY_BUDGET_USD)} study budget`);
-  }
-  const worst = Number(run.estimate.first_attempt_worst_usd);
-  if (worst > o.budgetUsd + 1e-9) {
-    if (!o.acceptWorstCase) {
-      throw new BudgetRefusal(`Refusing to spend: the first-attempt worst case ${formatUsd(worst)} is above the cap; pass --accept-worst-case to accept that, or re-estimate with a lower --max-tokens floor`);
-    }
-    // --accept-worst-case lifts the CAP only, never the whole-study budget.
-    if (committed + worst > STUDY_BUDGET_USD + 1e-9) {
-      throw new BudgetRefusal(`Refusing to spend even with --accept-worst-case: the first-attempt worst case ${formatUsd(worst)} plus ${formatUsd(committed)} committed by other runs is over the ${formatUsd(STUDY_BUDGET_USD)} study budget`);
-    }
-  }
+  const worstRecorded = run.estimate.all_attempts_worst_usd;
+  assertSubmitGate({
+    capUsd: o.budgetUsd, recordedCapUsd: Number(run.budget_usd), committedOthersUsd: committed,
+    worstCaseUsd: worstRecorded === undefined || worstRecorded === null ? null : Number(worstRecorded),
+  });
+  await assertNoConcurrentSubmit(ctx, run.id);
   await settlePending(ctx, def, o.adoptBatch);
   const fresh = (await fetchRun(ctx.db, run.id))!;
   const refs = await fetchRawRefs(ctx.db, run.id);
@@ -385,10 +410,12 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
 
   const states = keyStates(refs, run.id);
   const only = new Map<string, Overrides>();
+  const contentRetry = await contentRetrySet(def);
   for (const key of def.keys) {
     const s = states.get(key);
     if (!s) { only.set(key, { attempt: 1, raises: 0 }); continue; }
     if (outcomeOf(s.last, s.maxAttempt).action === 'retry') only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated });
+    else if (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS) only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated });
   }
   if (only.size === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
 
@@ -419,7 +446,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
     assertRetryBudget({
       capUsd: o.budgetUsd, spentUsd: spentUsd(def.model, refs),
       queuedWorstUsd: queuedRetriesWorstUsd(def.model, retries, run.estimate.prompt_tokens_by_key ?? {}),
-      confirmedRetries: o.confirmRetries, committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD,
+      committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD,
     });
   }
   await ensureStagePrompt(ctx.db, def.prompt);
@@ -427,6 +454,13 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   const client = ctx.makeClient();
   let status = fresh.status;
   for (const chunk of chunks) {
+    // ONE SUBMIT AT A TIME: look again, right before every batch is created, whether another run is mid-submission, and
+    // whether the study budget still holds (another process may have submitted since the check above).
+    await assertNoConcurrentSubmit(ctx, run.id);
+    assertSubmitGate({
+      capUsd: o.budgetUsd, recordedCapUsd: Number(run.budget_usd), committedOthersUsd: await committedSpendUsd(ctx.db, run.id),
+      worstCaseUsd: Number(run.estimate.all_attempts_worst_usd),
+    });
     const r = await submitGuarded({ db: ctx.db, client, runId: run.id, expectedStatus: status, requests: chunk, now: ctx.now, sleep: ctx.sleep });
     status = 'submitted';
     ctx.log(`  ${run.id}: batch ${r.batchId} created with ${chunk.length} requests`);
@@ -518,12 +552,14 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   const counts = await def.rowCountsByRaw();
   let unresolved = 0;
   let retriesPending = 0;
+  const contentRetry = await contentRetrySet(def);
   for (const key of def.keys) {
     const s = states.get(key);
     if (!s) { unresolved++; continue; }
     const out = outcomeOf(s.last, s.maxAttempt);
     if (out.action === 'retry') { unresolved++; retriesPending++; continue; }
-    if ((counts.get(s.last.id) ?? 0) === 0) unresolved++;
+    if ((counts.get(s.last.id) ?? 0) === 0) { unresolved++; continue; }
+    if (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS) { unresolved++; retriesPending++; }
   }
   const totals = emptyTotals();
   for (const r of refs) if (r.usage) addUsageTotals(totals, def.model, r.usage);

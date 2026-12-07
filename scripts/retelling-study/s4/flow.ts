@@ -1,7 +1,8 @@
 /**
  * The same-event flow of S4 (PROTOCOL 13, 2026-12-07 decision 1; PROTOCOL 5: "at least two tellings of the same NDE event").
  *
- * Every parsed answer has ONE judgement row (valid = false, error 'same_event_yes' | 'same_event_no' | 'same_event_unclear').
+ * Every parsed answer has ONE judgement row (valid = false, error 'same_event_yes' | 'same_event_no' | 'same_event_unclear', or
+ * 'same_event_evidence_unverified' when the evidence quotes of the verdict did not verify: then the verdict is not used).
  * Pairs judged no or unclear are excluded from C1/C2 and counted here; a person with no ALIGNED pair (same event yes and at
  * least one valid alignment row) drops out. A pair whose answer failed (no judgement row at all) is 'no_answer' and counts
  * as not aligned. Pure; the caller supplies the rows (S7 must apply the same rule before any rate is computed).
@@ -9,14 +10,14 @@
 import { selectAllKeyset, type Db } from '../lib/supabase';
 import { chunk } from '../lib/stage-common';
 
-export type PairVerdict = 'yes' | 'no' | 'unclear' | 'no_answer';
+export type PairVerdict = 'yes' | 'no' | 'unclear' | 'unverified' | 'no_answer';
 
 export interface FlowRow { pair_id: string; person_code: string; attempt: number; valid: boolean; error: string | null }
 
 export interface PairState { person_code: string; verdict: PairVerdict; validRows: number }
 
 export function judgementOf(error: string | null): PairVerdict | null {
-  return error === 'same_event_yes' ? 'yes' : error === 'same_event_no' ? 'no' : error === 'same_event_unclear' ? 'unclear' : null;
+  return error === 'same_event_yes' ? 'yes' : error === 'same_event_no' ? 'no' : error === 'same_event_unclear' ? 'unclear' : error === 'same_event_evidence_unverified' ? 'unverified' : null;
 }
 
 /** The state of each pair in `pairIds`, from the rows of its highest attempt. */
@@ -35,7 +36,7 @@ export function pairStates(pairs: ReadonlyArray<{ pair_id: string; person_code: 
 }
 
 export interface SameEventFlow {
-  pairs: { total: number; yes: number; no: number; unclear: number; no_answer: number; aligned: number };
+  pairs: { total: number; yes: number; no: number; unclear: number; unverified: number; no_answer: number; aligned: number };
   people: { total: number; withAlignedPair: number; dropped: number };
   /** pair ids that count toward C1/C2 (same event yes with at least one valid alignment). */
   alignedPairIds: string[];
@@ -44,7 +45,7 @@ export interface SameEventFlow {
 
 export function sameEventFlow(pairs: ReadonlyArray<{ pair_id: string; person_code: string }>, rows: ReadonlyArray<FlowRow>): SameEventFlow {
   const states = pairStates(pairs, rows);
-  const f: SameEventFlow = { pairs: { total: pairs.length, yes: 0, no: 0, unclear: 0, no_answer: 0, aligned: 0 }, people: { total: 0, withAlignedPair: 0, dropped: 0 }, alignedPairIds: [], droppedPeople: [] };
+  const f: SameEventFlow = { pairs: { total: pairs.length, yes: 0, no: 0, unclear: 0, unverified: 0, no_answer: 0, aligned: 0 }, people: { total: 0, withAlignedPair: 0, dropped: 0 }, alignedPairIds: [], droppedPeople: [] };
   const people = new Map<string, boolean>();
   for (const [id, s] of states) {
     f.pairs[s.verdict]++;
@@ -63,6 +64,7 @@ export function sameEventFlow(pairs: ReadonlyArray<{ pair_id: string; person_cod
 export function sameEventFlowLines(f: SameEventFlow): string[] {
   return [
     `SAME-EVENT FLOW: ${f.pairs.total} pairs: same event yes ${f.pairs.yes} (aligned ${f.pairs.aligned}), no ${f.pairs.no}, unclear ${f.pairs.unclear}, no usable answer ${f.pairs.no_answer}`,
+    `  same-event evidence unverified: ${f.pairs.unverified} pairs (the verdict's quotes were not found in the experiencer's segments after all attempts; excluded, counted as neither yes, no nor unclear)`,
     `  excluded from C1/C2: ${f.pairs.total - f.pairs.aligned} pairs; people with at least one aligned pair: ${f.people.withAlignedPair} of ${f.people.total}; dropped (no aligned pair): ${f.people.dropped}`,
   ];
 }

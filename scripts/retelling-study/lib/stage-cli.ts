@@ -5,7 +5,8 @@
  *                                   refuse when it exceeds the cap, record an 'estimated' rt_runs row
  *                                   (with --dry-run: no API call, no database write)
  *   --submit --budget-usd <cap>     the only way to spend money; the cap must equal the estimate's (PROTOCOL section 7 calls
- *                                   it --confirm-spend, which is accepted as an alias)
+ *                                   it --confirm-spend, which is accepted as an alias). Refused unless the run's worst case
+ *                                   (all requests, all attempts) fits the cap. One submit at a time.
  *   --resume                        collect finished batches, store raw responses, parse, write rows, record actual cost
  *   --adopt-batch / --void-pending  recovery after a lost submission response
  *   --recall-check (S4, pilot)      the contradiction recall check of PROTOCOL 8a: a separate run that re-aligns 15 seeded pilot
@@ -92,8 +93,6 @@ export const OPTIONS: Record<string, OptDef> = {
   'confirm-spend': { type: 'boolean', help: 'alias of --submit (the name PROTOCOL section 7 uses)' },
   'recall-check': { type: 'boolean', help: 'S4, with --pilot: the contradiction recall check (PROTOCOL 8a): 15 seeded pilot pairs re-aligned by the OTHER model; --upstream-run = the primary S4 run' },
   'recall-report': { type: 'boolean', help: 'read-only: print the recall run\'s disagreements with the primary run (ids only)' },
-  'accept-worst-case': { type: 'boolean', help: 'accept that the first-attempt worst case is above the cap (never beyond the whole-study budget)' },
-  'confirm-retries': { type: 'boolean', help: 'allow retries beyond the cap (never beyond the whole-study budget)' },
   resume: { type: 'boolean', help: 'collect finished batches and store the results (never submits)' },
   'no-wait': { type: 'boolean', help: 'with --resume: do not wait for batches that have not ended' },
   'poll-seconds': { type: 'string', help: 'polling interval while waiting (default 30)' },
@@ -198,9 +197,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
     return;
   }
   if (action === 'submit') {
-    const r = await submitRun(ctx, def, run, {
-      budgetUsd, acceptWorstCase: v['accept-worst-case'] === true, confirmRetries: v['confirm-retries'] === true, adoptBatch: str(v['adopt-batch']),
-    });
+    const r = await submitRun(ctx, def, run, { budgetUsd, adoptBatch: str(v['adopt-batch']) });
     log(`submitted ${r.requests} requests (${r.retries} retries) in ${r.batches} batch(es). Collect with: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --resume`);
     return;
   }
@@ -209,5 +206,5 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry)`);
   log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
   if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
-  if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap unless --confirm-retries)`);
+  if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap; there is no flag to go beyond it)`);
 }

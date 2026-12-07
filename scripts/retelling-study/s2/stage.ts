@@ -12,7 +12,7 @@ import { rtInsert, type Db } from '../lib/supabase';
 import { assertPlanIntact, chunk, defaultRunId, modelFor, promptOfRun, rowCountsByRaw, snapshotMap, stageParams } from '../lib/stage-common';
 import type { Env } from '../lib/env';
 import { loadDisplayNames, s2UserPrefix } from '../lib/names';
-import { ownVideos, reusableVideos, type Reuse } from '../lib/reuse';
+import { assertReuseCompatible, ownVideos, reusableVideos, type Reuse } from '../lib/reuse';
 import { requireUpstream } from '../s3/stage';
 import { parseSegmentation, segmentRows } from './logic';
 
@@ -137,6 +137,7 @@ export async function planS2(ctx: EngineCtx, o: PlanS2Options): Promise<S2Planne
   if (o.mode === 'long_run') {
     // PROTOCOL 13 (2026-12-07, decision 4): reuse the full run's S2 rows for tellings it already coded; code only the extras.
     const full = await requireUpstream(ctx, o.fullS2RunId ?? defaultRunId('S2', 'full'), 'S2', 'full');
+    assertReuseCompatible(full, prompt, model);
     if (String(full.params.snapshot_run_id) !== cohort.snapshotRunId) throw new Error(`full S2 run ${full.id} used snapshot ${String(full.params.snapshot_run_id)}, not ${cohort.snapshotRunId}`);
     plan.reuse = { s2_run_id: full.id, videos: reusableVideos(plan.people, (full.params.plan as S2Plan).people) };
     ctx.log(`long run: ${plan.reuse.videos.length} tellings reused from ${full.id}; ${plan.people.flatMap((p) => ownVideos(p.videos, plan.reuse)).length} extra tellings to code`);

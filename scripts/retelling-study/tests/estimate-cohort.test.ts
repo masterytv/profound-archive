@@ -67,14 +67,14 @@ describe('estimateItems', () => {
 });
 
 describe('budget refusal', () => {
-  const est = { expectedUsd: 12, firstAttemptWorstUsd: 30 };
+  const est = { expectedUsd: 12, allAttemptsWorstUsd: 30 };
   it('requires an explicit positive cap', () => {
     expect(() => checkBudget(est, undefined, 0)).toThrow(/--budget-usd <cap> is required/);
     for (const bad of [0, -5, NaN, Infinity]) expect(() => checkBudget(est, bad, 0)).toThrow(BudgetRefusal);
   });
   it('refuses when the expected cost is over the cap', () => {
     expect(() => checkBudget(est, 11.99, 0)).toThrow(/expected cost \$12\.00 exceeds the cap \$11\.99/);
-    expect(checkBudget(est, 12, 0).budgetUsd).toBe(12);
+    expect(checkBudget({ ...est, allAttemptsWorstUsd: 12 }, 12, 0).budgetUsd).toBe(12);
   });
   it('refuses a cap above what is left of the $100 study budget (other runs counted)', () => {
     expect(STUDY_BUDGET_USD).toBe(100);
@@ -82,14 +82,15 @@ describe('budget refusal', () => {
     expect(() => checkBudget(est, 40, 70)).toThrow(/\$30\.00 left/);
     expect(checkBudget(est, 30, 70).remainingStudyUsd).toBe(30);
   });
-  it('a first-attempt worst case above the cap is reported, not refused', () => {
-    expect(checkBudget(est, 20, 0).worstCaseAboveCap).toBe(true);
-    expect(checkBudget(est, 40, 0).worstCaseAboveCap).toBe(false);
+  it('a worst case (all attempts) above the cap is refused: the estimate is not recorded, a larger cap is needed', () => {
+    expect(() => checkBudget(est, 20, 0)).toThrow(/worst case \$30\.00 .* exceeds the cap \$20\.00; re-estimate with a cap of at least \$30\.00/);
+    expect(checkBudget(est, 30, 0).worstCaseUsd).toBe(30);
+    expect(() => checkBudget(est, 30, 80)).toThrow(/left of the \$100\.00 study budget/);        // and a larger cap must still fit what is left
   });
-  it('retries: spent + queued worst case must stay within the cap unless confirmed', () => {
-    expect(() => assertRetryBudget({ capUsd: 10, spentUsd: 6, queuedWorstUsd: 5 })).toThrow(/retry budget exceeded/);
-    expect(() => assertRetryBudget({ capUsd: 10, spentUsd: 6, queuedWorstUsd: 4 })).not.toThrow();
-    expect(() => assertRetryBudget({ capUsd: 10, spentUsd: 6, queuedWorstUsd: 5, confirmedRetries: true })).not.toThrow();
+  it('retries: spent + queued worst case must stay within the run\'s cap, with no way around it', () => {
+    expect(() => assertRetryBudget({ capUsd: 10, spentUsd: 6, queuedWorstUsd: 5, committedOthersUsd: 0 })).toThrow(/retry budget exceeded/);
+    expect(() => assertRetryBudget({ capUsd: 10, spentUsd: 6, queuedWorstUsd: 4, committedOthersUsd: 0 })).not.toThrow();
+    expect(() => assertRetryBudget({ capUsd: 10, spentUsd: 6, queuedWorstUsd: 5, confirmedRetries: true, committedOthersUsd: 0 } as never)).toThrow(/retry budget exceeded/);
   });
   it('queued retries are priced on their own counted prompts at max_tokens', () => {
     const p = priceFor(PRICED);

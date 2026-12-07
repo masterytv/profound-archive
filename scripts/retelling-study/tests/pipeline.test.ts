@@ -3,7 +3,9 @@
  * narrated exclusion and the < 2 tellings drop-out through the real planning code, code-made SET_PIECE rows,
  * pair construction, quote verification at every stage, and the CLI's refusals. No network, no real database.
  */
-import { writeFileSync } from 'fs';
+import { mkdtempSync, writeFileSync } from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
@@ -26,6 +28,10 @@ const MODEL = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-sonnet-
 const ENV = { RT_MODEL_SEGMENT: MODEL, RT_MODEL_ALIGN: MODEL };
 const SNAP = 'rt-s0-20261207';
 const S1 = 'rt-s1-20261207';
+// the committed pilot record every pilot plan of S3, S4 and the recall check must be given (N4)
+const PSHA = 'ab'.repeat(32);
+const SHAFILE = path.join(mkdtempSync(path.join(os.tmpdir(), 'rt-pilot-')), 'pilot-sample.sha256');
+writeFileSync(SHAFILE, `sha256: ${PSHA}\nseed: rt-pilot-v1\n`);
 
 const ASK = 'Tell us what happened to you that night please.';
 const BACK = 'So the accident happened on a rainy night in March and I was taken to the hospital by ambulance.';
@@ -116,15 +122,15 @@ describe('S2 -> S3 -> S4', () => {
     const plan2 = { people };
     const def2 = makeS2Stage({ db: f.db, runId: 'rt-s2-pilot-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: STAGE_SETTINGS.S2.maxTokens, prompt: prompt2, snapshotRunId: SNAP, snapshotRows: snap, plan: plan2 });
     const out2 = await estimateRun(ctx, def2, { client: client.asClient(), dryRun: false, budgetUsd: cap });
-    await recordEstimate(ctx, { def: def2, scope: 'pilot', snapshotRunId: SNAP, params: stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: def2.maxTokens, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: plan2 }), outcome: out2, budgetUsd: cap, script: 't', gitSha: null });
-    await submitRun(ctx, def2, (await fetchRun(f.db, 'rt-s2-pilot-20261207'))!, { budgetUsd: cap, acceptWorstCase: true, confirmRetries: false });
+    await recordEstimate(ctx, { def: def2, scope: 'pilot', snapshotRunId: SNAP, params: stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: def2.maxTokens, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: plan2, extra: { pilot_sample_sha256: PSHA } }), outcome: out2, budgetUsd: cap, script: 't', gitSha: null });
+    await submitRun(ctx, def2, (await fetchRun(f.db, 'rt-s2-pilot-20261207'))!, { budgetUsd: cap });
     expect((await collectRun(ctx, def2, (await fetchRun(f.db, 'rt-s2-pilot-20261207'))!, { noWait: false })).status).toBe('completed');
     // the narrated readings have exactly one invalid sentinel row; the others have 3 valid segments
     expect(f.tables.rt_segments.filter((r) => r.video_id === 'a3').map((r) => [r.valid, r.error])).toEqual([[false, 'narrated_reading']]);
     expect(f.tables.rt_segments.filter((r) => r.video_id === 'a1').every((r) => r.valid === true)).toBe(true);
 
     // ---- S3: plan drops a3 (narrated) and, with b1 gone, the person with one telling left
-    const p3 = await planS3(ctx, { mode: 'pilot', env: ENV });
+    const p3 = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
     const plan3 = p3.params.plan as { people: Array<{ person_code: string; videos: string[] }> };
     expect(plan3.people.map((p) => [p.person_code, p.videos])).toEqual([['P0001', ['a1', 'a2']], ['P0003', ['c1', 'c2', 'c3']]]);
     expect((p3.params.exclusions as Record<string, any>).by_reason.narrated_reading).toBe(2);
@@ -133,7 +139,7 @@ describe('S2 -> S3 -> S4', () => {
     expect(p3.def.keys).toEqual(['a1', 'a2', 'c1', 'c2', 'c3']);
     const out3 = await estimateRun(ctx, p3.def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
     await recordEstimate(ctx, { def: p3.def, scope: 'pilot', snapshotRunId: SNAP, params: p3.params, outcome: out3, budgetUsd: cap, script: 't', gitSha: null });
-    await submitRun(ctx, p3.def, (await fetchRun(f.db, p3.def.runId))!, { budgetUsd: cap, acceptWorstCase: true, confirmRetries: false });
+    await submitRun(ctx, p3.def, (await fetchRun(f.db, p3.def.runId))!, { budgetUsd: cap });
     const s3Def = await s3FromRun(ctx, (await fetchRun(f.db, p3.def.runId))!);           // rebuilt from the stored row, as --resume does
     const r3 = await collectRun(ctx, s3Def, (await fetchRun(f.db, p3.def.runId))!, { noWait: false });
     expect(r3.status).toBe('completed');
@@ -150,7 +156,7 @@ describe('S2 -> S3 -> S4', () => {
     expect((await fetchRun(f.db, p3.def.runId))!.status).toBe('completed');
 
     // ---- S4: pairs
-    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV });
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
     const plan4 = p4.params.plan as { pairs: Array<{ pair_id: string; person_code: string; kind: string; a: string; b: string }> };
     expect(plan4.pairs.map((p) => `${p.a}>${p.b}:${p.kind}`)).toEqual(['a1>a2:consecutive', 'c1>c2:consecutive', 'c2>c3:consecutive', 'c1>c3:first_last']);
     expect(plan4.pairs[0].pair_id).toBe('P0001:a1:a2');
@@ -159,7 +165,7 @@ describe('S2 -> S3 -> S4', () => {
     // the interviewer detail is not sent to S4: 3 alignable details per side
     expect(client.countCalls).toBeGreaterThan(0);
     await recordEstimate(ctx, { def: p4.def, scope: 'pilot', snapshotRunId: SNAP, params: p4.params, outcome: out4, budgetUsd: cap, script: 't', gitSha: null });
-    await submitRun(ctx, p4.def, (await fetchRun(f.db, p4.def.runId))!, { budgetUsd: cap, acceptWorstCase: true, confirmRetries: false });
+    await submitRun(ctx, p4.def, (await fetchRun(f.db, p4.def.runId))!, { budgetUsd: cap });
     const s4Def = await s4FromRun(ctx, (await fetchRun(f.db, p4.def.runId))!);
     expect((await collectRun(ctx, s4Def, (await fetchRun(f.db, p4.def.runId))!, { noWait: false })).status).toBe('completed');
     const al = f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId);
@@ -191,9 +197,19 @@ describe('S2 -> S3 -> S4', () => {
     expect(flow.people).toEqual({ total: 2, withAlignedPair: 2, dropped: 0 });
     const HAIKU = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-haiku-5-5'))!;
     await expect(planS4Recall(ctx, { mode: 'full', env: { ...ENV, RT_MODEL_RECALL: HAIKU } })).rejects.toThrow(/pilot step/);
-    await expect(planS4Recall(ctx, { mode: 'pilot', env: ENV, sampleSize: 3 })).rejects.toThrow(/no model different from the primary/);
-    await expect(planS4Recall(ctx, { mode: 'pilot', env: ENV })).rejects.toThrow(/only 4 pairs; the recall check needs 15|no model different/);
-    const rc = await planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3 });
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: ENV, sampleSize: 3, pilotShaFile: SHAFILE })).rejects.toThrow(/RT_MODEL_RECALL is not set/);          // N3: no fallback to the other configured models
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: MODEL }, sampleSize: 3, pilotShaFile: SHAFILE })).rejects.toThrow(/same model the primary/);
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, pilotShaFile: SHAFILE })).rejects.toThrow(/only 4 pairs; the recall check needs 15/);
+    // N4: in pilot mode the committed pilot record is required for S3, S4 and the recall plan (not optional), and an upstream run of another sample is refused
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3 })).rejects.toThrow(/needs the committed pilot-sample\.sha256/);
+    await expect(planS3(ctx, { mode: 'pilot', env: ENV })).rejects.toThrow(/needs the committed pilot-sample\.sha256/);
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV })).rejects.toThrow(/needs the committed pilot-sample\.sha256/);
+    const otherSha = path.join(mkdtempSync(path.join(os.tmpdir(), 'rt-pilot-')), 'pilot-sample.sha256');
+    writeFileSync(otherSha, `sha256: ${'cd'.repeat(32)}\nseed: rt-pilot-v1\n`);
+    await expect(planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: otherSha })).rejects.toThrow(/not the committed/);
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: otherSha })).rejects.toThrow(/not the committed/);
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3, pilotShaFile: otherSha })).rejects.toThrow(/not the committed/);
+    const rc = await planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3, pilotShaFile: SHAFILE });
     expect(rc.def.runId).toBe('rt-s4-recall-20261207');
     expect(rc.def.model).toBe(HAIKU);
     expect(rc.def.keys).toHaveLength(3);
@@ -201,7 +217,7 @@ describe('S2 -> S3 -> S4', () => {
     expect(rc.def.prompt.sha256).toBe(p4.def.prompt.sha256);                      // the primary run's own prompt
     const recOut = await estimateRun(ctx, rc.def, { client: client.asClient(), dryRun: false, budgetUsd: 2 });      // its own estimate and cap
     await recordEstimate(ctx, { def: rc.def, scope: 'pilot', snapshotRunId: SNAP, params: rc.params, outcome: recOut, budgetUsd: 2, script: 't', gitSha: null });
-    await submitRun(ctx, rc.def, (await fetchRun(f.db, rc.def.runId))!, { budgetUsd: 2, acceptWorstCase: true, confirmRetries: false });
+    await submitRun(ctx, rc.def, (await fetchRun(f.db, rc.def.runId))!, { budgetUsd: 2 });
     const rcDef = await s4FromRun(ctx, (await fetchRun(f.db, rc.def.runId))!);
     expect((await collectRun(ctx, rcDef, (await fetchRun(f.db, rc.def.runId))!, { noWait: false })).status).toBe('completed');
     const rcRows = f.tables.rt_alignments.filter((r) => r.run_id === rc.def.runId);
@@ -241,13 +257,13 @@ describe('S2 -> S3 -> S4', () => {
     const cycle = async (def: ReturnType<typeof makeS2Stage>, params: Record<string, unknown>) => {
       const out = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
       await recordEstimate(ctx, { def, scope: 'pilot', snapshotRunId: SNAP, params, outcome: out, budgetUsd: cap, script: 't', gitSha: null });
-      await submitRun(ctx, def, (await fetchRun(f.db, def.runId))!, { budgetUsd: cap, acceptWorstCase: true, confirmRetries: false });
+      await submitRun(ctx, def, (await fetchRun(f.db, def.runId))!, { budgetUsd: cap });
       return (await collectRun(ctx, def, (await fetchRun(f.db, def.runId))!, { noWait: false })).status;
     };
     const prompt2 = loadStagePrompt('segment');
     const def2 = makeS2Stage({ db: f.db, runId: 'rt-s2-pilot-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: 8000, prompt: prompt2, snapshotRunId: SNAP, snapshotRows: snap, plan: { people } });
-    expect(await cycle(def2, stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: 8000, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: { people } }))).toBe('completed');
-    const p3 = await planS3(ctx, { mode: 'pilot', env: ENV });
+    expect(await cycle(def2, stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: 8000, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: { people }, extra: { pilot_sample_sha256: PSHA } }))).toBe('completed');
+    const p3 = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
     expect(await cycle(p3.def as never, p3.params)).toBe('completed');
     const det = f.tables.rt_details.filter((r) => r.run_id === p3.def.runId && r.telling_code !== 'SET_PIECE');
     const errors = det.filter((r) => r.valid === false).map((r) => r.error);
@@ -256,7 +272,7 @@ describe('S2 -> S3 -> S4', () => {
     expect(errors.filter((e) => e === 'term_missing')).toHaveLength(5);
     expect(det.filter((r) => r.valid === true && r.row_kind === 'detail')).toHaveLength(10);
     expect(det.filter((r) => r.quote_verified === false).every((r) => r.valid === false && r.quote_norm_offset === null)).toBe(true);
-    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV });
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
     expect(await cycle(p4.def as never, p4.params)).toBe('completed');
     const al = f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId);
     // two alignable details per telling (the invented and the unknown-segment details never reach S4); per pair: A1/B1 has an unverified quote, A2/B9 an unknown id, B2 is left out
@@ -278,10 +294,10 @@ describe('S2 -> S3 -> S4', () => {
     const prompt2 = loadStagePrompt('segment');
     const def2 = makeS2Stage({ db: w.f.db, runId: 'rt-s2-pilot-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: 1000, prompt: prompt2, snapshotRunId: SNAP, snapshotRows: w.snap, plan: { people } });
     const out = await estimateRun(w.ctx, def2, { client: w.client.asClient(), dryRun: false, budgetUsd: 50 });
-    await recordEstimate(w.ctx, { def: def2, scope: 'pilot', snapshotRunId: SNAP, params: stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: 1000, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: { people } }), outcome: out, budgetUsd: 50, script: 't', gitSha: null });
-    await expect(planS3(w.ctx, { mode: 'pilot', env: ENV })).rejects.toThrow(/status "estimated", not "completed"/);
+    await recordEstimate(w.ctx, { def: def2, scope: 'pilot', snapshotRunId: SNAP, params: stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: 1000, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: { people }, extra: { pilot_sample_sha256: PSHA } }), outcome: out, budgetUsd: 50, script: 't', gitSha: null });
+    await expect(planS3(w.ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE })).rejects.toThrow(/status "estimated", not "completed"/);
     await expect(planS3(w.ctx, { mode: 'full', s2RunId: 'rt-s2-pilot-20261207', env: ENV })).rejects.toThrow(/status "estimated"|is mode pilot, not full/);
-    await expect(planS3(w.ctx, { mode: 'pilot', s2RunId: 'nope', env: ENV })).rejects.toThrow(/not recorded in rt_runs/);
+    await expect(planS3(w.ctx, { mode: 'pilot', s2RunId: 'nope', env: ENV, pilotShaFile: SHAFILE })).rejects.toThrow(/not recorded in rt_runs/);
   });
 });
 
@@ -318,6 +334,13 @@ describe('command line', () => {
     const w = build();
     w.f.tables.rt_runs.push({ id: 'rt-s2-pilot-20261207', stage: 'S2', status: 'estimated', model: `${MODEL}-other`, params: {}, batch_ids: [] });
     await expect(runStage(hooks, ['--resume', '--pilot'], { db: w.f.db, log: () => undefined, env: ENV })).rejects.toThrow(/model in the environment differs/);
+  });
+  it('B1: --accept-worst-case and --confirm-retries no longer exist (unknown options are refused, and --help does not list them)', async () => {
+    await expect(runStage(hooks, ['--submit', '--pilot', '--budget-usd', '5', '--accept-worst-case'], deps())).rejects.toThrow(/accept-worst-case/);
+    await expect(runStage(hooks, ['--submit', '--pilot', '--budget-usd', '5', '--confirm-retries'], deps())).rejects.toThrow(/confirm-retries/);
+    const d = deps();
+    await runStage(hooks, ['--help'], d);
+    expect(d.lines.join('\n')).not.toMatch(/accept-worst-case|confirm-retries/);
   });
   it('--help prints the options and nothing else happens', async () => {
     const d = deps();
