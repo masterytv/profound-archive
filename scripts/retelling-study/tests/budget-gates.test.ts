@@ -4,9 +4,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { MAX_TOKENS_CAP, MAX_TOKENS_HEADROOM, RETRY_SHARE_MAX, STUDY_BUDGET_USD, raisedMaxTokens, requestMaxTokens } from '../lib/config';
+import { MAX_TOKENS_CAP, MAX_TOKENS_HEADROOM, RETRY_ORDER_SEED, RETRY_SHARE_MAX, STUDY_BUDGET_USD, raisedMaxTokens, requestMaxTokens } from '../lib/config';
 import { allocateRetries, assertRetryBudget, assertSubmitGate, retryAllowanceFor, retryAllowanceWorstUsd, BudgetRefusal, checkBudget, committedSpendUsd, estimateItems, runCommitmentUsd } from '../lib/estimate';
+import { compareStr, seedRank } from '../lib/hash';
 import { priceFor, requestCostUsd } from '../lib/model';
+import { outcomeOf, planRetries, type KeyState, type RawRef } from '../lib/engine';
 import { fakeDb } from './fakes';
 
 const PRICED = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-sonnet-5-5'))!;
@@ -143,7 +145,7 @@ describe('B1: no sequence of runs can have a total worst-case exposure above $10
           // a wave of failures: some requests (first failures, or ones already retried) want a retry; only the allowance gets one
           const failRate = rnd() * 0.5;
           const needs = r.first.map((_, i) => i).filter((i) => (r.retried.get(i) ?? 1) < 3 && (r.retried.has(i) || rnd() < failRate)).map((i) => ({ key: String(i), maxAttempt: r.retried.get(i) ?? 1 }));
-          const { allowed, exhausted } = allocateRetries(needs, r.retried.size, r.allowance);
+          const { allowed, exhausted } = allocateRetries(needs, r.retried.size, r.allowance, RETRY_ORDER_SEED);
           expect(allowed.length + exhausted.length).toBe(needs.length);
           const queued = allowed.reduce((n, k) => n + ((r.retried.get(Number(k)) ?? 1) === 1 ? r.retry2[Number(k)] : r.retry3[Number(k)]), 0);       // one attempt each
           // the retry gate must always pass when only allowed requests are retried (spent <= first-attempt worst, retries <= allowance)
@@ -226,17 +228,69 @@ describe('S2: max_tokens is sized per request and expected output never exceeds 
     expect(retryAllowanceWorstUsd([1, 5, 3, 2], 2)).toBe(8);
     expect(retryAllowanceWorstUsd([1], 5)).toBe(1);
   });
-  it('allocateRetries: requests already on their retries continue; first failures get a retry only while the allowance has room, in key order', () => {
+  it('allocateRetries: requests already on their retries continue; first failures get a retry only while the allowance has room, in the RECORDED SEEDED order (not key order)', () => {
     const n = (key: string, maxAttempt = 1) => ({ key, maxAttempt });
-    expect(allocateRetries([n('a'), n('b'), n('c')], 0, 2)).toEqual({ allowed: ['a', 'b'], exhausted: ['c'] });
-    expect(allocateRetries([n('a'), n('b'), n('c')], 1, 2)).toEqual({ allowed: ['a'], exhausted: ['b', 'c'] });
-    expect(allocateRetries([n('a', 2), n('b'), n('c')], 2, 2)).toEqual({ allowed: ['a'], exhausted: ['b', 'c'] });          // a is one of the 2 already retried
-    expect(allocateRetries([n('a')], 0, 0)).toEqual({ allowed: [], exhausted: ['a'] });
-    // stable: after the allowed ones were sent (attempt 2) the rest stays exhausted
-    expect(allocateRetries([n('c')], 2, 2)).toEqual({ allowed: [], exhausted: ['c'] });
+    const keys = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const ranked = [...keys].sort((x, y) => compareStr(seedRank(RETRY_ORDER_SEED, x), seedRank(RETRY_ORDER_SEED, y)));
+    const all = keys.map((k) => n(k));
+    expect(allocateRetries(all, 0, 2, RETRY_ORDER_SEED)).toEqual({ allowed: ranked.slice(0, 2), exhausted: ranked.slice(2) });
+    expect(allocateRetries(all, 1, 2, RETRY_ORDER_SEED)).toEqual({ allowed: ranked.slice(0, 1), exhausted: ranked.slice(1) });
+    expect(allocateRetries(all, 0, 0, RETRY_ORDER_SEED)).toEqual({ allowed: [], exhausted: ranked });
+    expect(ranked).not.toEqual(keys);                                                                    // the seed really reorders (key order would favour 'a')
+    // another seed gives another order (so the choice is not baked into the keys), the same seed always the same
+    const other = allocateRetries(all, 0, 3, 'another-seed').allowed;
+    expect(allocateRetries(all, 0, 3, 'another-seed').allowed).toEqual(other);
+    expect(other).not.toEqual(allocateRetries(all, 0, 3, RETRY_ORDER_SEED).allowed);
+    // a request already retried is allowed whatever its rank, and counts toward the allowance
+    expect(allocateRetries([n('a', 2), ...keys.slice(1).map((k) => n(k))], 1, 2, RETRY_ORDER_SEED).allowed).toEqual(['a', ranked.filter((k) => k !== 'a')[0]]);
+    // stable: once the allowed ones were sent (attempt 2) the rest stays exhausted
+    expect(allocateRetries(ranked.slice(2).map((k) => n(k)), 2, 2, RETRY_ORDER_SEED)).toEqual({ allowed: [], exhausted: ranked.slice(2) });
   });
   it('a request exactly at the cap is not flagged; one token above is', () => {
     expect(estimateItems(PRICED, [item('a', MAX_TOKENS_CAP, MAX_TOKENS_CAP)], 1).overCap).toEqual([]);
     expect(estimateItems(PRICED, [item('a', MAX_TOKENS_CAP + 1, MAX_TOKENS_CAP)], 1).overCap).toEqual(['a']);
+  });
+});
+
+describe('unbilled attempts and the retry plan (review round 3)', () => {
+  const ref = (id: number, resultType: RawRef['result_type'], o: Partial<RawRef> = {}): RawRef => ({ id, custom_id: `r_k_s2_${id}`, attempt: id, batch_id: 'b', result_type: resultType, stop_reason: resultType === 'succeeded' ? 'end_turn' : null, err_type: null, err_status: null, usage: null, model_version: null, ...o });
+  const state = (last: RawRef, o: Partial<KeyState> = {}): KeyState => ({ last, maxAttempt: last.id, truncated: 0, billed: last.result_type === 'succeeded' ? 1 : 0, firstBilled: last.result_type === 'succeeded' ? last.id : null, ...o });
+
+  it('outcomeOf: expired / canceled / transient errors retry up to attempt 5, then unbilled_attempts_exhausted; non-retryable errors fail at once', () => {
+    for (const t of ['expired', 'canceled'] as const) {
+      for (let a = 1; a <= 4; a++) expect(outcomeOf(ref(a, t), a, 0)).toMatchObject({ action: 'retry', bumpTokens: false });
+      expect(outcomeOf(ref(5, t), 5, 0)).toEqual({ action: 'invalid', error: 'unbilled_attempts_exhausted' });
+    }
+    expect(outcomeOf(ref(4, 'errored', { err_type: 'overloaded_error' }), 4, 0)).toMatchObject({ action: 'retry' });
+    expect(outcomeOf(ref(5, 'errored', { err_type: 'overloaded_error' }), 5, 0)).toEqual({ action: 'invalid', error: 'unbilled_attempts_exhausted' });
+    expect(outcomeOf(ref(1, 'errored', { err_type: 'invalid_request_error', err_status: 400 }), 1, 0)).toEqual({ action: 'invalid', error: 'request_error:invalid_request_error' });
+  });
+  it('outcomeOf: billed truncation retries for 2 billed responses and fails on the third; the billed count, not the attempt number, decides', () => {
+    const t = (id: number) => ref(id, 'succeeded', { stop_reason: 'max_tokens', usage: { output_tokens: 8000 } });
+    expect(outcomeOf(t(4), 4, 1)).toMatchObject({ action: 'retry', bumpTokens: true });       // attempt 4 but only the first billed response
+    expect(outcomeOf(t(3), 3, 3)).toEqual({ action: 'invalid', error: 'truncated_max_tokens' });
+    expect(outcomeOf(t(1), 1, 1).action).toBe('retry');
+    expect(outcomeOf(ref(1, 'succeeded', { stop_reason: 'max_tokens', usage: { output_tokens: 64_000 } }), 1, 1)).toEqual({ action: 'invalid', error: 'truncated_at_output_cap_64000' });
+  });
+  it('planRetries: unbilled failures are retried freely and use none of the allowance, even with the allowance at 0', () => {
+    const keys = ['a', 'b', 'c'];
+    const states = new Map<string, KeyState>([['a', state(ref(1, 'expired'))], ['b', state(ref(2, 'canceled'), { maxAttempt: 2 })], ['c', state(ref(1, 'succeeded', { stop_reason: 'max_tokens', usage: { output_tokens: 100 } }), { truncated: 1 })]]);
+    const p = planRetries({ keys, states, contentRetry: new Set(), counts: new Map(), allowance: 0, seed: RETRY_ORDER_SEED });
+    expect(p.allowed).toEqual(['a', 'b']);
+    expect(p.exhausted).toEqual(['c']);                  // the billed truncation needs allowance room; there is none
+    expect(p.retried).toBe(0);
+  });
+  it('planRetries: an unbilled attempt BEFORE the first billed one does not put a request on the allowance; one AFTER a billed failure does', () => {
+    const afterExpiry = state(ref(2, 'succeeded', { stop_reason: 'max_tokens', usage: { output_tokens: 100 } }), { maxAttempt: 2, truncated: 1, firstBilled: 2 });
+    const afterBilled = state(ref(3, 'expired'), { maxAttempt: 3, billed: 1, firstBilled: 1, truncated: 1 });
+    const p = planRetries({ keys: ['x', 'y'], states: new Map([['x', afterExpiry], ['y', afterBilled]]), contentRetry: new Set(), counts: new Map(), allowance: 1, seed: RETRY_ORDER_SEED });
+    expect(p.retried).toBe(1);                           // y only
+    expect(p.allowed).toEqual(['y']);                    // y keeps its place on the allowance of 1; x (a first billed failure after an expiry) finds no room
+    expect(p.exhausted).toEqual(['x']);
+  });
+  it('planRetries: a stored retry marker (a row already exists for the last response) means final: nothing to retry', () => {
+    const last = ref(1, 'succeeded', { stop_reason: 'max_tokens', usage: { output_tokens: 100 } });
+    const p = planRetries({ keys: ['a'], states: new Map([['a', state(last, { truncated: 1 })]]), contentRetry: new Set(), counts: new Map([[last.id, 1]]), allowance: 5, seed: RETRY_ORDER_SEED });
+    expect(p).toMatchObject({ allowed: [], exhausted: [] });
   });
 });

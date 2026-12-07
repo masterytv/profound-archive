@@ -265,14 +265,29 @@ A recorded plan is never changed: a different request set or cap under the same 
   cap, (2) total worst case <= cap, and (3) cap + every other run's commitment <= $100. So the worst cases of all runs that hold
   batches sum to at most $100. If the worst case is over the cap the operator re-estimates with a larger cap (a new `--run-id`: a
   recorded run is never changed) or splits the run.
-- **Retry allowance exhausted: not retried.** The count is of requests retried at least once (`allocateRetries`). A request that
-  fails its first attempt is retried only while the allowance has room, in key order; a request already being retried continues. Further
-  failures are **not retried**: `--resume` marks them failed with `error = retry_allowance_exhausted`, logs and reports their ids
-  (`allowanceExhausted`), and counts them as resolved. To get them done, estimate a **separate follow-up run** for them. (For an S4 answer
-  whose same-event evidence is unverified, the unverified judgement row is the final row; the report names it too.)
+- **Retry allowance: which failures use it.** It counts requests (`allocateRetries`), not attempts, and only **billed** failures
+  use it: a truncation at `max_tokens`, or an S4 answer the stage marks retryable (same-event evidence unverified). A request is on
+  the allowance once it has an attempt after its first billed one; it then keeps going (up to 2 retries). **Unbilled** attempts
+  (expired, canceled, errored without usage) cost nothing: they are retried freely, never use the allowance, and never raise
+  `max_tokens`. A hard cap of `RT_MAX_UNBILLED_ATTEMPTS` = 5 attempts in all stops loops: after that the request fails with
+  `error = unbilled_attempts_exhausted` (an ordinary failure, like any other).
+- **Retry allowance exhausted: not retried.** First failures that need room on the allowance get it in a **seeded order**
+  (`RETRY_ORDER_SEED`, recorded in `rt_runs.params.retry_order_seed` and `estimate.retry_order_seed`; ranked by sha256 of
+  seed + key, not key order), so no part of the study is favoured by its ids. Failures beyond the allowance are **not retried and
+  not asked again**: `--resume` marks them with `error = retry_allowance_exhausted` (a failed row for an API-level failure; the
+  stage's own marker row for a stored S4 answer), logs their ids and counts them as resolved (`allowanceExhausted`). They are
+  **excluded and counted in the flow** under their own reason, never under another failure: S2 `not retried: retry allowance used`
+  (not `segmentation_failed`), S3 and S4 the same (not `details_failed`), and the S4 same-event flow line `not retried: retry
+  allowance used` (not `no_answer`). There is no subset or follow-up run. If many are excluded, **stop and report to the owner
+  before anything else**.
+- **Retry refused by the cap.** Before a retry is sent, the cumulative check (`assertRetryBudget`: spent so far + the retries
+  queued + this one against the run's own cap, and the study budget with the other runs) must pass. If billed input came in above
+  what was counted, a retry the allowance allowed may no longer fit: it is **not sent**; the request is marked failed with
+  `error = retry_refused_by_cap` (own exclusion reason and flow line `not retried: retry refused by the cap`) so the run can
+  always complete. A run is never left unable to complete.
 - **Estimate over cap: refused.** Expected cost = counted input tokens + an assumed output size (`OUTPUT_ASSUMPTION` in
   `lib/config.ts`; output includes reasoning tokens), at **batch prices** (50% of `src/lib/ai/pricing.ts`). The
-  first-attempt worst case (every response at its own `max_tokens`) is printed too, next to the all-attempts worst case.
+  first-attempt worst case (every response at its own `max_tokens`) is printed too, next to the retry allowance and the total worst case.
 - **One submit at a time.** Before every batch is created, `--submit` refuses when ANOTHER run holds an unresolved `pending:` marker
   younger than 15 minutes (`SUBMIT_LOCK_WINDOW_MS`: a creation is in flight or its response was lost), and re-reads the study
   commitments. This is a guard, not a lock: two submits started within the same few milliseconds could still both pass, so run
@@ -290,11 +305,12 @@ A recorded plan is never changed: a different request set or cap under the same 
   rebuilt requests have the same fingerprint as the estimate (transcripts, prompt, model, settings). A durable
   `pending:<time>:<n>:<hash>` marker is written before `batches.create`, so a lost response can be adopted (`--adopt-batch`)
   or, after 30 minutes and a fresh batch listing, voided (`--void-pending <marker>`) and the run is never submitted twice.
-- **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled up to the cap) are at most two per request and only for the retry allowance (10% of the requests), are priced
+- **Retries** after a billed failure (truncation at `max_tokens`, with `max_tokens` doubled up to the cap) are at most two per request and only for the retry allowance (10% of the requests); unbilled failures (expired, canceled, errored without usage) are retried freely up to 5 attempts in all. Retries are priced
   on their own counted tokens, and must fit the run's OWN recorded cap together with what was already spent (and the study budget
   together with the other runs); nothing lifts that. A request truncated when it already had the 64,000-token output cap is **not**
   retried (the same truncation would be paid for again): it fails with `error = truncated_at_output_cap_64000`. An S4 answer whose
-  same-event evidence is unverified (below) is retried the same way, inside the cap and the retry allowance, at most 3 attempts in all.
+  same-event evidence is unverified (below) is retried the same way, inside the cap and the retry allowance, at most 3 billed attempts in all. The S4 flow reports how
+  many attempts such pairs really had (`unverified after N attempt(s): X pairs`), never "after all attempts".
 - **Transcript hashes are verified against `rt_snapshot` before any text is sent** (every estimate, every submit, every
   parse). A changed transcript stops the run with no API call.
 - Token counting uses the **free `countTokens` endpoint** (as in book-tally) except under `--dry-run`.
@@ -416,7 +432,7 @@ the live models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN`; the first paid cal
 10. **The "recorded" pilot hash** is the one in the `params` of an earlier pilot S2 run (no other place stores it).
 11. **TEMPLATE_TERM "first appears in a later telling"** is not computed here: each telling's terms are stored (with
    the `term` text), so S7 can derive it from the per-telling rows.
-12. **Total worst case** (first attempts + the 10% retry allowance) must fit the cap or the run is neither recorded nor submitted; there is no flag to accept it (stricter than book-tally). Failures beyond the allowance are not retried.
+12. **Total worst case** (first attempts + the 10% retry allowance) must fit the cap or the run is neither recorded nor submitted; there is no flag to accept it (stricter than book-tally). Failures beyond the allowance are not retried (own exclusion reason, counted in the flow); unbilled attempts do not use it; allowance order is seeded.
 
 ## Database objects
 

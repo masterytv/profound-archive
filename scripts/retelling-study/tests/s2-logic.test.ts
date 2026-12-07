@@ -115,6 +115,12 @@ describe('classifyTelling: who leaves the study after S2', () => {
     expect(classifyTelling([stored({ segment_type: 'BACKSTORY' }), stored({ seq: 1, id: 2, valid: false, error: 'end_quote_not_found' })])).toBe('nde_quote_unverified');
     // invalid for another reason, or not an experiencer NDE segment: nothing usable came back
     expect(classifyTelling([stored({ valid: false, error: 'bad_event_id' })])).toBe('segmentation_failed');
+    // requests that were not retried have their own steps (never segmentation_failed); only the final attempt counts
+    const gone = { valid: false, speaker: null, segment_type: null, target_person_confident: null };
+    expect(classifyTelling([stored({ ...gone, error: 'retry_allowance_exhausted' })])).toBe('not_retried_allowance');
+    expect(classifyTelling([stored({ ...gone, error: 'retry_refused_by_cap' })])).toBe('not_retried_cap');
+    expect(classifyTelling([stored({ ...gone, error: 'unbilled_attempts_exhausted' })])).toBe('segmentation_failed');
+    expect(classifyTelling([stored({ ...gone, error: 'retry_allowance_exhausted', attempt: 1 }), stored({ id: 2, attempt: 2 })])).toBeNull();
     expect(classifyTelling([stored({ segment_type: 'BACKSTORY', valid: false, error: 'start_quote_not_found' })])).toBe('segmentation_failed');
     // a valid NDE segment next to a failed one keeps the telling
     expect(classifyTelling([stored({}), stored({ seq: 1, id: 2, valid: false, error: 'start_quote_not_found' })])).toBeNull();

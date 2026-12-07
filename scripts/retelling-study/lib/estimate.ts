@@ -11,6 +11,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { CHARS_PER_TOKEN, LONG_CONTEXT_GUARD_TOKENS, MAX_TOKENS_CAP, RETRY_SHARE_MAX, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, raisedMaxTokens, type PilotGroup } from './config';
 import { realBatchIds, unresolvedMarkers } from './batch-rt';
+import { compareStr, seedRank } from './hash';
 import { formatUsd, priceFor, requestCostUsd } from './model';
 import { rtTablesExist, selectAll, type Db } from './supabase';
 
@@ -157,19 +158,19 @@ export interface RetryNeed { key: string; maxAttempt: number }
 /**
  * Who may be retried. `needs` are the requests that want a retry, in the stage's key order, each with the attempts made so far;
  * `retriedRequests` is how many requests of the run have already been retried at least once (the allowance counts requests).
- * A request already on its retries keeps going (it is inside the allowance already); a request that failed its first attempt
- * gets a retry only while the allowance has room, in key order; the rest are `exhausted` and are not retried (they fail with
+ * A request already on its retries keeps going (it is inside the allowance already); a request that failed its first billed attempt
+ * gets a retry only while the allowance has room, in the order of the recorded `seed` (seedRank of the key); the rest are `exhausted` and are not retried (they fail with
  * RETRY_ALLOWANCE_EXHAUSTED). Pure and stable: before a retry batch is sent the first `allowance - retried` candidates are
  * allowed; once it is sent they have attempts > 1, the allowance is full and every remaining candidate stays exhausted.
  */
-export function allocateRetries(needs: ReadonlyArray<RetryNeed>, retriedRequests: number, allowance: number): { allowed: string[]; exhausted: string[] } {
+export function allocateRetries(needs: ReadonlyArray<RetryNeed>, retriedRequests: number, allowance: number, seed: string): { allowed: string[]; exhausted: string[] } {
   const allowed: string[] = [];
   const exhausted: string[] = [];
   let room = Math.max(0, allowance - retriedRequests);
-  for (const n of needs) {
-    if (n.maxAttempt > 1) allowed.push(n.key);
-    else if (room > 0) { allowed.push(n.key); room--; } else exhausted.push(n.key);
-  }
+  for (const n of needs) if (n.maxAttempt > 1) allowed.push(n.key);
+  // first failures: in the order of a recorded seed (not key order, which would favour the same videos every time)
+  const first = needs.filter((n) => n.maxAttempt <= 1).map((n) => ({ key: n.key, r: seedRank(seed, n.key) })).sort((a, b) => compareStr(a.r, b.r) || compareStr(a.key, b.key));
+  for (const f of first) { if (room > 0) { allowed.push(f.key); room--; } else exhausted.push(f.key); }
   return { allowed, exhausted };
 }
 

@@ -20,7 +20,7 @@ import {
 } from '../../book-tally/lib/batch';
 import { classifyOutcome } from '../../book-tally/job2/rows';
 import { fingerprint } from '../../book-tally/job2/estimate';
-import { MAX_TOKENS_CAP, RETRY_ALLOWANCE_EXHAUSTED, RETRY_SHARE_MAX, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
+import { MAX_TOKENS_CAP, RETRY_ALLOWANCE_EXHAUSTED, RETRY_ORDER_SEED, RETRY_REFUSED_BY_CAP, RETRY_SHARE_MAX, RT_MAX_ATTEMPTS, RT_MAX_UNBILLED_ATTEMPTS, STUDY_BUDGET_USD, UNBILLED_ATTEMPTS_EXHAUSTED, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
 import { sha256Hex } from './hash';
 import {
   BudgetRefusal, allocateRetries, assertRetryBudget, assertSubmitGate, checkBudget, retryAllowanceFor, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
@@ -105,6 +105,12 @@ export interface StageDef {
    * newest attempt of a key matters. Retried like any other retry: inside the run's cap, at most RT_MAX_ATTEMPTS attempts.
    */
   retryableAnswers?(): Promise<ReadonlyArray<{ key: string; attempt: number }>>;
+  /**
+   * Records that a request whose answer is already stored (a retryable one) will NOT be retried (`reason`: RETRY_ALLOWANCE_EXHAUSTED or
+   * RETRY_REFUSED_BY_CAP). Must be idempotent, and `retryableAnswers` must stop listing the answer afterwards. Stages without
+   * retryable answers do not need it (failed API-level requests get their reason through `store`).
+   */
+  markNotRetried?(input: { key: string; attempt: number; rawId: number; modelVersion: string | null; reason: string }): Promise<void>;
   /** Optional code-only step once every request is resolved; returns log lines. */
   finalize?(): Promise<string[]>;
 }
@@ -253,7 +259,7 @@ export interface RecordInput {
 export async function recordEstimate(ctx: EngineCtx, r: RecordInput): Promise<'inserted' | 'same'> {
   const e = r.outcome;
   const estimate = {
-    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd, retry_allowance_requests: e.est.retryAllowanceRequests, retry_allowance_worst_usd: e.est.retryAllowanceWorstUsd, retry_share_max: RETRY_SHARE_MAX, total_worst_usd: e.est.totalWorstUsd,
+    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd, retry_allowance_requests: e.est.retryAllowanceRequests, retry_allowance_worst_usd: e.est.retryAllowanceWorstUsd, retry_share_max: RETRY_SHARE_MAX, retry_order_seed: RETRY_ORDER_SEED, total_worst_usd: e.est.totalWorstUsd,
     requests: e.est.requests, input_tokens: e.est.inputTokens, assumed_output_tokens: e.est.outputTokens, max_tokens: e.est.maxTokens, max_tokens_total: e.est.maxTokensTotal,
     over_cap_requests: e.est.overCap.length,
     max_attempts: RT_MAX_ATTEMPTS, prompt_tokens_by_key: e.promptTokensByKey, output_assumption: 'assumed (lib/config.ts OUTPUT_ASSUMPTION); replace with pilot actuals',
@@ -295,22 +301,21 @@ export async function fetchRawRefs(db: Db, runId: string): Promise<RawRef[]> {
   );
 }
 
-interface KeyState { last: RawRef; maxAttempt: number; truncated: number }
-
-/** Requests that want a retry (an API-level retry, or an answer the stage marks retryable with attempts left), in key order. */
-function retryNeeds(keys: readonly string[], states: ReadonlyMap<string, KeyState>, contentRetry: ReadonlySet<string>): RetryNeed[] {
-  const out: RetryNeed[] = [];
-  for (const key of keys) {
-    const s = states.get(key);
-    if (!s) continue;
-    if (outcomeOf(s.last, s.maxAttempt).action === 'retry' || (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS)) out.push({ key, maxAttempt: s.maxAttempt });
-  }
-  return out;
+export interface KeyState {
+  last: RawRef;
+  /** Highest attempt number made (billed or not). */
+  maxAttempt: number;
+  /** Billed responses that were cut off at max_tokens (each doubles the next max_tokens). */
+  truncated: number;
+  /** Billed responses so far (result_type succeeded). At most RT_MAX_ATTEMPTS per request. */
+  billed: number;
+  /** Lowest attempt number of a billed response. */
+  firstBilled: number | null;
 }
 
-/** Requests of the run that have been retried at least once. */
-function retriedRequests(keys: readonly string[], states: ReadonlyMap<string, KeyState>): number {
-  return keys.filter((k) => (states.get(k)?.maxAttempt ?? 1) > 1).length;
+/** The request is on the retry allowance once it has an attempt after its first billed one. */
+function onAllowance(s: KeyState): boolean {
+  return s.firstBilled !== null && s.maxAttempt > s.firstBilled;
 }
 
 function keyStates(refs: readonly RawRef[], runId: string): Map<string, KeyState> {
@@ -318,22 +323,107 @@ function keyStates(refs: readonly RawRef[], runId: string): Map<string, KeyState
   for (const r of refs) {
     const p = parseCustomId(r.custom_id, runId);
     let s = by.get(p.key);
-    if (!s) by.set(p.key, (s = { last: r, maxAttempt: p.attempt, truncated: 0 }));
+    if (!s) by.set(p.key, (s = { last: r, maxAttempt: p.attempt, truncated: 0, billed: 0, firstBilled: null }));
     if (p.attempt >= s.maxAttempt) { s.maxAttempt = p.attempt; s.last = r; }
-    if (r.result_type === 'succeeded' && r.stop_reason === 'max_tokens') s.truncated++;
+    if (r.result_type === 'succeeded') {
+      s.billed++;
+      if (s.firstBilled === null || p.attempt < s.firstBilled) s.firstBilled = p.attempt;
+      if (r.stop_reason === 'max_tokens') s.truncated++;
+    }
   }
   return by;
 }
 
-export function outcomeOf(r: RawRef, attempt: number) {
-  const status = r.err_status === null || r.err_status === undefined || r.err_status === '' ? null : Number(r.err_status);
-  const o = classifyOutcome({ resultType: r.result_type, stopReason: r.stop_reason, errorType: r.err_type, errorStatus: Number.isFinite(status) ? status : null, attempt }, RT_MAX_ATTEMPTS);
-  // A response cut off when it had ALREADY been given the output cap cannot be helped by a retry (max_tokens cannot be raised any
-  // further): it fails with a clear reason instead of paying for the same truncation again.
-  if (o.action === 'retry' && r.stop_reason === 'max_tokens' && outputTokensOf(r) >= MAX_TOKENS_CAP) {
-    return { action: 'invalid' as const, error: `truncated_at_output_cap_${MAX_TOKENS_CAP}` };
+/** For every response: how many billed responses of its request there are up to and including it (by attempt number). */
+function billedUpTo(refs: readonly RawRef[], runId: string): Map<string, number> {
+  const byKey = new Map<string, Array<{ id: string; attempt: number; billed: boolean }>>();
+  for (const r of refs) {
+    const p = parseCustomId(r.custom_id, runId);
+    (byKey.get(p.key) ?? byKey.set(p.key, []).get(p.key)!).push({ id: r.custom_id, attempt: p.attempt, billed: r.result_type === 'succeeded' });
   }
+  const out = new Map<string, number>();
+  for (const list of byKey.values()) {
+    let n = 0;
+    for (const x of list.sort((a, b) => a.attempt - b.attempt)) { if (x.billed) n++; out.set(x.id, n); }
+  }
+  return out;
+}
+
+/**
+ * What to do with one stored response. `attempt` is the attempt number (billed or not), `billedCount` the number of billed
+ * responses of the request up to and including this one.
+ *  - a BILLED truncation is retried (max_tokens doubled) until RT_MAX_ATTEMPTS billed responses have been made;
+ *  - an UNBILLED failure (expired, canceled, transient error without usage) is retried freely, up to RT_MAX_UNBILLED_ATTEMPTS attempts
+ *    in all, then it fails with UNBILLED_ATTEMPTS_EXHAUSTED (it cost nothing, so it does not use the retry allowance);
+ *  - a response truncated when it already had the output cap fails (a retry could not help).
+ */
+export function outcomeOf(r: RawRef, attempt: number, billedCount: number = r.result_type === 'succeeded' ? 1 : 0) {
+  const status = r.err_status === null || r.err_status === undefined || r.err_status === '' ? null : Number(r.err_status);
+  const input = { resultType: r.result_type, stopReason: r.stop_reason, errorType: r.err_type, errorStatus: Number.isFinite(status) ? status : null };
+  if (r.result_type === 'succeeded') {
+    const o = classifyOutcome({ ...input, attempt: billedCount }, RT_MAX_ATTEMPTS);
+    if (o.action === 'retry' && r.stop_reason === 'max_tokens' && outputTokensOf(r) >= MAX_TOKENS_CAP) {
+      return { action: 'invalid' as const, error: `truncated_at_output_cap_${MAX_TOKENS_CAP}` };
+    }
+    return o;
+  }
+  const o = classifyOutcome({ ...input, attempt }, RT_MAX_UNBILLED_ATTEMPTS);
+  if (o.action === 'invalid' && /_after_\d+_attempts$/.test(o.error)) return { action: 'invalid' as const, error: UNBILLED_ATTEMPTS_EXHAUSTED };
   return o;
+}
+
+type Want = 'none' | 'free' | 'continuing' | 'candidate';
+
+/**
+ * Does this request want another attempt, and what does it cost the allowance?
+ *  free        its last attempt was not billed: retried without using the allowance
+ *  continuing  already on the allowance (it has retried after a billed failure): keeps going
+ *  candidate   its FIRST billed attempt failed (truncated, or an answer the stage marks retryable): needs allowance room
+ * A response that already has a row although it is retryable carries a "not retried" marker row: final.
+ */
+function wantOf(key: string, s: KeyState, contentRetry: ReadonlySet<string>, counts: ReadonlyMap<number, number>): Want {
+  const o = outcomeOf(s.last, s.maxAttempt, s.billed);
+  if (o.action === 'retry') {
+    if ((counts.get(s.last.id) ?? 0) > 0) return 'none';
+    if (s.last.result_type !== 'succeeded') return onAllowance(s) ? 'continuing' : 'free';
+    return onAllowance(s) ? 'continuing' : 'candidate';
+  }
+  if (o.action === 'answers' && contentRetry.has(`${key}|${s.maxAttempt}`) && s.billed < RT_MAX_ATTEMPTS) return onAllowance(s) ? 'continuing' : 'candidate';
+  return 'none';
+}
+
+interface RetryPlan { allowed: string[]; exhausted: string[]; retried: number }
+
+/** Which requests are retried now and which are beyond the allowance (pure; the seeded order is recorded in rt_runs.params). */
+export function planRetries(i: { keys: readonly string[]; states: ReadonlyMap<string, KeyState>; contentRetry: ReadonlySet<string>; counts: ReadonlyMap<number, number>; allowance: number; seed: string }): RetryPlan {
+  const free: string[] = [];
+  const needs: RetryNeed[] = [];
+  let retried = 0;
+  for (const key of i.keys) {
+    const s = i.states.get(key);
+    if (!s) continue;
+    if (onAllowance(s)) retried++;
+    const w = wantOf(key, s, i.contentRetry, i.counts);
+    if (w === 'free') free.push(key);
+    else if (w === 'continuing') needs.push({ key, maxAttempt: 2 });
+    else if (w === 'candidate') needs.push({ key, maxAttempt: 1 });
+  }
+  const a = allocateRetries(needs, retried, i.allowance, i.seed);
+  const order = new Map(i.keys.map((k, n) => [k, n]));
+  return { allowed: [...free, ...a.allowed].sort((x, y) => order.get(x)! - order.get(y)!), exhausted: a.exhausted, retried };
+}
+
+/** Marks requests as not retried: a failed row for an API-level failure, the stage's own marker for a stored answer. Idempotent. */
+async function markNotRetried(def: StageDef, states: ReadonlyMap<string, KeyState>, counts: ReadonlyMap<number, number>, keys: readonly string[], reason: string): Promise<void> {
+  for (const key of keys) {
+    const s = states.get(key)!;
+    const apiLevel = outcomeOf(s.last, s.maxAttempt, s.billed).action === 'retry';
+    if (apiLevel) {
+      if ((counts.get(s.last.id) ?? 0) === 0) await def.store({ key, attempt: s.maxAttempt, rawId: s.last.id, modelVersion: s.last.model_version, message: null, failure: reason });
+    } else if (def.markNotRetried) {
+      await def.markNotRetried({ key, attempt: s.maxAttempt, rawId: s.last.id, modelVersion: s.last.model_version, reason });
+    }
+  }
 }
 
 function outputTokensOf(r: Pick<RawRef, 'usage'>): number {
@@ -428,45 +518,67 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   const states = keyStates(refs, run.id);
   const only = new Map<string, Overrides>();
   const contentRetry = await contentRetrySet(def);
+  const counts = await def.rowCountsByRaw();
   for (const key of def.keys) if (!states.get(key)) only.set(key, { attempt: 1, raises: 0 });
-  // Retries stay inside the RETRY ALLOWANCE recorded with the estimate: failures beyond it are not retried (collect marks them).
+  // Retries stay inside the RETRY ALLOWANCE recorded with the estimate (only billed failures use it, in a recorded seeded order):
+  // failures beyond it are not retried; they are marked here (collect marks them too, so this is idempotent).
   const allowance = Number(run.estimate.retry_allowance_requests);
   if (!Number.isFinite(allowance)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} records no retry allowance; re-estimate under a new --run-id`);
-  const plan = allocateRetries(retryNeeds(def.keys, states, contentRetry), retriedRequests(def.keys, states), allowance);
+  const plan = planRetries({ keys: def.keys, states, contentRetry, counts, allowance, seed: String(run.params?.retry_order_seed ?? RETRY_ORDER_SEED) });
   for (const key of plan.allowed) { const s = states.get(key)!; only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated }); }
-  if (plan.exhausted.length) ctx.log(`  ${run.id}: ${plan.exhausted.length} failed request(s) are beyond the retry allowance of ${allowance} and are not retried (${RETRY_ALLOWANCE_EXHAUSTED})`);
+  if (plan.exhausted.length) {
+    ctx.log(`  ${run.id}: ${plan.exhausted.length} failed request(s) are beyond the retry allowance of ${allowance} and are not retried (${RETRY_ALLOWANCE_EXHAUSTED})`);
+    await markNotRetried(def, states, counts, plan.exhausted, RETRY_ALLOWANCE_EXHAUSTED);
+  }
   if (only.size === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
 
   // Rebuild every request: the fingerprint must equal the estimate's (transcripts, prompt, model, settings unchanged).
   const lines: string[] = [];
-  const reqs: BatchRequest[] = [];
-  let bytes = 0;
-  const limit = Math.floor(MAX_BYTES_PER_BATCH * 0.85);
-  const chunks: BatchRequest[][] = [[]];
-  const sentMaxTokens = new Map<string, number>();
+  const built: Array<{ key: string; attempt: number; maxTokens: number; req: BatchRequest; size: number }> = [];
   for await (const r of def.build(only)) {
     lines.push(r.line);
     if (!only.has(r.key)) continue;
-    sentMaxTokens.set(r.key, r.maxTokens);
-    const req: BatchRequest = { custom_id: customIdFor(def, r.key, r.attempt), params: r.params as BatchRequest['params'] };
     const size = Buffer.byteLength(JSON.stringify(r.params.system ?? '')) + Buffer.byteLength(String(r.params.messages[0].content)) + 2000;
-    let cur = chunks[chunks.length - 1];
-    if (cur.length > 0 && (cur.length >= MAX_REQUESTS_PER_BATCH || bytes + size > limit)) { chunks.push((cur = [])); bytes = 0; }
-    cur.push(req);
-    bytes += size;
-    reqs.push(req);
+    built.push({ key: r.key, attempt: r.attempt, maxTokens: r.maxTokens, req: { custom_id: customIdFor(def, r.key, r.attempt), params: r.params as BatchRequest['params'] }, size });
   }
   if (fingerprint(lines) !== run.estimate.fingerprint) {
     throw new BudgetRefusal(`Refusing to spend: the requests changed since the estimate for ${run.id} (fingerprint mismatch: transcripts, prompt, model or settings differ); re-run --estimate`);
   }
-  const retries = [...only.entries()].filter(([, v]) => v.attempt > 1).map(([key]) => ({ key, maxTokens: sentMaxTokens.get(key)! }));
-  if (retries.length) {
-    assertRetryBudget({
-      capUsd: o.budgetUsd, spentUsd: spentUsd(def.model, refs),
-      queuedWorstUsd: queuedRetriesWorstUsd(def.model, retries, run.estimate.prompt_tokens_by_key ?? {}),
-      committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD,
-    });
+  // Every retry must fit the run's own cap (and the study budget) together with what was already spent. A retry the gate refuses (billed
+  // input came in above the counted input) is NOT an error for the run: that request fails with RETRY_REFUSED_BY_CAP, so the run can complete.
+  const spent = spentUsd(def.model, refs);
+  const refused: string[] = [];
+  let queued = 0;
+  const keep = new Set<string>();
+  for (const b of built) {
+    if (b.attempt === 1) { keep.add(b.key); continue; }
+    const worst = queuedRetriesWorstUsd(def.model, [{ key: b.key, maxTokens: b.maxTokens }], run.estimate.prompt_tokens_by_key ?? {});
+    try {
+      assertRetryBudget({ capUsd: o.budgetUsd, spentUsd: spent, queuedWorstUsd: queued + worst, committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD });
+      queued += worst;
+      keep.add(b.key);
+    } catch (e) {
+      if (!(e instanceof BudgetRefusal)) throw e;
+      refused.push(b.key);
+    }
   }
+  if (refused.length) {
+    ctx.log(`  ${run.id}: ${refused.length} retry(ies) refused by the cap (billed input above the counted input) are NOT sent; those requests fail with ${RETRY_REFUSED_BY_CAP}`);
+    await markNotRetried(def, states, counts, refused, RETRY_REFUSED_BY_CAP);
+  }
+  const sending = built.filter((b) => keep.has(b.key));
+  if (sending.length === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
+  const limit = Math.floor(MAX_BYTES_PER_BATCH * 0.85);
+  const chunks: BatchRequest[][] = [[]];
+  let bytes = 0;
+  for (const b of sending) {
+    let cur = chunks[chunks.length - 1];
+    if (cur.length > 0 && (cur.length >= MAX_REQUESTS_PER_BATCH || bytes + b.size > limit)) { chunks.push((cur = [])); bytes = 0; }
+    cur.push(b.req);
+    bytes += b.size;
+  }
+  const reqs = sending.map((b) => b.req);
+  const retries = sending.filter((b) => b.attempt > 1);
   await ensureStagePrompt(ctx.db, def.prompt);
   ctx.log(`  ${run.id}: submitting ${reqs.length} requests (${retries.length} retries) in ${chunks.length} batch(es)`);
   const client = ctx.makeClient();
@@ -500,7 +612,7 @@ export interface CollectResult {
   rowsWritten: number;
   unresolved: number;
   retriesPending: number;
-  /** Requests that failed beyond the retry allowance: not retried, marked failed (RETRY_ALLOWANCE_EXHAUSTED); estimate a follow-up run for them. */
+  /** Requests that failed beyond the retry allowance: not retried, marked failed (RETRY_ALLOWANCE_EXHAUSTED), excluded and counted in the flow. */
   allowanceExhausted: string[];
   totals: UsageTotals;
   waiting: string[];
@@ -574,29 +686,24 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   let retriesPending = 0;
   const contentRetry = await contentRetrySet(def);
   // The retry allowance: failures beyond it are final. Decided only when no batch is still running (all failures are known).
+  // Only BILLED failures use it; unbilled ones (expired, canceled, errored without usage) are retried freely (within RT_MAX_UNBILLED_ATTEMPTS).
   const recorded = Number(fresh.estimate?.retry_allowance_requests);
   const allowance = Number.isFinite(recorded) ? recorded : retryAllowanceFor(def.keys.length);
-  const exhausted = new Set<string>(waiting.length === 0 ? allocateRetries(retryNeeds(def.keys, states, contentRetry), retriedRequests(def.keys, states), allowance).exhausted : []);
-  let wroteFailures = false;
-  for (const key of exhausted) {
-    const s = states.get(key)!;
-    // An API-level failure has no row yet: store the reason. (An unverified S4 answer already has its judgement row, which is final too.)
-    if (outcomeOf(s.last, s.maxAttempt).action === 'retry' && (counts.get(s.last.id) ?? 0) === 0) {
-      await def.store({ key, attempt: s.maxAttempt, rawId: s.last.id, modelVersion: s.last.model_version, message: null, failure: RETRY_ALLOWANCE_EXHAUSTED });
-      wroteFailures = true;
-    }
+  const seed = String(fresh.params?.retry_order_seed ?? RETRY_ORDER_SEED);
+  const exhausted = waiting.length === 0 ? planRetries({ keys: def.keys, states, contentRetry, counts, allowance, seed }).exhausted : [];
+  if (exhausted.length) {
+    await markNotRetried(def, states, counts, exhausted, RETRY_ALLOWANCE_EXHAUSTED);
+    counts = await def.rowCountsByRaw();
   }
-  if (wroteFailures) counts = await def.rowCountsByRaw();
+  const contentLeft = await contentRetrySet(def);
   for (const key of def.keys) {
     const s = states.get(key);
     if (!s) { unresolved++; continue; }
-    if (exhausted.has(key)) continue;                                   // final: failed beyond the allowance
-    const out = outcomeOf(s.last, s.maxAttempt);
-    if (out.action === 'retry') { unresolved++; retriesPending++; continue; }
-    if ((counts.get(s.last.id) ?? 0) === 0) { unresolved++; continue; }
-    if (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS) { unresolved++; retriesPending++; }
+    const w = wantOf(key, s, contentLeft, counts);
+    if (w !== 'none') { unresolved++; retriesPending++; continue; }
+    if ((counts.get(s.last.id) ?? 0) === 0) unresolved++;
   }
-  if (exhausted.size) ctx.log(`  ${run.id}: ${exhausted.size} failed request(s) beyond the retry allowance of ${allowance} were NOT retried and are marked failed (${RETRY_ALLOWANCE_EXHAUSTED}); estimate a separate follow-up run for them: ${[...exhausted].slice(0, 20).join(', ')}${exhausted.size > 20 ? ', ...' : ''}`);
+  if (exhausted.length) ctx.log(`  ${run.id}: ${exhausted.length} failed request(s) beyond the retry allowance of ${allowance} were NOT retried: they are excluded (error ${RETRY_ALLOWANCE_EXHAUSTED}) and counted in the flow; if many are excluded, STOP and report to the owner before anything else: ${exhausted.slice(0, 20).join(', ')}${exhausted.length > 20 ? ', ...' : ''}`);
   const totals = emptyTotals();
   for (const r of refs) if (r.usage) addUsageTotals(totals, def.model, r.usage);
   let status = (await readRunState(ctx.db, run.id)).status;
@@ -612,7 +719,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   } else if (waiting.length === 0) {
     await rtUpdateRun(ctx.db, run.id, { actual_usage: { ...totals, unresolved_requests: unresolved }, actual_cost_usd: totals.costUsd });
   }
-  return { status, stored, rowsWritten, unresolved, retriesPending, allowanceExhausted: [...exhausted], totals, waiting };
+  return { status, stored, rowsWritten, unresolved, retriesPending, allowanceExhausted: exhausted, totals, waiting };
 }
 
 async function fetchResponses(db: Db, ids: readonly number[]): Promise<Map<number, StoredMessage>> {
@@ -629,9 +736,10 @@ async function processResults(ctx: EngineCtx, def: StageDef, run: RunRow, mem: M
   const refs = await fetchRawRefs(ctx.db, run.id);
   const counts = await def.rowCountsByRaw();
   const todo: Array<{ ref: RawRef; key: string; attempt: number }> = [];
+  const billedAt = billedUpTo(refs, run.id);
   for (const r of refs) {
     const p = parseCustomId(r.custom_id, run.id);
-    if (outcomeOf(r, p.attempt).action === 'retry') continue;
+    if (outcomeOf(r, p.attempt, billedAt.get(r.custom_id)).action === 'retry') continue;
     const have = counts.get(r.id) ?? 0;
     if (have > 0) continue;
     todo.push({ ref: r, key: p.key, attempt: p.attempt });
@@ -641,7 +749,7 @@ async function processResults(ctx: EngineCtx, def: StageDef, run: RunRow, mem: M
   const fromDb = need.length ? await fetchResponses(ctx.db, need) : new Map<number, StoredMessage>();
   let written = 0;
   for (const t of todo) {
-    const out = outcomeOf(t.ref, t.attempt);
+    const out = outcomeOf(t.ref, t.attempt, billedAt.get(t.ref.custom_id));
     const message = mem.has(t.ref.custom_id) ? mem.get(t.ref.custom_id)! : (fromDb.get(t.ref.id) ?? null);
     const failure = out.action === 'invalid' ? out.error : message === null || message.content === undefined ? `request_${t.ref.result_type}` : null;
     written += await def.store({ key: t.key, attempt: t.attempt, rawId: t.ref.id, modelVersion: t.ref.model_version, message: failure ? null : message, failure });

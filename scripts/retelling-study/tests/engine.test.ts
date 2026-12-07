@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { OUTPUT_ASSUMPTION, STAGE_SETTINGS } from '../lib/config';
+import { OUTPUT_ASSUMPTION, RETRY_ORDER_SEED, STAGE_SETTINGS } from '../lib/config';
 import {
   collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx, type RunRow,
 } from '../lib/engine';
 import { BudgetRefusal } from '../lib/estimate';
-import { sha256Hex, wordCount } from '../lib/hash';
+import { compareStr, seedRank, sha256Hex, wordCount } from '../lib/hash';
 import { priceFor, requestCostUsd } from '../lib/model';
 import { loadStagePrompt } from '../lib/rt-prompts';
 import { SnapshotHashMismatchError, type SnapshotRow } from '../lib/snapshot';
@@ -387,18 +387,24 @@ describe('retries', () => {
     expect(s.f.tables.rt_raw_responses.map((x) => x.attempt).sort()).toEqual([1, 1, 2]);
     expect(s.f.tables.rt_segments.filter((x) => x.video_id === 'v1').every((x) => x.attempt === 2)).toBe(true);
   });
-  it('a retry beyond the run\'s own cap is refused, and there is no flag that allows it', async () => {
+  it('a retry beyond the run\'s own cap is not sent, there is no flag that allows it, and that request fails with retry_refused_by_cap so the run can still complete', async () => {
     const s = setup();
     // every response bills 10 million input tokens (the estimate assumed 5,000): the cap is spent by the first batch
     const client = new FakeAnthropic((id) => (id.includes('_v1_') ? { type: 'succeeded', message: msg('{', 'max_tokens', { output_tokens: 16000, input_tokens: 10_000_000 }) } : { type: 'succeeded', message: msg(goodAnswer) }));
     const cap = 5;
     const e = await estimated(s, client, 'rt-s2-q2', cap);
     await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q2'))!, { budgetUsd: cap });
-    await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q2'))!, { noWait: false });
+    const r1 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q2'))!, { noWait: false });
+    expect(r1).toMatchObject({ status: 'collecting', retriesPending: 1 });
     const run = (await fetchRun(s.f.db, 'rt-s2-q2'))!;
-    await expect(submitRun(e.ctx, e.def, run, { budgetUsd: cap })).rejects.toThrow(/retry budget exceeded: .* > the run's cap \$5\.00\. Retries never go beyond the cap/);
+    // the retry does not fit the cap: not sent, marked, nothing to submit
+    expect(await submitRun(e.ctx, e.def, run, { budgetUsd: cap, confirmRetries: true } as never)).toEqual({ batches: 0, requests: 0, retries: 0 });
     expect(client.created).toHaveLength(1);
-    await expect(submitRun(e.ctx, e.def, run, { budgetUsd: cap, confirmRetries: true } as never)).rejects.toThrow(BudgetRefusal);
+    expect(s.logs.join('\n')).toMatch(/1 retry\(ies\) refused by the cap .* fail with retry_refused_by_cap/);
+    expect(s.f.tables.rt_segments.filter((x) => x.video_id === 'v1')).toMatchObject([{ valid: false, error: 'retry_refused_by_cap', attempt: 1 }]);
+    // resume now completes the run (it is never stuck), and sending again does nothing
+    const r2 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q2'))!, { noWait: false });
+    expect(r2).toMatchObject({ status: 'completed', unresolved: 0, retriesPending: 0 });
     expect(client.created).toHaveLength(1);
   });
   it('N2: a response truncated when it already had the 64,000-token output cap is not retried: it fails with a clear reason and the run completes', async () => {
@@ -422,20 +428,80 @@ describe('retries', () => {
     expect(e.outcome.est.retryAllowanceRequests).toBe(10);
     await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { budgetUsd: cap });
     const r1 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { noWait: false });
-    expect(r1).toMatchObject({ status: 'collecting', retriesPending: 10, unresolved: 10, allowanceExhausted: ['v10'] });
-    expect(s.f.tables.rt_segments.filter((x) => x.video_id === 'v10')).toMatchObject([{ valid: false, error: 'retry_allowance_exhausted', attempt: 1 }]);
-    expect(s.logs.join('\n')).toMatch(/1 failed request\(s\) beyond the retry allowance of 10 were NOT retried.*retry_allowance_exhausted.*v10/);
+    // the order in which first failures get the allowance is seeded (recorded in params), not key order: the last-ranked of the 11 is left out
+    const failing = Array.from({ length: 11 }, (_, i) => `v${i}`).sort((x, y) => compareStr(seedRank(RETRY_ORDER_SEED, x), seedRank(RETRY_ORDER_SEED, y)));
+    const left = failing[10];
+    expect((await fetchRun(s.f.db, 'rt-s2-q5'))!.estimate).toMatchObject({ retry_order_seed: RETRY_ORDER_SEED });
+    expect(r1).toMatchObject({ status: 'collecting', retriesPending: 10, unresolved: 10, allowanceExhausted: [left] });
+    expect(s.f.tables.rt_segments.filter((x) => x.video_id === left)).toMatchObject([{ valid: false, error: 'retry_allowance_exhausted', attempt: 1 }]);
+    expect(s.logs.join('\n')).toMatch(new RegExp(`1 failed request\\(s\\) beyond the retry allowance of 10 were NOT retried: they are excluded \\(error retry_allowance_exhausted\\).*STOP and report to the owner.*${left}`));
+    expect(s.logs.join('\n')).not.toMatch(/follow-up/);
     const sent = await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { budgetUsd: cap });
     expect(sent).toEqual({ batches: 1, requests: 10, retries: 10 });
-    expect(client.created[1].requests.map((q) => parseCustomId(q.custom_id, 'rt-s2-q5').key).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `v${i}`).sort());
+    expect(client.created[1].requests.map((q) => parseCustomId(q.custom_id, 'rt-s2-q5').key).sort()).toEqual(failing.slice(0, 10).sort());
     const r2 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { noWait: false });
-    expect(r2).toMatchObject({ status: 'completed', unresolved: 0, retriesPending: 0, allowanceExhausted: ['v10'] });
-    expect(s.f.tables.rt_raw_responses.filter((r) => String(r.custom_id).includes('_v10_'))).toHaveLength(1);       // never asked again
+    expect(r2).toMatchObject({ status: 'completed', unresolved: 0, retriesPending: 0 });
+    expect(s.f.tables.rt_raw_responses.filter((r) => String(r.custom_id).includes(`_${left}_`))).toHaveLength(1);       // never asked again
     // submitting again sends nothing more and writes nothing new
     const n = nonSelectOps(s.f).length;
     await expect(submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { budgetUsd: cap })).rejects.toThrow(/status "completed"/);
     expect(nonSelectOps(s.f)).toHaveLength(n);
     expect(client.created).toHaveLength(2);
+  });
+  it('unbilled attempts (expired) do not use the retry allowance: all 11 of 100 are retried, none marked retry_allowance_exhausted', async () => {
+    const texts = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`v${i}`, TEXT]));
+    const s = setup({ texts });
+    const client = new FakeAnthropic((id) => (/_v(\d|10)_s2_1$/.test(id) ? { type: 'expired' } as Result : { type: 'succeeded', message: msg(goodAnswer) }));
+    const cap = 30;
+    const e = await estimated(s, client, 'rt-s2-u1', cap);
+    expect(e.outcome.est.retryAllowanceRequests).toBe(10);
+    await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u1'))!, { budgetUsd: cap });
+    const r1 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u1'))!, { noWait: false });
+    expect(r1).toMatchObject({ status: 'collecting', retriesPending: 11, unresolved: 11, allowanceExhausted: [] });
+    expect(await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u1'))!, { budgetUsd: cap })).toEqual({ batches: 1, requests: 11, retries: 11 });
+    const r2 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u1'))!, { noWait: false });
+    expect(r2).toMatchObject({ status: 'completed', unresolved: 0, allowanceExhausted: [] });
+    expect(s.f.tables.rt_segments.some((x) => x.error === 'retry_allowance_exhausted')).toBe(false);
+    expect(s.logs.join('\n')).not.toMatch(/NOT retried/);
+  });
+  it('an unbilled failure is retried up to 5 attempts in all, then fails as unbilled_attempts_exhausted (never as retry_allowance_exhausted), and the run completes', async () => {
+    const s = setup();
+    const client = new FakeAnthropic((id) => (id.includes('_v1_') ? { type: 'expired' } as Result : { type: 'succeeded', message: msg(goodAnswer) }));
+    const cap = 5;
+    const e = await estimated(s, client, 'rt-s2-u2', cap);
+    await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u2'))!, { budgetUsd: cap });
+    let last: Awaited<ReturnType<typeof collectRun>> | undefined;
+    for (let i = 0; i < 5; i++) {
+      last = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u2'))!, { noWait: false });
+      if (last.status === 'completed') break;
+      expect(last).toMatchObject({ unresolved: 1, retriesPending: 1 });
+      await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u2'))!, { budgetUsd: cap });
+    }
+    expect(last).toMatchObject({ status: 'completed', unresolved: 0, retriesPending: 0, allowanceExhausted: [] });
+    expect(s.f.tables.rt_raw_responses.filter((r) => String(r.custom_id).includes('_v1_')).map((r) => r.attempt).sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(s.f.tables.rt_segments.filter((x) => x.video_id === 'v1')).toMatchObject([{ valid: false, error: 'unbilled_attempts_exhausted', attempt: 5 }]);
+    expect(client.created).toHaveLength(5);
+    // nothing more is sent once it is final
+    await expect(submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u2'))!, { budgetUsd: cap })).rejects.toThrow(/status "completed"/);
+  });
+  it('an unbilled failure followed by a truncation: the truncation is the first billed failure and does use the allowance, with max_tokens raised once', async () => {
+    const s = setup();
+    const client = new FakeAnthropic((id) => {
+      if (id.endsWith('_v1_s2_1')) return { type: 'expired' } as Result;
+      if (id.endsWith('_v1_s2_2')) return { type: 'succeeded', message: msg('{"narrated_reading":', 'max_tokens', { output_tokens: 16000 }) };
+      return { type: 'succeeded', message: msg(goodAnswer) };
+    });
+    const cap = 8;
+    const e = await estimated(s, client, 'rt-s2-u3', cap, 8000);
+    await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u3'))!, { budgetUsd: cap });
+    await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u3'))!, { noWait: false });
+    await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u3'))!, { budgetUsd: cap });
+    expect(client.created[1].requests[0].params.max_tokens).toBe(8000);                         // the expiry cost nothing and raised nothing
+    await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u3'))!, { noWait: false });
+    await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u3'))!, { budgetUsd: cap });
+    expect(client.created[2].requests[0].params.max_tokens).toBe(16_000);
+    expect(parseCustomId(client.created[2].requests[0].custom_id, 'rt-s2-u3')).toMatchObject({ key: 'v1', attempt: 3 });
+    expect(await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-u3'))!, { noWait: false })).toMatchObject({ status: 'completed', unresolved: 0 });
   });
   it('an answer the stage marks retryable (retryableAnswers) is asked again within the attempts and the cap, then left as it is', async () => {
     const s = setup();

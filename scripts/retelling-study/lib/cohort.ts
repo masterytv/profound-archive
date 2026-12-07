@@ -214,7 +214,18 @@ export function pairsFor(mode: StudyMode, tellings: ReadonlyArray<{ video_id: st
 
 // ---- S2 exclusions ---------------------------------------------------------------------------------------------
 
-export type ExclusionReason = 'narrated_reading' | 'target_not_confident' | 'segmentation_failed' | 'no_nde_segment' | 'nde_quote_unverified' | 'details_failed';
+export type ExclusionReason =
+  | 'narrated_reading' | 'target_not_confident' | 'segmentation_failed' | 'no_nde_segment' | 'nde_quote_unverified' | 'details_failed'
+  /** Failed and not retried because the run's retry allowance was used (own flow line, not a model failure). */
+  | 'not_retried_allowance'
+  /** Failed and not retried because the budget gate refused the retry (billed input above the counted input). */
+  | 'not_retried_cap';
+
+/** Flow-line labels of the exclusion reasons that are not self-explanatory from their name. */
+export const EXCLUSION_LABELS: Partial<Record<ExclusionReason, string>> = {
+  not_retried_allowance: 'not retried: retry allowance used',
+  not_retried_cap: 'not retried: retry refused by the cap',
+};
 
 export interface ExclusionResult {
   people: StudyPerson[];
@@ -231,7 +242,7 @@ export interface ExclusionResult {
  * reason it left (the first reason found). Videos not in `excludedBy` stay.
  */
 export function applyExclusions(people: ReadonlyArray<StudyPerson>, excludedBy: ReadonlyMap<string, ExclusionReason>): ExclusionResult {
-  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [] };
+  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [], not_retried_allowance: [], not_retried_cap: [] };
   const kept: StudyPerson[] = [];
   const dropped: string[] = [];
   let tellingsIn = 0;
@@ -250,7 +261,7 @@ export function applyExclusions(people: ReadonlyArray<StudyPerson>, excludedBy: 
 /** One printable line per exclusion step (the S2 narrated-reading step is its own line, as required). */
 export function exclusionFlowLines(r: ExclusionResult): string[] {
   const lines = [`tellings in: ${r.tellingsIn}`];
-  for (const k of Object.keys(r.excluded) as ExclusionReason[]) lines.push(`  excluded, ${k.replace(/_/g, ' ')}: ${r.excluded[k].length}`);
+  for (const k of Object.keys(r.excluded) as ExclusionReason[]) lines.push(`  excluded, ${EXCLUSION_LABELS[k] ?? k.replace(/_/g, ' ')}: ${r.excluded[k].length}`);
   lines.push(`  people left with fewer than 2 tellings (dropped, their remaining tellings leave too): ${r.droppedPeople.length}`);
   lines.push(`tellings out: ${r.tellingsOut}`);
   return lines;

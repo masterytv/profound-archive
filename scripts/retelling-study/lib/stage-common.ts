@@ -1,7 +1,7 @@
 /**
  * Helpers shared by the S2, S3 and S4 stage modules.
  */
-import { MODE_TAG, PROMPT_VERSION, STAGE_SETTINGS, STUDY_DATE_TAG, type PaidStage, type StudyMode } from './config';
+import { MODE_TAG, PROMPT_VERSION, RETRY_ORDER_SEED, STAGE_SETTINGS, STUDY_DATE_TAG, type PaidStage, type StudyMode } from './config';
 import { sha256Hex } from './hash';
 import { loadStagePrompt, type StagePrompt } from './rt-prompts';
 import { requireEnv, type Env } from './env';
@@ -80,6 +80,7 @@ export function stageParams(i: StageParamsInput): Record<string, unknown> {
     s1_run_id: i.s1RunId,
     plan: i.plan,
     plan_sha256: planSha256(i.plan),
+    retry_order_seed: RETRY_ORDER_SEED,
     ...(i.extra ?? {}),
   };
 }

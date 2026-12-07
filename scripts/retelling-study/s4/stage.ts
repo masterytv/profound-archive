@@ -1,7 +1,7 @@
 /**
  * S4 stage definition: plan (the pairs of tellings), request building, response storage (PROTOCOL sections 5 to 7).
  */
-import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, STAGE_SETTINGS, type StudyMode } from '../lib/config';
+import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, type StudyMode } from '../lib/config';
 import { groupByRun, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, customIdFor, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -50,9 +50,10 @@ export interface StoredDetail {
   quote: string | null;
   quote_verified: boolean;
   valid: boolean;
+  error?: string | null;
 }
 
-const DETAIL_COLUMNS = 'id, video_id, attempt, row_kind, telling_code, seq, segment_id, segment_type, origin, detail_text, quote, quote_verified, valid';
+const DETAIL_COLUMNS = 'id, video_id, attempt, row_kind, telling_code, seq, segment_id, segment_type, origin, detail_text, quote, quote_verified, valid, error';
 
 export async function readS3Details(db: Db, s3RunId: string, videoIds: readonly string[]): Promise<Map<string, StoredDetail[]>> {
   const out = new Map<string, StoredDetail[]>();
@@ -106,6 +107,16 @@ export function alignableOf(rows: ReadonlyArray<StoredDetail>, eventOfSegment: R
 export function alignUserMessage(textA: string, textB: string, listA: ReadonlyArray<AlignDetail>, listB: ReadonlyArray<AlignDetail>): string {
   const json = (l: ReadonlyArray<AlignDetail>) => '[\n' + l.map((d) => '  ' + JSON.stringify({ id: d.label, event: d.event, origin: d.origin, text: d.text, quote: d.quote })).join(',\n') + '\n]';
   return `Telling A, transcript:\n\n${textA}\n\nTelling B, transcript:\n\n${textB}\n\nDetails of telling A (JSON):\n${json(listA)}\n\nDetails of telling B (JSON):\n${json(listB)}`;
+}
+
+/** 'not_retried_allowance' / 'not_retried_cap' when the final attempt of a telling's S3 request failed without being retried; else null. */
+export function notRetriedReason(rows: ReadonlyArray<Pick<StoredDetail, 'attempt' | 'error'>>): ExclusionReason | null {
+  if (rows.length === 0) return null;
+  const top = Math.max(...rows.map((r) => r.attempt));
+  const cur = rows.filter((r) => r.attempt === top);
+  if (cur.some((r) => r.error === 'retry_allowance_exhausted')) return 'not_retried_allowance';
+  if (cur.some((r) => r.error === 'retry_refused_by_cap')) return 'not_retried_cap';
+  return null;
 }
 
 export const pairKey = (a: string, b: string) => `${a}_${b}`;
@@ -230,10 +241,26 @@ export function makeS4Stage(i: S4StageInput): StageDef {
     },
     rowCountsByRaw: () => rowCountsByRaw(i.db, 'rt_alignments', i.runId),
     async retryableAnswers() {
-      const rows = await selectAllKeyset<{ id: number; video_id_a: string; video_id_b: string; attempt: number }>(
-        i.db, 'rt_alignments', 'id, video_id_a, video_id_b, attempt', 'id', (q) => q.eq('run_id', i.runId).eq('error', SAME_EVENT_UNVERIFIED),
+      // unverified-evidence answers, minus those already marked "not retried" (allowance used / refused by the cap): those are final
+      const rows = await selectAllKeyset<{ id: number; video_id_a: string; video_id_b: string; attempt: number; error: string }>(
+        i.db, 'rt_alignments', 'id, video_id_a, video_id_b, attempt, error', 'id',
+        (q) => q.eq('run_id', i.runId).in('error', [SAME_EVENT_UNVERIFIED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP]),
       );
-      return rows.map((r) => ({ key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt }));
+      const id = (r: { video_id_a: string; video_id_b: string; attempt: number }) => `${pairKey(r.video_id_a, r.video_id_b)}|${r.attempt}`;
+      const final = new Set(rows.filter((r) => r.error !== SAME_EVENT_UNVERIFIED).map(id));
+      return rows.filter((r) => r.error === SAME_EVENT_UNVERIFIED && !final.has(id(r))).map((r) => ({ key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt }));
+    },
+    async markNotRetried(input) {
+      const p = pairs.get(input.key);
+      if (!p) throw new Error(`unknown pair ${input.key}`);
+      const { count, error } = await i.db.from('rt_alignments').select('id', { count: 'exact', head: true }).eq('run_id', i.runId).eq('raw_response_id', input.rawId).eq('error', input.reason);
+      if (error) throw new Error(`read rt_alignments failed: ${error.message}`);
+      if ((count ?? 0) > 0) return;
+      const c = {
+        run_id: i.runId, snapshot_run_id: i.snapshotRunId, pair_id: p.pair_id, person_code: p.person_code, pair_kind: p.kind,
+        video_id_a: p.a, video_id_b: p.b, attempt: input.attempt, raw_response_id: input.rawId, model: i.model, model_version: input.modelVersion, prompt_hash: i.prompt.sha256,
+      };
+      await rtInsert(i.db, 'rt_alignments', alignmentRows(c, { kind: 'failed', error: input.reason }, role), { validateRefs: false, chunkSize: 100_000 });
     },
     ...(i.finalize ? { finalize: i.finalize } : {}),
   };
@@ -277,7 +304,11 @@ export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planne
   const details = await readS3DetailsFor(ctx.db, { s3_run_id: s3.id, reuse: s3Plan.reuse }, all);
   const excludedBy = new Map<string, ExclusionReason>();
   const noEvents = new Map<number, string | null>();
-  for (const v of all) if (alignableOf(details.get(v) ?? [], noEvents).length === 0) excludedBy.set(v, 'details_failed');
+  for (const v of all) {
+    const rows = details.get(v) ?? [];
+    if (alignableOf(rows, noEvents).length > 0) continue;
+    excludedBy.set(v, notRetriedReason(rows) ?? 'details_failed');
+  }
   const ex = applyExclusions(s3Plan.people, excludedBy);
   const rows = await readSnapshot(ctx.db, snapshotRunId);
   const byId = snapshotMap(rows);

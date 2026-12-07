@@ -113,10 +113,21 @@ export const RT_MAX_ATTEMPTS = 3;
  * Retry allowance of a run: at most this share of its requests (rounded UP, so a small run may retry one request) may be
  * retried (up to RT_MAX_ATTEMPTS - 1 = 2 retries each). The worst case a run must fit its cap with is: every first attempt at
  * its max_tokens + this allowance of retries, each costed at its doubled max_tokens (never above MAX_TOKENS_CAP). Failures
- * beyond the allowance are not retried: they fail with `retry_allowance_exhausted` (follow up with a separate estimate).
+ * beyond the allowance are not retried: they fail with `retry_allowance_exhausted` (excluded and counted in the flow; if many are excluded, stop and report to the owner).
  */
 export const RETRY_SHARE_MAX = 0.1;
 export const RETRY_ALLOWANCE_EXHAUSTED = 'retry_allowance_exhausted';
+/** A retry the budget gate refused (billed input came in above the counted input): the request fails with this reason and the run can still complete. */
+export const RETRY_REFUSED_BY_CAP = 'retry_refused_by_cap';
+/**
+ * Attempts that are NOT billed (expired, canceled, errored without usage) do not use the retry allowance and are retried freely, up to
+ * this many attempts in all for one request (a guard against loops); then the request fails with UNBILLED_ATTEMPTS_EXHAUSTED.
+ * Billed attempts stay at RT_MAX_ATTEMPTS (3) per request, so the cost bound is unchanged.
+ */
+export const RT_MAX_UNBILLED_ATTEMPTS = 5;
+export const UNBILLED_ATTEMPTS_EXHAUSTED = 'unbilled_attempts_exhausted';
+/** Recorded seed (rt_runs.params.retry_order_seed) of the order in which first failures get the retry allowance. */
+export const RETRY_ORDER_SEED = 'rt-retry-order-v1';
 
 /**
  * "One submit at a time" (README): a submit is refused while ANOTHER run holds an unresolved pending marker younger than

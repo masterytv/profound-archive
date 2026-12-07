@@ -18,7 +18,7 @@ import { runStage, type CliDeps } from '../lib/stage-cli';
 import { stageParams } from '../lib/stage-common';
 import { makeS2Stage } from '../s2/stage';
 import { planS3, s3FromRun } from '../s3/stage';
-import { planS4, planS4Recall, s4FromRun } from '../s4/stage';
+import { notRetriedReason, planS4, planS4Recall, s4FromRun } from '../s4/stage';
 import { readSameEventFlow } from '../s4/flow';
 import { assignmentSwapped } from '../s4/logic';
 import { fakeDb, world, type Row } from './fakes';
@@ -287,6 +287,57 @@ describe('S2 -> S3 -> S4', () => {
     const bad = al.filter((r) => r.error === 'quote_b_not_found' || r.error === 'quote_a_not_found');
     expect(bad.every((r) => (r.error === 'quote_b_not_found' ? r.quote_a_verified === true && r.quote_b_verified === false && r.quote_b_norm_offset === null : r.quote_b_verified === true && r.quote_a_verified === false && r.quote_a_norm_offset === null))).toBe(true);
     if (process.env.RT_DUMP_FAKE_DB) writeFileSync(process.env.RT_DUMP_FAKE_DB.replace(/(\.json)?$/, '-flawed.json'), JSON.stringify(f.tables));
+  });
+
+  it('requests not retried (allowance used, refused by the cap) have their own exclusion reason in S3 -> S4 and their own markers in S4', async () => {
+    const w = build();
+    const { f, ctx, client, snap } = w;
+    const cap = 5;
+    const cycle = async (def: ReturnType<typeof makeS2Stage>, params: Record<string, unknown>) => {
+      const out = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
+      await recordEstimate(ctx, { def, scope: 'pilot', snapshotRunId: SNAP, params, outcome: out, budgetUsd: cap, script: 't', gitSha: null });
+      await submitRun(ctx, def, (await fetchRun(f.db, def.runId))!, { budgetUsd: cap });
+      return (await collectRun(ctx, def, (await fetchRun(f.db, def.runId))!, { noWait: false })).status;
+    };
+    const prompt2 = loadStagePrompt('segment');
+    const def2 = makeS2Stage({ db: f.db, runId: 'rt-s2-pilot-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: 8000, prompt: prompt2, snapshotRunId: SNAP, snapshotRows: snap, plan: { people } });
+    expect(await cycle(def2, stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: 8000, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: { people }, extra: { pilot_sample_sha256: PSHA } }))).toBe('completed');
+    const p3 = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    expect(await cycle(p3.def as never, p3.params)).toBe('completed');
+    // c1's S3 request failed beyond the retry allowance (what collect stores), c2's was refused by the cap
+    const turn = (video: string, error: string) => {
+      const keep = f.tables.rt_details.filter((r) => !(r.run_id === p3.def.runId && r.video_id === video && r.telling_code !== 'SET_PIECE'));
+      const model = f.tables.rt_details.find((r) => r.run_id === p3.def.runId && r.video_id === video && r.row_kind === 'detail')!;
+      f.tables.rt_details.length = 0;
+      f.tables.rt_details.push(...keep, { ...model, id: 99000 + Number(video.slice(1)), seq: 0, segment_id: null, segment_type: null, origin: null, detail_text: null, quote: null, quote_verified: false, quote_norm_offset: null, valid: false, error });
+    };
+    turn('c1', 'retry_allowance_exhausted');
+    turn('c2', 'retry_refused_by_cap');
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    const ex = (p4.params.exclusions as { excluded_video_ids: Record<string, string[]> }).excluded_video_ids;
+    expect(ex.not_retried_allowance).toEqual(['c1']);
+    expect(ex.not_retried_cap).toEqual(['c2']);
+    expect(ex.details_failed).toEqual([]);                                        // not mixed with a model failure
+    expect(p4.notes.join('\n')).toMatch(/excluded, not retried: retry allowance used: 1/);
+    expect(p4.notes.join('\n')).toMatch(/excluded, not retried: retry refused by the cap: 1/);
+    expect(notRetriedReason([{ attempt: 1, error: 'quote_not_found' }])).toBeNull();
+    expect(notRetriedReason([{ attempt: 1, error: 'retry_allowance_exhausted' }, { attempt: 2, error: null }])).toBeNull();      // only the final attempt counts
+
+    // S4: a "not retried" marker for an already stored (unverified) answer is written once and takes the answer off the retry list
+    expect(await cycle(p4.def as never, p4.params)).toBe('completed');
+    const runId = p4.def.runId;
+    const key = p4.def.keys[0];
+    const judgement = f.tables.rt_alignments.find((r) => r.run_id === runId && r.error === 'same_event_yes')!;
+    judgement.error = 'same_event_evidence_unverified';                                          // pretend the answer's evidence did not verify
+    expect(await p4.def.retryableAnswers!()).toEqual([{ key, attempt: 1 }]);
+    const input = { key, attempt: 1, rawId: Number(judgement.raw_response_id), modelVersion: null, reason: 'retry_refused_by_cap' };
+    await p4.def.markNotRetried!(input);
+    await p4.def.markNotRetried!(input);                                                           // idempotent
+    expect(f.tables.rt_alignments.filter((r) => r.run_id === runId && r.error === 'retry_refused_by_cap')).toHaveLength(1);
+    expect(await p4.def.retryableAnswers!()).toEqual([]);                                          // final: no longer retryable
+    const pairs = (p4.params.plan as { pairs: Array<{ pair_id: string; person_code: string }> }).pairs;
+    const flow = await readSameEventFlow(f.db, runId, pairs);
+    expect(flow.pairs).toMatchObject({ total: 1, not_retried_cap: 1, unverified: 0, yes: 0, no_answer: 0, aligned: 0 });
   });
 
   it('S3 refuses to plan from an S2 run that has not completed, or from a different mode', async () => {

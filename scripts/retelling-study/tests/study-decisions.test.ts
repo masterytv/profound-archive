@@ -77,7 +77,7 @@ describe('same-event flow', () => {
   const unverified = [{ pair_id: 'P5:j:k', person_code: 'P5' }];
   it('counts yes / no / unclear / no answer, excluded pairs, and people left without an aligned pair', () => {
     const f = sameEventFlow(pairs, rows);
-    expect(f.pairs).toEqual({ total: 5, yes: 2, no: 1, unclear: 1, unverified: 0, no_answer: 1, aligned: 1 });
+    expect(f.pairs).toEqual({ total: 5, yes: 2, no: 1, unclear: 1, unverified: 0, not_retried_allowance: 0, not_retried_cap: 0, no_answer: 1, aligned: 1 });
     expect(f.alignedPairIds).toEqual(['P1:a:b']);
     expect(f.people).toEqual({ total: 4, withAlignedPair: 1, dropped: 3 });
     expect(f.droppedPeople).toEqual(['P2', 'P3', 'P4']);
@@ -85,23 +85,38 @@ describe('same-event flow', () => {
   });
   it('S3: a verdict whose evidence stayed unverified after all attempts is its own flow line: excluded, counted as neither yes, no nor unclear', () => {
     const f = sameEventFlow([...pairs, ...unverified], [...rows, row('P5:j:k', 'same_event_evidence_unverified', false, 1), row('P5:j:k', 'same_event_evidence_unverified', false, 2), row('P5:j:k', 'same_event_evidence_unverified', false, 3)]);
-    expect(f.pairs).toEqual({ total: 6, yes: 2, no: 1, unclear: 1, unverified: 1, no_answer: 1, aligned: 1 });
+    expect(f.pairs).toEqual({ total: 6, yes: 2, no: 1, unclear: 1, unverified: 1, not_retried_allowance: 0, not_retried_cap: 0, no_answer: 1, aligned: 1 });
+    expect(f.unverifiedAttempts).toEqual({ 3: 1 });
     expect(f.alignedPairIds).toEqual(['P1:a:b']);
     expect(f.droppedPeople).toEqual(['P2', 'P3', 'P4', 'P5']);
     const text = sameEventFlowLines(f).join('\n');
     expect(text).toMatch(/same event yes 2 \(aligned 1\), no 1, unclear 1, no usable answer 1/);
-    expect(text).toMatch(/same-event evidence unverified: 1 pairs/);
+    expect(text).toMatch(/same-event evidence unverified: 1 pairs.*unverified after 3 attempts: 1/);
     expect(judgementOf('same_event_evidence_unverified')).toBe('unverified');
+  });
+  it('own flow lines for requests that were NOT retried: allowance used / refused by the cap (not no_answer, not unverified)', () => {
+    const rs = [{ pair_id: 'P6:l:m', person_code: 'P6' }, { pair_id: 'P7:n:o', person_code: 'P7' }, { pair_id: 'P8:p:q', person_code: 'P8' }, { pair_id: 'P9:r:s', person_code: 'P9' }];
+    const f = sameEventFlow(rs, [
+      row('P6:l:m', 'retry_allowance_exhausted', false, 1),                                        // API-level failure, allowance used: a failed row
+      row('P7:n:o', 'same_event_evidence_unverified', false, 1), row('P7:n:o', 'retry_refused_by_cap', false, 1),   // an unverified answer, then the marker (final, wins)
+      row('P8:p:q', 'same_event_evidence_unverified', false, 1), row('P8:p:q', 'same_event_evidence_unverified', false, 2),
+    ]);
+    expect(f.pairs).toMatchObject({ total: 4, not_retried_allowance: 1, not_retried_cap: 1, unverified: 1, no_answer: 1, yes: 0, aligned: 0 });
+    expect(f.unverifiedAttempts).toEqual({ 2: 1 });
+    expect(judgementOf('retry_allowance_exhausted')).toBe('not_retried_allowance');
+    const text = sameEventFlowLines(f).join('\n');
+    expect(text).toMatch(/not retried: retry allowance used: 1 pairs; not retried: retry refused by the cap: 1 pairs/);
+    expect(text).toMatch(/unverified after 2 attempts: 1/);
   });
   it('S3: an unverified first attempt followed by a verified second one counts as the second (only the highest attempt counts)', () => {
     const st = pairStates(unverified, [row('P5:j:k', 'same_event_evidence_unverified', false, 1), row('P5:j:k', 'same_event_yes', false, 2), row('P5:j:k', null, true, 2)]);
-    expect(st.get('P5:j:k')).toEqual({ person_code: 'P5', verdict: 'yes', validRows: 1 });
+    expect(st.get('P5:j:k')).toEqual({ person_code: 'P5', verdict: 'yes', validRows: 1, attempts: 2 });
     const last = pairStates(unverified, [row('P5:j:k', 'same_event_yes', false, 1), row('P5:j:k', 'same_event_evidence_unverified', false, 2)]);
     expect(last.get('P5:j:k')!.verdict).toBe('unverified');
   });
   it('only the highest attempt of a pair counts', () => {
     const st = pairStates([pairs[0]], [row('P1:a:b', 'same_event_no', false, 1), row('P1:a:b', 'same_event_yes', false, 2), row('P1:a:b', null, true, 2)]);
-    expect(st.get('P1:a:b')).toEqual({ person_code: 'P1', verdict: 'yes', validRows: 1 });
+    expect(st.get('P1:a:b')).toEqual({ person_code: 'P1', verdict: 'yes', validRows: 1, attempts: 2 });
   });
   it('a person with one aligned pair stays even when their other pairs are judged no', () => {
     const f = sameEventFlow(pairs.slice(0, 2), [row('P1:a:b', 'same_event_yes'), row('P1:a:b', null, true), row('P1:b:c', 'same_event_no')]);

@@ -206,6 +206,6 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry)`);
   log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
   if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
-  if (res.allowanceExhausted.length > 0) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (error retry_allowance_exhausted); estimate a separate follow-up run for them`);
+  if (res.allowanceExhausted.length > 0) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (error retry_allowance_exhausted): they are excluded and counted in the flow. If many are excluded, STOP and report to the owner before anything else`);
   if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap; there is no flag to go beyond it)`);
 }
