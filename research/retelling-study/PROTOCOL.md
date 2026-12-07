@@ -1,0 +1,351 @@
+# Retelling Study: protocol
+
+Version 0.1, drafted 2026-12-07. This file changes freely until the owner approves it. After that it
+is frozen together with `PREREGISTRATION.md` (§12), and any later change is logged in §13 with the
+reason.
+
+---
+
+## 1. The question
+
+Some experiencers in the archive have told their NDE several times, to different interviewers, in
+tellings from about 10 minutes to over an hour, sometimes across ten years or more. When the same
+person tells it again:
+
+1. **What stays the same, and what changes?** Details are repeated, reworded, dropped, added or
+   contradicted.
+2. **Is the NDE part of the story more or less stable than the ordinary part?** The ordinary part
+   is the medical backstory in the same tellings.
+3. **What predicts the changes?** Telling length, years between tellings, interviewer questions,
+   and how practised the teller is.
+4. **How does the meaning change?** Interpretation, certainty and vocabulary, coded separately
+   from the details of the experience.
+
+This is a descriptive study of how experiencers remember and retell. It is not a test of whether
+the experiences were real.
+
+## 2. What the study can and cannot claim
+
+Every write-up (book chapter, web page, results report) keeps these limits.
+
+**It can claim:**
+- How much of each kind of change occurs, with counts and 95% intervals, and how accurate the AI
+  coding was against hand checks.
+- Whether NDE details are more, equally or less stable than backstory details from the same people
+  in the same interviews.
+- How the changes relate to telling length, time between tellings, questioning and rehearsal.
+- How these patterns compare with published memory research. The research says all true memories
+  change when retold; newly added details are normal; outright contradictions are the clearest
+  warning sign of inaccurate recall, but still a weak one (Brewer et al. 1999; Stanley & Benjamin
+  2016); and confidence and vividness don't prove accuracy (Talarico & Rubin 2003).
+
+**It cannot claim:**
+- That stability proves the experience was real or accurate. Rehearsed accounts, mistaken
+  memories and invented stories can all be stable.
+- That change proves invention.
+- Anything about one named person's honesty. No per-person score is published (§11).
+- That the sample stands for all NDErs. People interviewed more than once are a self-selected
+  group of practised public tellers, often with books or speaking careers. The study measures
+  this, and the write-up says so.
+- That it is peer-reviewed. It is hand-checked and fully published, which is a different claim.
+
+Even before the first recorded telling, the story may already have changed (Greyson 2007's own
+caveat). The study can only describe change from the first telling it has.
+
+## 3. The frozen snapshot
+
+The database grows every day, so the study runs on a fixed snapshot.
+
+- **Cutoff.** `CUTOFF_TS` is a single UTC timestamp, chosen by the owner. **Recommendation:** use
+  the same cutoff as the next tally re-run with the new questions, so every number in the book
+  comes from one snapshot.
+- **Eligible videos.**
+  - `nde_vids.created_at < CUTOFF_TS` (ingested before the cutoff);
+  - `nde_analysis.experience_type = 'nde'`;
+  - the video has a transcript.
+- **What is frozen** (stored once, then never changed):
+  1. the video list;
+  2. for each video: the person key from `bt_effective_person_map` at the cutoff;
+  3. which transcript column was used (punctuated, then cleaned, then raw, the tally pipeline's
+     order);
+  4. a SHA-256 hash of that exact transcript text;
+  5. the upload date, word count, title, channel and description.
+- **Where it is stored:**
+  - in a new append-only table `rt_snapshot` (see §10 on the migration);
+  - as a public manifest, `results/snapshot-manifest.csv`, holding the video ID, a pseudonymous
+    person code, the transcript hash, word count and upload date. Anyone can check that a later
+    re-run used the same inputs.
+- Later ingestion, transcript re-processing and person-matching changes don't affect the study.
+  If a hash no longer matches, the code stops.
+
+## 4. Data preparation (code only, no AI spend)
+
+1. **Person grouping.** Use the frozen person keys. Anonymous speakers (`anon:<video>`) are one
+   video each, so they are never in the cohort.
+2. **Duplicate recordings.** The same interview is sometimes posted on several channels. Two
+   videos of one person count as the same recording if their transcripts share at least 50% of
+   their 8-word sequences (Jaccard similarity on word 8-grams). This threshold is checked by hand
+   on 30 borderline pairs before freezing. Only the earliest upload is kept, and each removal is
+   logged.
+3. **Language.** The primary analysis is English only. A stop-word-ratio check flags non-English
+   transcripts. Flagged ones are listed and excluded, not translated.
+4. **Length.** The unit is the experiencer's word count, measured after stage S2 separates the
+   speakers. Recorded video duration exists for only about a quarter of videos. A fixed
+   words-per-minute rate misplaces about 12% of videos at 15- or 60-minute cutoffs (checked
+   2026-12-07 on 1,591 videos with a real duration: median 158 words a minute, middle 80% between
+   130 and 189). So length is analysed as a continuous word count, not as "short" or "long"
+   categories.
+5. **Dates.** Upload date is an upper bound on when the interview was recorded. Stage S1 looks for
+   a stated recording date or year in the title, description and opening minutes. Each telling
+   gets a date and a confidence (stated, inferred, or upload only). Time analyses are also run on
+   tellings with a stated date only.
+6. **Teller profile.** For each person, record their total number of tellings in the snapshot, and
+   whether a book or speaking career is mentioned (from `experiencer_profiles` and the
+   descriptions). This is the rehearsal measure.
+
+## 5. Cohort
+
+- **Eligible.** A person with **at least two distinct tellings of the same NDE event** after the
+  steps in §4. Event matching is done in stage S2.
+- **Cap per person.** A few people have 20 to 38 videos. So that they don't dominate, at most
+  **4 tellings per person** are used: the earliest, the latest, and the two closest to evenly
+  spaced between them. The rule is fixed in code with a recorded random seed for ties.
+- **Pairs compared.** Consecutive pairs in time order (first to second, second to third, and so
+  on). The first-to-last pair is added for anyone with 3 or more tellings, as the longest gap.
+- **Expected size.** On 2026-12-07 (before deduplication, language filtering and event matching):
+  - 753 people had 2 or more NDE videos;
+  - 395 had 3 or more;
+  - 123 had videos spread over 5 or more upload years;
+  - 20 over 10 or more.
+
+  The final numbers come from the snapshot and go in the report, with a flow diagram showing how
+  many were removed at each step and why.
+
+## 6. Coding scheme
+
+The scheme adopts **AI-CONS**, the published scoring method for comparing two tellings of one
+memory (Wardell et al. 2025, Behavior Research Methods). Its scoring manual is public at
+https://osf.io/msc9n. It is used rather than a new scheme so the results can be compared with
+published work.
+
+### 6a. Units
+
+A **detail** is one piece of information, as in the Autobiographical Interview (Levine et al.
+2002): an event, place, time, perception, emotion or thought. Every detail carries the verbatim
+quote it came from.
+
+### 6b. Segment type for every detail
+
+| Code | Meaning |
+|---|---|
+| `NDE` | The experience itself, from the first unusual perception to the return |
+| `BACKSTORY` | The medical or physical circumstances: the illness or accident, treatment, hospital, people present. **This is the comparison condition.** |
+| `AFTER` | Recovery and after-effects |
+| `OTHER` | Teaching, opinions, life before the event, and anything else. Extracted but not compared |
+
+### 6c. Who said it, and how it came up
+
+| Code | Meaning |
+|---|---|
+| `VOLUNTEERED` | The experiencer said it unprompted, or after an open question ("tell us what happened") |
+| `SPECIFIC_Q` | It came after a specific or leading question ("was there a tunnel?") |
+| `INTERVIEWER` | The interviewer said it (a recap, a suggestion, or an assumption in a question). **Never counted as the experiencer's detail.** |
+| `UNCLEAR` | Who said it is uncertain. Reported and excluded from the main analysis |
+
+### 6d. Change codes for each aligned pair (AI-CONS)
+
+| Code | Meaning |
+|---|---|
+| `CONSISTENT` | Nearly the same detail, in different words or the same |
+| `SIMILAR` | Clearly the same detail, but changed in degree ("furious" against "annoyed"). Subtypes: `MORE_SPECIFIC`, `LESS_SPECIFIC`, `OTHER_SHIFT` |
+| `CONTRADICTORY` | The two versions cannot both be true |
+| `OMITTED` | In the earlier telling, not the later. Only counted when the later telling covered **that part of the story** (§7, stage S4); otherwise it is coded `NOT_COVERED` and left out of the rates |
+| `NEW` | In the later telling, not the earlier, under the same coverage rule |
+| `OTHER` | Repetitions, self-corrections and asides (AI-CONS "other") |
+
+### 6e. Telling-level codes for meaning
+
+These are coded on their own, so they never count as detail changes.
+
+| Code | Meaning |
+|---|---|
+| `MEANING` | Statements of what the experience meant or why it happened ("I was sent back to…") |
+| `CERTAINTY` | Hedges and certainty markers about the experience ("I think", "I know for a fact") |
+| `TEMPLATE_TERM` | Shared community terms such as "life review", "the Light", "the veil", "download", noting whether the term first appears in a later telling |
+| `SET_PIECE` | A passage of 12 or more words repeated almost word for word across the person's tellings. This is found by code (matching word sequences), not by AI, and it is the direct measure of rehearsal |
+
+### 6f. Scores
+
+Following AI-CONS, the scores are proportions of all details in a pair, using the Dice
+coefficient:
+
+- `consistency = 2 × consistent ÷ (details in telling 1 + details in telling 2)`;
+- the same calculation for each other code;
+- each is computed separately for the `NDE` and `BACKSTORY` segments, using only details the
+  experiencer volunteered (`VOLUNTEERED`). Specific-question details are analysed separately.
+
+## 7. Pipeline
+
+The pipeline reuses the design rules of the book-tally pipeline (`scripts/book-tally/README.md`):
+
+- prompts are versioned files with a SHA-256 hash, never edited in place;
+- output must match a JSON schema;
+- all calls go through the Message Batches API;
+- every raw response is stored in append-only tables;
+- every paid run starts with `--estimate --budget-usd <cap>` and needs the owner's yes before
+  `--confirm-spend`;
+- models are read from environment variables (`RT_MODEL_SEGMENT`, `RT_MODEL_ALIGN`), never written
+  into the code, and the exact model version the API reports is recorded per call.
+
+| Stage | Kind | What it does | Check |
+|---|---|---|---|
+| **S0 Snapshot** | code | Freezes the video list, person keys and transcript hashes (§3) | Hash check at every later stage |
+| **S1 Prepare** | code, plus cheap AI for dates | Duplicates, language, cap per person, recording dates (§4, §5) | Duplicate threshold checked by hand on 30 pairs |
+| **S2 Segment** | AI, per telling | Marks interviewer and experiencer speech, the segment types (§6b) and which NDE event it is (for people with more than one). Every span starts and ends on a verbatim quote | Code confirms every quote is in the transcript; the owner checks a sample (§8) |
+| **S3 Extract** | AI, per telling | Lists the experiencer's details in `NDE` and `BACKSTORY`, each with its quote and how it came up (§6c), plus the telling-level codes (§6e) | Quote check in code; the owner checks a sample |
+| **S4 Align** | AI, per pair, stronger model | Given both detail lists and both transcripts, decides for each detail which part of the story it belongs to, whether the other telling covered that part, and the change code (§6d), quoting both sides | Quote check in code; **every** `CONTRADICTORY` goes to the owner; the owner checks a sample of the rest |
+| **S5 Text-similarity baseline** | code | Similarity between the `NDE` sections of each pair using a sentence-embedding model, as in Wardell et al. 2025 | Reported next to the S4 results as a cross-check |
+| **S6 Hand checks** | owner | Interactive marking pages, like the tally gold set (§8) | — |
+| **S7 Analysis** | code | Tables, intervals and charts for the report (§9) | Tests on the calculations |
+
+**Model choice.** The cheap model (the tally's first-pass model) is the default for S2 and S3. A
+stronger model is the default for S4, because judging contradictions is the hardest step. The pilot
+(§8a) decides: if the cheap model passes the S4 thresholds, it is used.
+
+**Speaker separation is text-only.** The database holds captions, not audio, so who is speaking is
+inferred from the text. Videos with more than one experiencer (panels, conferences) are kept only
+if S2 can find the target person's speech confidently; otherwise they are excluded and counted.
+
+## 8. Hand checking
+
+The standard is "AI-coded, hand-checked". The owner checks AI output by marking it, not by coding
+everything from scratch. Each accuracy figure is reported with its n and a Wilson 95% interval,
+like the tally's gold-set reports. For the change codes, the owner classifies **blind**: the page
+shows the two quotes and asks for the code, without showing the AI's answer, so the AI's choice
+can't sway the mark.
+
+### 8a. Pilot gate (prompts are frozen after this)
+
+- **Pilot cohort.** 36 people from the eligible cohort, chosen at random within three equal
+  groups: 2 tellings, 3 to 5 tellings, and 6 or more. The seed is recorded.
+- **Marking sample:**
+  - S2 segmentation: 60 random spans (is the speaker right? is the segment type right?);
+  - S3 details: 100 random details (is the quote real? is the speaker right? is it one detail?);
+  - S4 change codes: 150 blind classifications, sampled to cover each code, plus every
+    `CONTRADICTORY` in the pilot.
+- **Recall check for contradictions.** On 15 random pilot pairs, a second, different model
+  independently looks for contradictions the first one missed. The owner rules on every
+  disagreement. This estimates how many contradictions the pipeline misses.
+- **Pass thresholds** (written down now, before seeing results):
+  - S3 quote validity at least 97% (the tally's quote checks are at 98% on 107 hand-checked
+    moments, as reported by the owner);
+  - speaker attribution at least 90%;
+  - S4 agreement with the owner's blind code at least 85% overall, with a Wilson lower bound of
+    at least 80%.
+- **If the pilot fails.** Revise the prompts as `-v2`, run a fresh pilot sample, and record every
+  attempt in §13.
+- **Optional second checker.** A second person independently marks 20% of the same sample. Then
+  agreement between people (Cohen's kappa) can be reported, not just AI against the owner.
+  Recommended if a helper is available. Without one, the report says that one person did the
+  checking.
+
+### 8b. Full run
+
+- After the pilot, everyone in the cohort is re-run with the frozen prompts, including the pilot
+  people, so every result comes from the same prompts.
+- **Every** AI-reported `CONTRADICTORY` goes to the owner. Only contradictions the owner confirms
+  are counted. Contradictions are expected to be rare (1.4% of details in Wardell et al.), so this
+  is manageable, and it is the category that matters most.
+- **A final random audit:** 200 change codes and 100 details, to estimate full-run accuracy. These
+  are the figures that get published.
+
+### 8c. What the owner's time will be
+
+The workload is estimated to be similar in size to the tally gold set, in one or two sittings
+per gate. The real figure is recorded after the pilot.
+
+## 9. Analysis
+
+The unit is the **person**. A person's pairs are averaged first, so prolific tellers count once.
+Intervals are 95% bootstrap intervals, resampling people (2,000 resamples, recorded seed). The
+calculations stay simple enough to re-check by hand.
+
+**Confirmatory results.** These are fixed in `PREREGISTRATION.md`. There are only two, to avoid
+picking results after the fact.
+1. Consistency in `NDE` against `BACKSTORY` (the paired difference within each person).
+2. The confirmed contradiction rate in `NDE` against `BACKSTORY`.
+
+**Exploratory results.** Reported as exploratory.
+- How the share of each code relates to the length difference between tellings, the years between
+  them (with stated-date tellings shown separately), how many tellings the person has, and the
+  `SET_PIECE` rehearsal measure.
+- `NEW` details after specific questions against volunteered ones.
+- Changes over time in `MEANING`, `CERTAINTY` and `TEMPLATE_TERM`.
+- The S5 text-similarity scores, and how they relate to the S4 consistency scores.
+- A comparison with the published ordinary-memory baseline from Wardell et al. 2025: 33.6%
+  consistent and 1.4% contradictory. Their memories were written, about everyday events, two
+  weeks old and retold eight weeks apart, so this is a reference point, not a matched control.
+- **A sanity check on the existing scores.** The existing AI-generated NDE Scale totals (filled in
+  by AI from whole transcripts) are compared within and between people, controlling for transcript
+  length. On 2026-12-07, before the snapshot: the typical spread within a person was 2.47 points
+  against 3.74 between people. But for the same person, a longer transcript scored somewhat higher
+  (correlation 0.20). So this is reported only with the length control, and called an
+  "AI-generated transcript score", not an NDE Scale score.
+
+## 10. Build, budget and approvals
+
+- **Code:** `scripts/retelling-study/`, written by the builder agent and reviewed by the reviewer
+  agent before anything runs, the same process as book-tally.
+- **Migration.** New append-only tables (`rt_snapshot`, `rt_runs`, `rt_prompts`,
+  `rt_raw_responses`, `rt_segments`, `rt_details`, `rt_alignments`, `rt_marks`). Staging and
+  production share one database, so **the owner applies the migration**. It only adds new tables
+  and touches no existing one.
+- **Budget.** Precise estimates come from `--estimate` before each paid stage. The rough size, from
+  the tally run's actual cost (the Haiku first pass read all 6,054 transcripts in full for $13.37):
+  - S2 and S3 read about 2,000 to 2,500 transcripts twice, which is roughly $10 to $15 at the
+    first-pass model's batch rates;
+  - S4 is about 1,000 to 1,500 pairs on a stronger model, which is the largest cost, likely tens
+    of dollars;
+  - **A proposed cap of $100 for the whole study**, pilot included, for the owner to approve or
+    change.
+
+## 11. Ethics and how results are presented
+
+- Results are published **in aggregate only**. No per-person consistency score, no ranking, and no
+  list of who contradicted themselves.
+- Examples in the book and on the site are anonymised ("a man interviewed in 2015 and again in
+  2023") unless the person has given consent. The book can already quote people by name for what
+  they experienced, but it never names someone next to a change or contradiction finding.
+- Upload dates and video IDs are public information. The public manifest uses pseudonymous person
+  codes, and the code-to-name mapping stays in the database.
+- Wording: "changed", "added", "not mentioned". Never "embellished", "inconsistent witness" or
+  "credible".
+
+## 12. Freezing and publication
+
+1. **Approve and freeze.** The owner approves `PROTOCOL.md` and `PREREGISTRATION.md`. They are
+   committed. That commit hash and date go at the top of both files, before S2 runs on any data.
+2. **Run** S0 to S7, in order, with the gates in §8.
+3. **Results** go in `results/`:
+   - `REPORT.md`: method summary, flow diagram counts, the two confirmatory results, exploratory
+     results, accuracy figures with intervals, limitations, and the frozen-plan commit hash;
+   - `tables/*.csv` and `snapshot-manifest.csv`;
+   - `accuracy.md`: every hand-check figure with n and interval;
+   - the prompt files and their hashes.
+4. **The book.** A section of the "Why believe three thousand witnesses?" chapter, or a sidebar.
+   It reports the findings in plain words and points to the methodology page.
+5. **The website.** A "Retelling Study" section on `/research/methodology`, built after the book:
+   - what was asked and why;
+   - how it was done (snapshot, pipeline, hand checks);
+   - the results with their intervals;
+   - what it can and cannot show;
+   - links to this folder and `results/` on GitHub.
+
+   Labelled "hand-checked, not peer-reviewed". If it is later submitted to a journal, the label
+   changes.
+
+## 13. Change log
+
+| Date | Change | Why |
+|---|---|---|
+| 2026-12-07 | v0.1 drafted | Based on a literature review, two independent AI reviews (see `REVIEW-LOG.md`) and database checks |
