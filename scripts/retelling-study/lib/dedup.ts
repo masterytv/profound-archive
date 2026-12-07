@@ -4,8 +4,9 @@
  * Two tellings by the same person are the SAME RECORDING when, on the tokens of each transcript (lib/text.ts
  * dupTokens) with the first DUP_SKIP_WORDS tokens skipped, the in-order matching blocks of at least DUP_MIN_BLOCK
  * tokens (difflib SequenceMatcher, no junk, autojunk off; lib/difflib.ts) cover at least DUP_COVERAGE_MIN of the
- * SHORTER skipped sequence AND at least one matching block is at least DUP_LONG_RUN_MIN tokens long. The earliest
- * upload is kept.
+ * SHORTER skipped sequence AND at least one matching block is at least DUP_LONG_RUN_MIN tokens long. Same-recording
+ * pairs are grouped TRANSITIVELY (A~B and B~C make A, B, C one recording even if A and C do not match; PROTOCOL
+ * section 13) and only the earliest upload of each group is kept.
  *
  * LOSSLESS PRE-FILTER. Running difflib on every same-person pair is slow (it is quadratic in the worst case), so
  * pairs are first screened with a condition that is NECESSARY for the rule, never merely likely:
@@ -145,24 +146,47 @@ export interface ScoredPair {
 export interface DupRemoval {
   kept: string;
   removed: string;
+  /** Coverage and longest run of the EVIDENCE pair: (kept, removed) when they match directly, else (evidence_with, removed). */
   coverage: number;
   longest_run: number;
   words_kept: number;
   words_removed: number;
+  /** Number of videos in the duplicate group (kept one included). */
+  group_size: number;
+  /** Videos that link `removed` to `kept` through matching pairs, in order from kept to removed; empty when removed matches kept directly. */
+  linked_via: string[];
+  /** The video whose pair with `removed` gives coverage / longest_run (the kept video when linked_via is empty). */
+  evidence_with: string;
+}
+
+/** One connected group of same-recording videos (>= 2 videos) of one person. */
+export interface DupGroup {
+  kept: string;
+  /** All members, earliest upload first (the kept video is first). */
+  members: string[];
+  /** True when some PAIR of members is not a same-recording pair (the group is held together by a chain: A~B, B~C, A!~C). */
+  chain: boolean;
+  /** Members (other than the kept video) that do not match the kept video directly. */
+  indirect: number;
 }
 
 export interface PersonDupResult {
   kept: string[];
   removals: DupRemoval[];
+  groups: DupGroup[];
   /** EVERY pair (earlier upload first) that passed the pre-filter, with its alignment; sorted by (a, b). */
   pairs: ScoredPair[];
 }
 
 /**
- * Within ONE person's videos, taken in upload order (ties by video id): a video is removed when it is the same
- * recording as an already-kept video; the kept video with the highest coverage is logged (earliest kept wins a
- * tie). Comparing only against kept videos means a chain A~B, B~C with A !~ C keeps A and C, and the earliest
- * upload of every cluster always survives. The alignment is always run with the earlier upload as sequence a.
+ * Within ONE person's videos: every pair that passes the pre-filter is scored; every pair that satisfies the rule is
+ * an edge, and the connected components of those edges (union-find) are the duplicate groups. CHAINS ARE ONE
+ * RECORDING (PROTOCOL section 13): if A~B and B~C then A, B and C are one recording even when A and C do not match
+ * (e.g. two clips cut from different parts of one interview). Only the earliest upload of each group is kept (ties
+ * by video id); every other member is removed. A removed video that does not match the kept one directly is logged
+ * with `linked_via` (the shortest path of matching pairs from the kept video to it) and the evidence pair is the
+ * last hop. Deterministic and independent of input order. The alignment is always run with the earlier upload as
+ * sequence a.
  *
  * `prefilterFloor` (default: the rule's longRunMin) lowers the pre-filter's run length for reporting purposes
  * (dup-borderline.ts); it never changes who is removed because `same` still applies the rule.
@@ -176,8 +200,11 @@ export function dedupPerson(
   const docs = prepareDocs(ordered, rule);
   const floor = opts.prefilterFloor ?? rule.longRunMin;
   const personCode = opts.personCode ?? '';
-  const table = new Map<number, Map<number, ScoredPair>>();
   const pairs: ScoredPair[] = [];
+  /** same-recording edges: adj[j] maps neighbour index -> the scored pair */
+  const adj: Array<Map<number, ScoredPair>> = docs.map(() => new Map());
+  const parent = docs.map((_, i) => i);
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
   for (let i = 0; i < docs.length; i++) {
     for (let j = i + 1; j < docs.length; j++) {
       if (!prefilterPasses(docs[i], docs[j], floor)) continue;
@@ -187,23 +214,49 @@ export function dedupPerson(
         words_a: docs[i].words, words_b: docs[j].words, same: isSameRecording(al, rule),
       };
       pairs.push(p);
-      let row = table.get(j);
-      if (!row) { row = new Map(); table.set(j, row); }
-      row.set(i, p);
+      if (p.same) {
+        adj[i].set(j, p); adj[j].set(i, p);
+        const ri = find(i), rj = find(j);
+        if (ri !== rj) parent[Math.max(ri, rj)] = Math.min(ri, rj);   // the root is the earliest member
+      }
     }
   }
-  const kept: number[] = [];
+  const members = new Map<number, number[]>();
+  for (let i = 0; i < docs.length; i++) {
+    const r = find(i);
+    const l = members.get(r);
+    if (l) l.push(i); else members.set(r, [i]);
+  }
   const removals: DupRemoval[] = [];
-  for (let j = 0; j < docs.length; j++) {
-    let best: ScoredPair | null = null;
-    let bestIdx = -1;
-    for (const i of kept) {
-      const p = table.get(j)?.get(i);
-      if (p && p.same && (best === null || p.coverage > best.coverage)) { best = p; bestIdx = i; }
+  const groups: DupGroup[] = [];
+  for (const [root, mem] of [...members.entries()].sort((x, y) => x[0] - y[0])) {
+    if (mem.length < 2) continue;
+    // BFS from the kept (earliest) video over matching pairs; neighbours in index order, so the paths are deterministic
+    const prev = new Map<number, number>([[root, -1]]);
+    const queue = [root];
+    for (let h = 0; h < queue.length; h++) {
+      for (const nb of [...adj[queue[h]].keys()].sort((x, y) => x - y)) if (!prev.has(nb)) { prev.set(nb, queue[h]); queue.push(nb); }
     }
-    if (best) removals.push({ kept: docs[bestIdx].video_id, removed: docs[j].video_id, coverage: best.coverage, longest_run: best.longest_run, words_kept: docs[bestIdx].words, words_removed: docs[j].words });
-    else kept.push(j);
+    let indirect = 0;
+    for (const j of mem) {
+      if (j === root) continue;
+      const path: number[] = [];
+      for (let x = j; x !== -1; x = prev.get(x)!) path.unshift(x);   // root ... j
+      const via = path.slice(1, -1);
+      if (via.length > 0) indirect++;
+      const evidenceIdx = path[path.length - 2];
+      const p = adj[j].get(evidenceIdx)!;
+      removals.push({
+        kept: docs[root].video_id, removed: docs[j].video_id, coverage: p.coverage, longest_run: p.longest_run,
+        words_kept: docs[root].words, words_removed: docs[j].words, group_size: mem.length,
+        linked_via: via.map((x) => docs[x].video_id), evidence_with: docs[evidenceIdx].video_id,
+      });
+    }
+    const chain = mem.some((x, k) => mem.slice(k + 1).some((y) => !adj[x].has(y)));
+    groups.push({ kept: docs[root].video_id, members: mem.map((x) => docs[x].video_id), chain, indirect });
   }
+  const removedIds = new Set(removals.map((r) => r.removed));
+  removals.sort((x, y) => compareStr(x.kept, y.kept) || compareStr(x.removed, y.removed));
   pairs.sort((x, y) => compareStr(x.a, y.a) || compareStr(x.b, y.b));
-  return { kept: kept.map((i) => docs[i].video_id), removals, pairs };
+  return { kept: docs.map((d) => d.video_id).filter((id) => !removedIds.has(id)), removals, groups, pairs };
 }

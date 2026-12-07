@@ -78,7 +78,7 @@ describe('runPrepare: flow, minimum length, duplicates, language, cap', () => {
   });
   it('logs each duplicate removal (kept, removed, coverage, longest run) and each language decision', async () => {
     const r = await runPrepare({ rows, loadTexts: loader([]) });
-    expect(r.dupRemovals).toEqual([{ kept: 'a1', removed: 'a2', coverage: 1, longest_run: L - 500, words_kept: L, words_removed: L, person_code: 'P0001' }]);
+    expect(r.dupRemovals).toEqual([{ kept: 'a1', removed: 'a2', coverage: 1, longest_run: L - 500, words_kept: L, words_removed: L, group_size: 2, linked_via: [], evidence_with: 'a1', person_code: 'P0001' }]);
     const es = r.language.find((l) => l.video_id === 'b2')!;
     expect(es.flagged).toBe(true);
     expect(r.language.find((l) => l.video_id === 'b1')!.flagged).toBe(false);
@@ -201,6 +201,10 @@ describe('duplicate-threshold borderline pairs', () => {
     const p = scorePersonPairs(rs, t);
     expect(p.map((x) => [x.a, x.b, x.coverage, x.same])).toEqual([['v1', 'v2', 1, true]]);   // v3 differs; v4 is too short and is left out
   });
+  it('scorePersonPairs throws on a missing transcript instead of treating it as empty', () => {
+    const rs = [row('v1', 'profile:1', 'P0001', 1), row('v2', 'profile:1', 'P0001', 9)];
+    expect(() => scorePersonPairs(rs, new Map([['v1', english('s', L)]]))).toThrow(/transcript not returned for v2/);
+  });
   it('longestRunExcerpt returns the longest shared run, capped, or empty', () => {
     const a = `${english('p', 600)} ${words('shared', 40)} ${english('q', 50)}`;
     const b = `${english('r', 600)} ${words('shared', 40)} ${english('t', 50)}`;
@@ -243,6 +247,7 @@ describe('S1 scripts on a fake database', () => {
     expect(txt).toMatch(/1c fewer than 1000 words/);
     expect(txt).toMatch(/tellings under 1000 words excluded: 0/);
     expect(txt).toMatch(/same-person pairs passing the lossless pre-filter: 1 .*1 of them are the same recording/);
+    expect(txt).toMatch(/in 1 duplicate groups \(0 are chains/);
     expect(txt).toMatch(/P\d+ a1 a2 coverage 1\.000 longest run 600 words 1100\/1100 SAME RECORDING/);
     expect(existsSync(path.join(t.out, 'dup_pairs_scored.csv'))).toBe(true);
     expect(existsSync(path.join(t.out, 's1_short_tellings.csv'))).toBe(true);
@@ -254,7 +259,7 @@ describe('S1 scripts on a fake database', () => {
     expect(tellings).toMatch(/stated|inferred/);
     expect(tellings).not.toMatch(/Interview|profile:|named:|anon:/);     // no titles, names or person keys
     expect(readFileSync(path.join(t.out, 's1_cohort.csv'), 'utf8')).not.toMatch(/profile:|named:/);
-    expect(readFileSync(path.join(t.out, 's1_duplicates_removed.csv'), 'utf8')).toMatch(/person_code,video_kept,video_removed,coverage,longest_run,words_kept,words_removed\nP\d+,a1,a2,1\.0000,600,1100,1100/);
+    expect(readFileSync(path.join(t.out, 's1_duplicates_removed.csv'), 'utf8')).toMatch(/person_code,video_kept,video_removed,coverage,longest_run,words_kept,words_removed,group_size,evidence_with,linked_via\nP\d+,a1,a2,1\.0000,600,1100,1100,2,a1,direct/);
   });
   it('--write is refused in preview mode', async () => {
     const t = setup();

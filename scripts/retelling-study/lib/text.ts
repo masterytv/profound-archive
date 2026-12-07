@@ -2,10 +2,14 @@
  * Word-sequence helpers (PROTOCOL section 4.2).
  *
  * Two tokenisers, on purpose:
- *  - dupTokens(): the tokenizer of the duplicate rule and of the 1,000-word minimum. It is exactly the one the
- *    owner-checked calibration used (Python: re.findall(r"[a-z0-9']+", unicodedata.normalize('NFKD', t)
+ *  - dupTokens(): the tokenizer of the duplicate rule and of the 1,000-word minimum, the same tokenization as the
+ *    owner-checked calibration's (Python: re.findall(r"[a-z0-9']+", unicodedata.normalize('NFKD', t)
  *    .encode('ascii','ignore').decode().lower())). Apostrophes stay inside a token ("didn't" is one token, "'s" is
  *    its own token), every non-ASCII character is dropped (not replaced by a space), digits count.
+ *    CAVEAT (PROTOCOL section 13): this matches the calibration for the COVERAGE figures only. The longest-run
+ *    figures shown on the owner's marking page (runs of at most 35 and at least 57 words) were measured on the
+ *    timestamped CAPTION words, not on transcript text; re-measured on transcript text with this tokenizer the
+ *    smallest longest run among pairs the owner marked same (narrated readings apart) is 60 words.
  *  - tokensOf(): the book-tally normaliser (Unicode letters kept, apostrophes deleted). Used by the English check
  *    and SET_PIECE, which are not part of the duplicate rule.
  */

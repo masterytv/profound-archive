@@ -119,8 +119,8 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     ), outDir),
     short: writeOut('s1_short_tellings.csv', shortTellingsCsv(result.shortTellings), outDir),
     duplicates: writeOut('s1_duplicates_removed.csv', csvText(
-      ['person_code', 'video_kept', 'video_removed', 'coverage', 'longest_run', 'words_kept', 'words_removed'],
-      result.dupRemovals.map((d) => [d.person_code, d.kept, d.removed, d.coverage.toFixed(4), d.longest_run, d.words_kept, d.words_removed]),
+      ['person_code', 'video_kept', 'video_removed', 'coverage', 'longest_run', 'words_kept', 'words_removed', 'group_size', 'evidence_with', 'linked_via'],
+      result.dupRemovals.map((d) => [d.person_code, d.kept, d.removed, d.coverage.toFixed(4), d.longest_run, d.words_kept, d.words_removed, d.group_size, d.evidence_with, d.linked_via.length ? d.linked_via.join(' > ') : 'direct']),
     ), outDir),
     dupPairs: writeOut('dup_pairs_scored.csv', dupPairsCsv(result.dupPairs), outDir),
     language: writeOut('s1_language_flags.csv', csvText(
@@ -136,7 +136,8 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const t = result.thresholds;
   log(`tellings under ${t.minTellingWords} words excluded: ${result.shortTellings.length} (listed in ${files.short.file})`);
   log(`duplicate rule: skip the first ${t.dupSkipWords} words; blocks of >= ${t.dupMinBlock} words cover >= ${t.dupCoverageMin} of the shorter transcript AND a block of >= ${t.dupLongRunMin} words`);
-  log(`duplicates removed: ${result.dupRemovals.length} (video kept, removed, coverage, longest run in ${files.duplicates.file})`);
+  const chains = result.dupGroups.filter((g) => g.chain).length;
+  log(`duplicates removed: ${result.dupRemovals.length} in ${result.dupGroups.length} duplicate groups (${chains} are chains: not every pair of members matches; ${result.dupGroups.reduce((n, g) => n + g.indirect, 0)} removed videos match the kept video only through another member); kept video, removed video, evidence pair scores and linked_via in ${files.duplicates.file}`);
   const sameCount = result.dupPairs.filter((p) => p.same).length;
   log(`same-person pairs passing the lossless pre-filter: ${result.dupPairs.length} (coverage and longest run for each in ${files.dupPairs.file}); ${sameCount} of them are the same recording`);
   for (const p of result.dupPairs) log(`  ${p.person_code} ${p.a} ${p.b} coverage ${p.coverage.toFixed(3)} longest run ${p.longest_run} words ${p.words_a}/${p.words_b} ${p.same ? 'SAME RECORDING' : 'different'}`);
@@ -158,7 +159,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     snapshot_run_id: snap.snapshotRunId,
     thresholds: result.thresholds,
     flow: result.flow.toJSON(),
-    counts: { cohort_people: result.cohort.length, short_tellings_excluded: result.shortTellings.length, duplicates_removed: result.dupRemovals.length, pairs_passing_prefilter: result.dupPairs.length, pairs_same_recording: sameCount, language_excluded: flagged.length, language_borderline: border.length, pairs_consecutive: consecutive, pairs_first_last: firstLast, pilot_groups_available: groupCount },
+    counts: { cohort_people: result.cohort.length, short_tellings_excluded: result.shortTellings.length, duplicates_removed: result.dupRemovals.length, duplicate_groups: result.dupGroups.length, duplicate_chains: chains, duplicate_indirect_removals: result.dupGroups.reduce((n, g) => n + g.indirect, 0), pairs_passing_prefilter: result.dupPairs.length, pairs_same_recording: sameCount, language_excluded: flagged.length, language_borderline: border.length, pairs_consecutive: consecutive, pairs_first_last: firstLast, pilot_groups_available: groupCount },
     file_hashes: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.sha256])),
   };
   const { data, error } = await db.from('rt_runs').select('id, status, params').eq('id', runId);

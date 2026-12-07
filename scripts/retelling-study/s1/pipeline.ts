@@ -18,7 +18,7 @@ import {
   CAP_PER_PERSON, CAP_SEED, MIN_TELLING_WORDS, PILOT_GROUPS, PILOT_PER_GROUP, type PilotGroup,
 } from '../lib/config';
 import { selectCapped } from '../lib/cap';
-import { DEFAULT_DUP_RULE, dedupPerson, type DupRemoval, type DupRule, type ScoredPair } from '../lib/dedup';
+import { DEFAULT_DUP_RULE, dedupPerson, type DupGroup, type DupRemoval, type DupRule, type ScoredPair } from '../lib/dedup';
 import { csvText } from '../lib/csv';
 import { FlowTable } from '../lib/flow';
 import { checkLanguage, STOPWORD_RATIO_MIN } from '../lib/language';
@@ -40,6 +40,11 @@ export interface PrepareInput {
 }
 
 export interface DupLogEntry extends DupRemoval {
+  person_code: string;
+}
+
+/** A group of tellings that are one recording (>= 2 videos; the earliest upload is kept). */
+export interface DupGroupEntry extends DupGroup {
   person_code: string;
 }
 
@@ -83,6 +88,8 @@ export interface PrepareResult {
   /** Tellings excluded for having fewer than the minimum number of tokens (before duplicate removal). */
   shortTellings: ShortEntry[];
   dupRemovals: DupLogEntry[];
+  /** Duplicate groups (transitive; chains are one recording). Removals = sum of (members - 1). */
+  dupGroups: DupGroupEntry[];
   /** Every same-person pair (among tellings long enough) that passed the lossless pre-filter, with coverage and longest run. */
   dupPairs: DupPairEntry[];
   /** Every checked video's ratio (so borderline cases on either side can be listed). */
@@ -121,6 +128,7 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
 
   const shortTellings: ShortEntry[] = [];
   const dupRemovals: DupLogEntry[] = [];
+  const dupGroups: DupGroupEntry[] = [];
   const dupPairs: DupPairEntry[] = [];
   const language: LanguageEntry[] = [];
   const preparedByKey = new Map<string, SnapshotRow[]>();
@@ -153,12 +161,13 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
       for (const r of vids) if (!longEnough.includes(r)) shortTellings.push({ video_id: r.video_id, person_code: r.person_code, words: dupTok.get(r.video_id)!.length });
       afterShort += longEnough.length;
       if (longEnough.length > 0) peopleAfterShort++;
-      const { kept, removals, pairs } = dedupPerson(
+      const { kept, removals, groups, pairs } = dedupPerson(
         longEnough.map((r) => ({ ...asTelling(r), tokens: dupTok.get(r.video_id)! })), rule, { personCode: vids[0].person_code },
       );
       const byVid = new Map(vids.map((r) => [r.video_id, r]));
       for (const p of pairs) dupPairs.push({ ...p, upload_a: byVid.get(p.a)!.upload_date, upload_b: byVid.get(p.b)!.upload_date });
       for (const d of removals) dupRemovals.push({ ...d, person_code: vids[0].person_code });
+      for (const g of groups) dupGroups.push({ ...g, person_code: vids[0].person_code });
       afterDup += kept.length;
       const keptRows = vids.filter((r) => kept.includes(r.video_id));
       const english: SnapshotRow[] = [];
@@ -172,7 +181,7 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
     }
   }
   flow.step(`1c fewer than ${minWords} words`, afterShort, 'too short to compare (whole transcript, duplicate-rule tokenizer)', peopleAfterShort);
-  flow.step(`2 duplicate recordings (>= ${rule.coverageMin} coverage and a ${rule.longRunMin}-word run)`, afterDup, 'same recording posted or cut down more than once; earliest upload kept', peopleAfterShort);
+  flow.step(`2 duplicate recordings (>= ${rule.coverageMin} coverage and a ${rule.longRunMin}-word run)`, afterDup, 'same recording posted or cut down more than once; chains are one recording; earliest upload of each group kept', peopleAfterShort);
   flow.step(`3 not English (stop-word ratio < ${stopWordMin})`, afterLang, 'listed and excluded, not translated', [...preparedByKey.values()].filter((v) => v.length > 0).length);
 
   const cohortKeys = [...preparedByKey.entries()].filter(([, v]) => v.length >= 2);
@@ -197,9 +206,10 @@ export async function runPrepare(input: PrepareInput): Promise<PrepareResult> {
 
   language.sort((a, b) => compareStr(a.video_id, b.video_id));
   shortTellings.sort((a, b) => compareStr(a.video_id, b.video_id));
+  dupGroups.sort((x, y) => compareStr(x.person_code, y.person_code) || compareStr(x.kept, y.kept));
   dupPairs.sort((x, y) => compareStr(x.person_code, y.person_code) || compareStr(x.a, y.a) || compareStr(x.b, y.b));
   return {
-    flow, shortTellings, dupRemovals, dupPairs, language, cohort,
+    flow, shortTellings, dupRemovals, dupGroups, dupPairs, language, cohort,
     thresholds: { dupSkipWords: rule.skipWords, dupMinBlock: rule.minBlock, dupCoverageMin: rule.coverageMin, dupLongRunMin: rule.longRunMin, minTellingWords: minWords, stopWordMin, capPerPerson: CAP_PER_PERSON, capSeed },
   };
 }

@@ -4,7 +4,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli';
 import {
-  ALLOWED_ANSWERS, findConflicts, main, parseJsonLine, parseMarksFile, planImport, ROUND1_NOTE_PREFIX, ROUNDS, toRow,
+  ALLOWED_ANSWERS, findConflicts, main, markerCodes, parseJsonLine, parseMarksFile, planImport, ROUND1_NOTE_PREFIX, ROUNDS, toRow,
 } from '../s1/import-dup-marks';
 import { fakeDb, insertedInto, writeCount, type FakeDb } from './fakes';
 import type { Db } from '../lib/supabase';
@@ -66,7 +66,7 @@ describe('mapping onto rt_marks', () => {
   it('maps round 1 and round 2 rows with the columns and values rt_marks requires', () => {
     expect(plan.rows).toHaveLength(6);                                  // 3 + (4 - 1 cannot_tell)
     for (const r of plan.rows) {
-      expect(r).toMatchObject({ run_id: null, mark_kind: 'dup_threshold', target_table: null, shown_ai_answer: false, marker_id: 'u_owner', marker_role: 'owner' });
+      expect(r).toMatchObject({ run_id: null, mark_kind: 'dup_threshold', target_table: null, shown_ai_answer: false, marker_id: 'owner', marker_role: 'owner' });
       expect(ALLOWED_ANSWERS).toContain(r.answer);
       expect(r.target_id).toMatch(/^[^|]+\|[^|]+$/);
       expect(r.created_at).toBe('2026-12-07T19:58:00.000Z');
@@ -87,15 +87,16 @@ describe('mapping onto rt_marks', () => {
   });
   it('keeps the artifact id, version, round, pair number and the narrated flag in fields, and not the marker name', () => {
     const narrated = plan.rows.find((r) => r.target_id === 'vidI|vidJ')!;
-    expect(narrated.fields).toEqual({ round: 2, n: 3, artifact_collection: 'dupmarks2', artifact_id: 'u_owner__owner__3', artifact_version: 1, narrated: true });
+    expect(narrated.fields).toEqual({ round: 2, n: 3, artifact_collection: 'dupmarks2', artifact_id: 'owner__owner__3', artifact_version: 1, narrated: true });
     expect(plan.rows.find((r) => r.target_id === 'vidK|vidL')!.fields.narrated).toBe(false);
     expect(plan.rows.find((r) => r.target_id === 'vidE|vidF')!.fields).toMatchObject({ round: 1, artifact_collection: 'dupmarks' });
     expect(plan.rows.find((r) => r.target_id === 'vidE|vidF')!.fields).not.toHaveProperty('narrated');
     expect(JSON.stringify(plan.rows)).not.toContain('Some Name');
+    expect(JSON.stringify(plan.rows)).not.toContain('u_owner');       // the platform user id is never stored
   });
   it('does not import cannot_tell (not allowed by the CHECK) and reports it; reports targets marked in both rounds', () => {
     expect(plan.skipped.map((s) => [s.round, s.n, s.target])).toEqual([[2, 2, 'vidG|vidH']]);
-    expect(toRow(plan.skipped[0])).toBeNull();
+    expect(toRow(plan.skipped[0], 'owner')).toBeNull();
     expect(plan.inBothRounds).toEqual(['vidA|vidB']);
   });
   it('agrees with the migration: dup_threshold answers and the target shape', () => {
@@ -124,12 +125,14 @@ describe('the script', () => {
   it('--check-db reads only and reports conflicts', async () => {
     const t = setup();
     await t.run(['--check-db']);
+    expect(text(t.logs)).toMatch(/already present .*: 0 \(skipped\); to insert: 6/);
     expect(text(t.logs)).toMatch(/No conflicts/);
     expect(writeCount(t.f)).toBe(0);
     await t.run(['--write']);
     t.logs.length = 0;
     await t.run(['--check-db']);
-    expect(text(t.logs)).toMatch(/CONFLICT: 6 row\(s\) for the same \(round, marker, target\) already exist/);
+    expect(text(t.logs)).toMatch(/already present .*: 6 \(skipped\); to insert: 0/);
+    expect(text(t.logs)).toMatch(/No conflicts/);
   });
   it('--write inserts the rows once, append-only, round 1 before round 2', async () => {
     const t = setup();
@@ -140,23 +143,36 @@ describe('the script', () => {
     expect(t.f.tables.rt_marks.every((r) => r.mark_kind === 'dup_threshold' && r.shown_ai_answer === false)).toBe(true);
     expect(text(t.logs)).toMatch(/inserted 6 rows into rt_marks/);
   });
-  it('refuses a second --write: rows for the same (round, marker, target) exist; nothing more is written', async () => {
+  it('a second --write is a safe re-import: identical rows are skipped and counted, nothing more is written', async () => {
     const t = setup();
     await t.run(['--write']);
     const before = t.f.tables.rt_marks.length;
-    await expect(t.run(['--write'])).rejects.toThrow(/already exist in rt_marks/);
-    await expect(t.run(['--write', '--round', '2'])).rejects.toThrow(/already exist/);
+    t.logs.length = 0;
+    await t.run(['--write']);
+    expect(text(t.logs)).toMatch(/already present .*: 6 \(skipped\); to insert: 0/);
+    expect(text(t.logs)).toMatch(/nothing to insert/);
+    await t.run(['--write', '--round', '2']);
     expect(t.f.tables.rt_marks).toHaveLength(before);
   });
-  it('refuses a partial overlap: any existing (round, marker, target) stops the whole import', async () => {
+  it('a partial overlap imports only the missing rows; an existing row with the same answer is skipped', async () => {
     const t = setup();
-    const seed: FakeDb = fakeDb({ rt_marks: [{ id: 1, marker_id: 'u_owner', target_id: 'vidI|vidJ', sample_id: 'dupcheck-r2', mark_kind: 'dup_threshold' }] });
-    await expect(t.run(['--write'], seed.db)).rejects.toThrow(/1 row\(s\)/);
-    expect(writeCount(seed)).toBe(0);
+    const seed: FakeDb = fakeDb({ rt_marks: [{ id: 1, marker_id: 'owner', target_id: 'vidI|vidJ', sample_id: 'dupcheck-r2', mark_kind: 'dup_threshold', answer: 'same_recording' }] });
+    await t.run(['--write', '--round', '2'], seed.db);
+    expect(insertedInto(seed, 'rt_marks')).toBe(2);
+    expect(text(t.logs)).toMatch(/: 1 \(skipped\); to insert: 2/);
     // another marker's mark of the same target is not a conflict
-    const other: FakeDb = fakeDb({ rt_marks: [{ id: 1, marker_id: 'u_other', target_id: 'vidI|vidJ', sample_id: 'dupcheck-r2', mark_kind: 'dup_threshold' }] });
+    const other: FakeDb = fakeDb({ rt_marks: [{ id: 1, marker_id: 'second_checker_1', target_id: 'vidI|vidJ', sample_id: 'dupcheck-r2', mark_kind: 'dup_threshold', answer: 'different_recording' }] });
     await t.run(['--write', '--round', '2'], other.db);
     expect(insertedInto(other, 'rt_marks')).toBe(3);
+  });
+  it('refuses when an existing row for the same (round, marker, target) has a DIFFERENT answer; nothing is written', async () => {
+    const t = setup();
+    const seed: FakeDb = fakeDb({ rt_marks: [{ id: 1, marker_id: 'owner', target_id: 'vidI|vidJ', sample_id: 'dupcheck-r2', mark_kind: 'dup_threshold', answer: 'different_recording' }] });
+    await expect(t.run(['--write'], seed.db)).rejects.toThrow(/1 row\(s\).*different answer.*have different_recording, would insert same_recording/);
+    expect(writeCount(seed)).toBe(0);
+    t.logs.length = 0;
+    await t.run(['--check-db'], seed.db);
+    expect(text(t.logs)).toMatch(/CONFLICT: 1 row\(s\).*--write would refuse/);
   });
   it('can import round 2 alone after round 1, but not round 1 after round 2', async () => {
     const a = setup();
@@ -182,11 +198,93 @@ describe('the script', () => {
     await expect(t.run(['--write', '--check-db'])).rejects.toThrow(/--check-db is for the dry run/);
     expect(writeCount(t.f)).toBe(0);
   });
-  it('findConflicts compares sample, marker and target', async () => {
-    const f = fakeDb({ rt_marks: [{ id: 1, marker_id: 'u_owner', target_id: 'vidA|vidB', sample_id: 'dupcheck-r1', mark_kind: 'dup_threshold' }] });
+  it('findConflicts compares sample, marker, target and answer', async () => {
+    const f = fakeDb({ rt_marks: [{ id: 1, marker_id: 'owner', target_id: 'vidA|vidB', sample_id: 'dupcheck-r1', mark_kind: 'dup_threshold', answer: 'same_recording' }, { id: 2, marker_id: 'owner', target_id: 'vidC|vidD', sample_id: 'dupcheck-r1', mark_kind: 'dup_threshold', answer: 'same_recording' }] });
     const rows = planImport(new Map([[1, R1]])).rows;
     const c = await findConflicts(f.db, rows);
-    expect(c.existing).toEqual([{ sample_id: 'dupcheck-r1', target_id: 'vidA|vidB' }]);
+    expect(c.identical.map((r) => r.target_id)).toEqual(['vidA|vidB']);
+    expect(c.different).toEqual([{ sample_id: 'dupcheck-r1', target_id: 'vidC|vidD', have: 'same_recording', want: 'different_recording' }]);
+    expect(c.toInsert.map((r) => r.target_id)).toEqual(['vidE|vidF']);
     expect(c.round2BeforeRound1).toBe(false);
+  });
+});
+
+describe('marker role codes (the platform user id is not stored)', () => {
+  const m = (uid: string, role: 'owner' | 'second_checker', at: string) => ({ marker_uid: uid, marker_role: role, presented_at: at, updated_at: at });
+  it('owner with one uid is "owner"; second checkers are numbered by first mark whatever the input order', () => {
+    const marks = [m('u_z', 'second_checker', '2026-12-07T12:00:00Z'), m('u_o', 'owner', '2026-12-07T09:00:00Z'), m('u_a', 'second_checker', '2026-12-07T10:00:00Z'), m('u_z', 'second_checker', '2026-12-07T13:00:00Z')];   // a later mark by u_z does not change its rank
+    const a = markerCodes(marks), b = markerCodes([...marks].reverse());
+    expect([...a.entries()].sort()).toEqual([['u_a', 'second_checker_1'], ['u_o', 'owner'], ['u_z', 'second_checker_2']]);
+    expect([...b.entries()].sort()).toEqual([...a.entries()].sort());
+  });
+  it('a single second checker is second_checker_1; two owner uids are numbered owner_1, owner_2; ties by uid', () => {
+    expect([...markerCodes([m('u_s', 'second_checker', '2026-12-07T10:00:00Z')]).values()]).toEqual(['second_checker_1']);
+    const two = markerCodes([m('u_b', 'owner', '2026-12-07T10:00:00Z'), m('u_a', 'owner', '2026-12-07T10:00:00Z'), m('u_c', 'owner', '2026-12-07T09:00:00Z')]);
+    expect([...two.entries()].sort()).toEqual([['u_a', 'owner_2'], ['u_b', 'owner_3'], ['u_c', 'owner_1']]);
+  });
+
+  const SC = 'u_second';
+  const withSecond = (extra: string[]) => R2 + extra.join('\n') + '\n';
+  const R2S = withSecond([line({ answer: 'different_recording', target: 'vidA|vidB', n: 1, uid: SC, role: 'second_checker', updated: '2026-12-07T20:30:00Z' }), line({ answer: 'same_recording', target: 'vidI|vidJ', n: 3, uid: SC, role: 'second_checker', updated: '2026-12-07T20:31:00Z' })]);
+  it('stores the code as marker_id, with the role as exported, and no uid anywhere in the rows', () => {
+    const plan = planImport(new Map([[1, R1], [2, R2S]]));
+    expect(new Set(plan.rows.map((r) => `${r.marker_role}:${r.marker_id}`))).toEqual(new Set(['owner:owner', 'second_checker:second_checker_1']));
+    expect(JSON.stringify(plan.rows)).not.toMatch(/u_owner|u_second/);
+    expect(plan.rows.find((r) => r.marker_id === 'second_checker_1')!.fields.artifact_id).toBe('second_checker_1__owner__1');
+  });
+  it('--marker-role keeps only that role; codes do not depend on the filter', () => {
+    const all = planImport(new Map([[1, R1], [2, R2S]]));
+    const sc = planImport(new Map([[1, R1], [2, R2S]]), { markerRole: 'second_checker' });
+    expect(sc.rows).toEqual(all.rows.filter((r) => r.marker_role === 'second_checker'));
+    expect(sc.rows).toHaveLength(2);
+    const ow = planImport(new Map([[1, R1], [2, R2S]]), { markerRole: 'owner' });
+    expect(ow.rows).toHaveLength(6);
+  });
+  it('the script: --marker-role imports one role at a time (owner first: a round-1 owner import after a round-2 import is refused); bad role is rejected', async () => {
+    const t = setup({ 1: R1, 2: R2S });
+    await t.run(['--write', '--marker-role', 'owner']);
+    await t.run(['--write', '--marker-role', 'second_checker']);
+    expect(t.f.tables.rt_marks).toHaveLength(8);
+    expect(t.f.tables.rt_marks.slice(6).map((r) => `${r.marker_role}:${r.marker_id}:${r.sample_id}`)).toEqual(['second_checker:second_checker_1:dupcheck-r2', 'second_checker:second_checker_1:dupcheck-r2']);
+    t.logs.length = 0;
+    await t.run(['--write']);
+    expect(text(t.logs)).toMatch(/: 8 \(skipped\); to insert: 0/);
+    await expect(t.run(['--marker-role', 'admin'])).rejects.toThrow(/bad --marker-role/);
+    const u = setup({ 1: R1, 2: R2S });
+    await u.run(['--write', '--marker-role', 'second_checker']);
+    await expect(u.run(['--write', '--marker-role', 'owner'])).rejects.toThrow(/inserting round 1 now would make round 1 the latest/);
+  });
+  it('the numbering is the same when only round 2 is imported', async () => {
+    const t = setup({ 1: R1, 2: R2S });
+    await t.run(['--write', '--round', '2', '--marker-role', 'second_checker']);
+    expect(t.f.tables.rt_marks.every((r) => r.marker_id === 'second_checker_1')).toBe(true);
+  });
+});
+
+describe('stale round-1 answers behind a round-2 cannot_tell', () => {
+  // round 1 and round 2 both mark vidG|vidH, but the round-2 answer is cannot_tell
+  const S1 = R1 + line({ answer: 'same_recording', target: 'vidG|vidH', n: 4 }) + '\n';
+  it('is found by the plan only for the same marker', () => {
+    const plan = planImport(new Map([[1, S1], [2, R2]]));
+    expect(plan.staleRound1.map((s) => [s.round, s.n, s.target])).toEqual([[2, 2, 'vidG|vidH']]);
+    expect(planImport(new Map([[1, R1], [2, R2]])).staleRound1).toEqual([]);
+    const otherMarker = R2 + line({ answer: 'cannot_tell', target: 'vidC|vidD', n: 5, uid: 'u_sc', role: 'second_checker' }) + '\n';
+    expect(planImport(new Map([[1, R1], [2, otherMarker]])).staleRound1).toEqual([]);       // the second checker never marked vidC|vidD in round 1
+  });
+  it('dry run prints it clearly; --write refuses unless --allow-stale-round1; nothing is written when refused', async () => {
+    const t = setup({ 1: S1, 2: R2 });
+    await t.run([]);
+    expect(text(t.logs)).toMatch(/STALE ROUND 1: 1 round-2 "cannot_tell" pair\(s\).*round 2 pair 2 \(vidG\|vidH\)[\s\S]*--write would refuse unless --allow-stale-round1/);
+    await expect(t.run(['--write'])).rejects.toThrow(/stale round-1 answer\(s\).*--allow-stale-round1/);
+    expect(writeCount(t.f)).toBe(0);
+    t.logs.length = 0;
+    await t.run(['--write', '--allow-stale-round1']);
+    expect(text(t.logs)).toMatch(/--allow-stale-round1 given: continuing/);
+    expect(insertedInto(t.f, 'rt_marks')).toBe(7);
+  });
+  it('a round-1-only import is not affected', async () => {
+    const t = setup({ 1: S1, 2: R2 });
+    await t.run(['--write', '--round', '1']);
+    expect(insertedInto(t.f, 'rt_marks')).toBe(4);
   });
 });

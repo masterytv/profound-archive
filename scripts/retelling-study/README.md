@@ -68,7 +68,7 @@ $R/s0/snapshot.ts --write                   # rt_runs + rt_snapshot rows + resul
 $R/s1/prepare.ts --write                    # reads rt_snapshot, verifies every transcript hash; one rt_runs row
 $R/s1/dup-borderline.ts                     # same, from the frozen snapshot
 $R/s1/pilot-sample.ts
-$R/s1/import-dup-marks.ts --write           # appends the duplicate-check marks to rt_marks (refuses if any exist for the same round, marker and target)
+$R/s1/import-dup-marks.ts --write           # appends the duplicate-check marks to rt_marks (skips identical rows already there; refuses on a different answer)
 ```
 
 Tests (no network, no database):
@@ -147,8 +147,8 @@ All constants are in `lib/config.ts` / `lib/language.ts` with their protocol sec
 | 1 | Group by frozen `person_key` | `anon:*` are one video each and never in the cohort |
 | 1b | People with one video in the snapshot | dropped here so their transcripts are never read; identical outcome to step 4 for them |
 | 1c | Minimum length | a telling with **fewer than 1,000 tokens** (`MIN_TELLING_WORDS`, whole transcript, the duplicate-rule tokenizer below) is excluded before the duplicate step and counted as its own flow step. Listed in `out/s1_short_tellings.csv`. |
-| 2 | Duplicate recordings (rule of 2026-12-07, PROTOCOL sections 4.2 and 13) | Two tellings by the same person are the **same recording** when, on the tokens of each transcript with the **first 500 tokens skipped** (`DUP_SKIP_WORDS`), the in-order matching blocks of **5 or more** tokens (`DUP_MIN_BLOCK`) cover **>= 0.27** (`DUP_COVERAGE_MIN`) of the **shorter** skipped sequence **and** at least one matching block is **>= 50** tokens (`DUP_LONG_RUN_MIN`). Both limits inclusive. Matching blocks are those of Python `difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()`, ported in `lib/difflib.ts` and checked block for block against Python in `tests/fixtures/`. Tokenizer (`dupTokens` in `lib/text.ts`, the one the calibration used): NFKD, drop every non-ASCII character, lowercase, `[a-z0-9']+`. Videos are taken in upload order (ties by video id); a video is removed if it is the same recording as an already kept video (the kept one with the highest coverage is logged), so the earliest upload of a cluster always survives and a chain A~B, B~C with A not like C keeps A and C. A clip cut from a longer interview is the same recording. |
-| 2' | Lossless pre-filter and reporting | A pair is only aligned if it passes a filter that is **necessary** for the rule: a 50-token common block holds 43 consecutive word 8-grams of the first transcript that all occur in the second, so a pair without 43 consecutive 8-gram hits cannot satisfy the rule (proof in the header of `lib/dedup.ts`; `tests/dup-rule.test.ts` checks it on random pairs). For **every pair that passes**, the S1 log and `out/dup_pairs_scored.csv` give coverage, longest run, both word counts and the decision; `out/s1_duplicates_removed.csv` has kept, removed, coverage, longest run, word counts. The old Jaccard / containment rule and its files are gone. |
+| 2 | Duplicate recordings (rule of 2026-12-07, PROTOCOL sections 4.2 and 13) | Two tellings by the same person are the **same recording** when, on the tokens of each transcript with the **first 500 tokens skipped** (`DUP_SKIP_WORDS`), the in-order matching blocks of **5 or more** tokens (`DUP_MIN_BLOCK`) cover **>= 0.27** (`DUP_COVERAGE_MIN`) of the **shorter** skipped sequence **and** at least one matching block is **>= 50** tokens (`DUP_LONG_RUN_MIN`). Both limits inclusive. Matching blocks are those of Python `difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()`, ported in `lib/difflib.ts` and checked block for block against Python in `tests/fixtures/`. Tokenizer (`dupTokens` in `lib/text.ts`, the calibration's tokenization; it matches the calibration for the coverage figures, while the longest-run figures on the marking page were measured on timestamped caption words, see PROTOCOL section 13): NFKD, drop every non-ASCII character, lowercase, `[a-z0-9']+`. Same-recording pairs are grouped **transitively** (union-find over every pair that satisfies the rule): chains are one recording, so A~B and B~C make A, B and C one group even when A and C do not match (PROTOCOL section 13). Only the **earliest upload of each group** is kept (ties by video id); the rest are removed, independently of the order the videos are read in. `out/s1_duplicates_removed.csv` names, for every removed video, the kept video of its group, the group size and the evidence pair (`evidence_with`, with its coverage and longest run); `linked_via` is `direct` when the removed video matches the kept one itself, otherwise the videos that link it to the kept one (kept > ... > removed, e.g. `B` or `B > C`). The S1 log counts the groups, how many are chains (some pair of members does not match: A~B, B~C, A!~C) and how many removed videos match the kept video only through another member. A clip cut from a longer interview is the same recording. |
+| 2' | Lossless pre-filter and reporting | A pair is only aligned if it passes a filter that is **necessary** for the rule: a 50-token common block holds 43 consecutive word 8-grams of the first transcript that all occur in the second, so a pair without 43 consecutive 8-gram hits cannot satisfy the rule (proof in the header of `lib/dedup.ts`; `tests/dup-rule.test.ts` checks it on random pairs). For **every pair that passes**, the S1 log and `out/dup_pairs_scored.csv` give coverage, longest run, both word counts and the decision; `out/s1_duplicates_removed.csv` has kept, removed, coverage, longest run, word counts, group size, evidence pair and `linked_via` (above). S1 aligns the **earlier upload first**, while the calibration aligned by **lower video id**; coverage differs by at most 0.001 on the overlapping pairs. The old Jaccard / containment rule and its files are gone. |
 | 3 | English check | stop-word ratio (stop-word tokens / all tokens) **< 0.30** is excluded. List of 75 English function words in `lib/language.ts`, chosen to avoid words common in other languages ("a", "me", "no", "in", "an", "die", "son"). English text scores about 0.40 to 0.50 with it. **Not calibrated on the archive.** Every video within 0.05 of the cut, kept or excluded, is listed (console and `out/s1_language_flags.csv`) for the owner to look at. |
 | 4 | People with >= 2 remaining tellings | |
 | 5 | Cap of 4 | earliest, latest, and the two interior tellings closest to 1/3 and 2/3 of the time span, filled one after the other. Time is the upload date (`nde_vids.date`, falling back to ingestion time when missing). Ties (equal dates or equal distance) are broken by `sha256(cap-seed, person_key, video_id)`, seed `rt-cap-v1`, so the result does not depend on input order. |
@@ -179,17 +179,30 @@ Duplicate check (`s1/dup-borderline.ts`): scores every pair of tellings (>= 1,00
 `coverage_at_or_above` (among pairs with a run >= 50) and `run_below` and `run_at_or_above` (among pairs with coverage
 >= 0.27), each with coverage, longest run, word counts, titles and a short excerpt of the longest shared run.
 
+**Limit of the `run_below` group:** its pre-filter floor is a 30-word run (23 consecutive shared 8-grams), and the
+pre-filter is lossless only for runs of 30 words or more. Pairs whose longest run is under about 36 words are mostly
+not listed, so narrated readings with runs of 22-24 words never appear in this file; it cannot show how many such
+pairs exist. A transcript missing from the database is an error here, as in `s1/prepare.ts`, never an empty text.
+
 Duplicate-check marks (`s1/import-dup-marks.ts`): reads `out/dup_marks_raw.jsonl` (round 1) and
 `out/dup_marks2_raw.jsonl` (round 2), maps them onto `rt_marks` (`mark_kind` `dup_threshold`, `shown_ai_answer` false,
-`sample_id` `dupcheck-r1` / `dupcheck-r2`, the marker's name is not stored) and prints counts by round and answer.
-Round-1 marks get a note saying the page showed only each video's opening ~130 words and that the marks were not used to
-set the rule. Round 2's `cannot_tell` answers are **not imported**: `rt_marks_dup_target_shape` only allows
-`same_recording` and `different_recording` for this kind and the migration is unchanged; they are counted and listed
-in the output (the raw export keeps them). The narrated-reading flag of round 2 is kept in `fields.narrated`. Dry run
-by default (no database access; `--check-db` adds a read-only conflict check). `--write` inserts append-only, round 1
-before round 2 (the latest row wins in `rt_latest_marks`, and two round-1 pairs were re-marked in round 2), and refuses
-if any row for the same (round, marker, target) exists, if round-2 rows exist when round 1 is imported, or if the
-`rt_*` tables do not exist.
+`sample_id` `dupcheck-r1` / `dupcheck-r2`) and prints counts by round and answer. The marker's name and the artifact's
+platform user id are not stored: `marker_id` is a role code (`owner`; `second_checker_1`, `second_checker_2`, ...
+numbered in order of first mark; a role with two distinct user ids is numbered too, `owner_1`, `owner_2`), and the
+user id inside `fields.artifact_id` is replaced by that code. Round-1 marks get a note saying the page showed only each
+video's opening ~130 words and that the marks were not used to set the rule. Round 2's `cannot_tell` answers are **not
+imported**: `rt_marks_dup_target_shape` only allows `same_recording` and `different_recording` for this kind and the
+migration is unchanged; they are counted and listed in the output (the raw export keeps them). If such a pair was
+answered by the same marker in round 1, the round-1 row would stay the latest answer in `rt_latest_marks`; the script
+prints that as `STALE ROUND 1` and `--write` refuses unless `--allow-stale-round1` is given. The narrated-reading flag
+of round 2 is kept in `fields.narrated`. Only one pair was marked in both rounds (round-1 pair 18 is round-2 pair 18);
+round-2 pair 15 is round-1 pair 46, which was never marked in round 1. Dry run by default (no database access;
+`--check-db` adds a read-only check). `--write` inserts append-only, round 1 before round 2 (the latest row wins in
+`rt_latest_marks`). **Re-imports are safe:** a row already present with the identical (round, marker, target, answer) is
+skipped and counted; `--write` refuses only if an existing row for the same (round, marker, target) has a different
+answer, if round-1 rows would be inserted while round-2 rows exist, on the stale round-1 case above, or if the `rt_*`
+tables do not exist. `--marker-role owner|second_checker` imports one role's marks only (the owner first, because of
+the round order; marker codes do not depend on the filter), `--round 1|2` one round.
 
 ## Pending for S2 (not built)
 

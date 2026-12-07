@@ -199,7 +199,8 @@ describe('dedupPerson: earliest upload kept', () => {
   it('removes the later copy and logs kept, removed, coverage, longest run and word counts', () => {
     const r = dedupPerson([D('late', 9, base), D('early', 2, base)], rule, { personCode: 'P1' });
     expect(r.kept).toEqual(['early']);
-    expect(r.removals).toEqual([{ kept: 'early', removed: 'late', coverage: 1, longest_run: 190, words_kept: 200, words_removed: 200 }]);
+    expect(r.removals).toEqual([{ kept: 'early', removed: 'late', coverage: 1, longest_run: 190, words_kept: 200, words_removed: 200, group_size: 2, linked_via: [], evidence_with: 'early' }]);
+    expect(r.groups).toEqual([{ kept: 'early', members: ['early', 'late'], chain: false, indirect: 0 }]);
     expect(r.pairs).toEqual([{ person_code: 'P1', a: 'early', b: 'late', coverage: 1, longest_run: 190, words_a: 200, words_b: 200, same: true }]);
   });
   it('different interviews are both kept and are not even scored (they fail the pre-filter)', () => {
@@ -240,31 +241,85 @@ describe('dedupPerson: earliest upload kept', () => {
     expect(r.removals.map((x) => x.removed).sort()).toEqual(['v2', 'v3']);
     expect(dedupPerson([D('zz', 1, base), D('aa', 1, base)], rule).kept).toEqual(['aa']);
   });
-  it('compares only against kept videos: a chain A~B, B~C with A not like C keeps A and C', () => {
-    const w = seq('w', 400);
-    const A = w.slice(0, 200), B = w.slice(120, 320), C = w.slice(240, 400);
-    // with skip 10: A'=w10..199, B'=w130..319, C'=w250..399
-    const r = dedupPerson([D('A', 1, A), D('B', 2, B), D('C', 3, C)], rule);
+  // A chain of windows over one long text: neighbouring windows overlap, windows two apart do not.
+  const w = seq('w', 2000);
+  const win = (k: number) => w.slice(k * 120, k * 120 + 200);          // window k covers w[120k, 120k+200): overlap with k+1 is 80 words, with k+2 none
+  const ids = ['A', 'B', 'C', 'D', 'E'];
+  const chainVideos = (n: number, days: number[]) => ids.slice(0, n).map((id, k) => D(id, days[k], win(k)));
+  const permutations = <T,>(xs: T[]): T[][] => (xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+
+  it('chains are one recording: A~B, B~C with A not like C keeps only the earliest (A); C is removed via B', () => {
+    const r = dedupPerson(chainVideos(3, [1, 2, 3]), rule);
     const ab = r.pairs.find((p) => p.a === 'A' && p.b === 'B')!;
     const bc = r.pairs.find((p) => p.a === 'B' && p.b === 'C')!;
     expect(ab.same).toBe(true);
     expect(bc.same).toBe(true);
     expect(r.pairs.find((p) => p.a === 'A' && p.b === 'C')).toBeUndefined();   // no overlap at all
-    expect(r.kept).toEqual(['A', 'C']);
-    expect(r.removals).toEqual([{ kept: 'A', removed: 'B', coverage: ab.coverage, longest_run: ab.longest_run, words_kept: 200, words_removed: 200 }]);
+    expect(r.kept).toEqual(['A']);
+    expect(r.removals).toEqual([
+      { kept: 'A', removed: 'B', coverage: ab.coverage, longest_run: ab.longest_run, words_kept: 200, words_removed: 200, group_size: 3, linked_via: [], evidence_with: 'A' },
+      { kept: 'A', removed: 'C', coverage: bc.coverage, longest_run: bc.longest_run, words_kept: 200, words_removed: 200, group_size: 3, linked_via: ['B'], evidence_with: 'B' },
+    ]);
+    expect(r.groups).toEqual([{ kept: 'A', members: ['A', 'B', 'C'], chain: true, indirect: 1 }]);
   });
-  it('when a video matches two kept videos the one with the higher coverage is logged (earliest wins a tie)', () => {
-    // VV shares 80 words with each of two kept videos that are not like each other: a tie on coverage, the earlier kept video is logged
+  it('the earliest video matching both others (B!~C) is still one group: a chain with the kept video in the middle, nobody linked indirectly', () => {
+    // A~B and A~C but B and C overlap nothing: B-A-C is a chain with the kept video in the middle
+    const a = seq('x', 300);
+    const r = dedupPerson([D('A', 1, a.slice(0, 300)), D('B', 2, [...seq('hh', 10), ...a.slice(10, 150), ...seq('b', 100)]), D('C', 3, [...seq('hh', 10), ...seq('c', 100), ...a.slice(160, 300)])], rule);
+    expect(r.kept).toEqual(['A']);
+    expect(r.groups).toEqual([{ kept: 'A', members: ['A', 'B', 'C'], chain: true, indirect: 0 }]);
+    expect(r.removals.map((x) => x.linked_via)).toEqual([[], []]);
+  });
+  it('groups of 4 and 5 in a line: one video kept, linked_via runs from the kept video to the removed one', () => {
+    const r4 = dedupPerson(chainVideos(4, [1, 2, 3, 4]), rule);
+    expect(r4.kept).toEqual(['A']);
+    expect(r4.groups).toEqual([{ kept: 'A', members: ['A', 'B', 'C', 'D'], chain: true, indirect: 2 }]);
+    expect(r4.removals.map((x) => [x.removed, x.linked_via, x.evidence_with, x.group_size])).toEqual([['B', [], 'A', 4], ['C', ['B'], 'B', 4], ['D', ['B', 'C'], 'C', 4]]);
+    const r5 = dedupPerson(chainVideos(5, [1, 2, 3, 4, 5]), rule);
+    expect(r5.kept).toEqual(['A']);
+    expect(r5.removals.map((x) => [x.removed, x.linked_via])).toEqual([['B', []], ['C', ['B']], ['D', ['B', 'C']], ['E', ['B', 'C', 'D']]]);
+  });
+  it('the earliest upload may be in the middle of the chain: it is kept, both ends are removed', () => {
+    // upload order C < B < D < A < E, chain order A-B-C-D-E: the earliest (C) sits in the middle
+    const r = dedupPerson(ids.map((id, k) => D(id, [4, 2, 1, 3, 5][k], win(k))), rule);
+    expect(r.kept).toEqual(['C']);
+    expect(r.groups).toEqual([{ kept: 'C', members: ['C', 'B', 'D', 'A', 'E'], chain: true, indirect: 2 }]);
+    const by = Object.fromEntries(r.removals.map((x) => [x.removed, x]));
+    expect(by.B.linked_via).toEqual([]);
+    expect(by.D.linked_via).toEqual([]);
+    expect(by.A.linked_via).toEqual(['B']);
+    expect(by.E.linked_via).toEqual(['D']);
+    expect(by.A.kept).toBe('C');
+  });
+  it('independent chains and unrelated videos stay separate groups', () => {
+    const other = seq('o', 400);
+    const r = dedupPerson([...chainVideos(3, [1, 2, 3]), D('X', 4, other), D('Y', 5, other), D('Z', 6, seq('zz', 200))], rule);
+    expect(r.kept).toEqual(['A', 'X', 'Z']);
+    expect(r.groups.map((g) => [g.kept, g.members, g.chain])).toEqual([['A', ['A', 'B', 'C'], true], ['X', ['X', 'Y'], false]]);
+  });
+  it('the result is identical for every input order of a 5-chain (all 120 permutations)', () => {
+    const vids = chainVideos(5, [3, 1, 4, 2, 5]);
+    const ref = JSON.stringify(dedupPerson(vids, rule, { personCode: 'P' }));
+    const perms = permutations(vids);
+    expect(perms).toHaveLength(120);
+    for (const p of perms) expect(JSON.stringify(dedupPerson(p, rule, { personCode: 'P' }))).toBe(ref);
+  });
+  it('when a video matches two others the group is still one: the earliest is kept and the removed ones name their evidence', () => {
+    // VV shares 80 words with each of two videos that are not like each other
     const P = seq('pp', 80), Q = seq('qq', 80);
     const KA = [...seq('hd', 10), ...P, ...seq('fa', 100)], KB = [...seq('hd', 10), ...Q, ...seq('fb', 100)];
     const VV = [...seq('hd', 10), ...P, ...Q];                                   // 160 skipped words: 80 from each
     const t = dedupPerson([D('KA', 1, KA), D('KB', 2, KB), D('VV', 3, VV)], rule);
     expect(t.pairs.filter((p) => p.b === 'VV').map((p) => p.coverage)).toEqual([0.5, 0.5]);
-    expect(t.removals).toEqual([{ kept: 'KA', removed: 'VV', coverage: 0.5, longest_run: 80, words_kept: 190, words_removed: 170 }]);
+    expect(t.kept).toEqual(['KA']);
+    expect(t.removals).toEqual([
+      { kept: 'KA', removed: 'KB', coverage: 0.5, longest_run: 80, words_kept: 190, words_removed: 190, group_size: 3, linked_via: ['VV'], evidence_with: 'VV' },
+      { kept: 'KA', removed: 'VV', coverage: 0.5, longest_run: 80, words_kept: 190, words_removed: 170, group_size: 3, linked_via: [], evidence_with: 'KA' },
+    ]);
   });
   it('is independent of input order', () => {
-    const w = seq('o', 300);
-    const vids = [D('x', 1, w.slice(0, 200)), D('y', 2, w.slice(100, 300)), D('z', 3, seq('zz', 200)), D('t', 4, w.slice(0, 200))];
+    const o = seq('o', 300);
+    const vids = [D('x', 1, o.slice(0, 200)), D('y', 2, o.slice(100, 300)), D('z', 3, seq('zz', 200)), D('t', 4, o.slice(0, 200))];
     const a = dedupPerson(vids, rule), b = dedupPerson([...vids].reverse(), rule);
     expect(JSON.stringify(b)).toBe(JSON.stringify(a));
   });

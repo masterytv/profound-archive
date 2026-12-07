@@ -6828,9 +6828,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/dedup.ts": {
-    "mtime": 1796675241.5304308,
-    "seen": 1796676196.8067174,
-    "ast_hash": "163b6a78a83d8df2c1f6bd86d7ca939e",
+    "mtime": 1796677769.6983006,
+    "seen": 1796677787.4219375,
+    "ast_hash": "89f823ddb16d52f29d7c1701302185cc",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/env.ts": {
@@ -6888,9 +6888,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/text.ts": {
-    "mtime": 1796675190.2481284,
-    "seen": 1796676196.8069384,
-    "ast_hash": "d105d88e2f121e3d46431fe47cbc5e7c",
+    "mtime": 1796677419.743672,
+    "seen": 1796677634.041345,
+    "ast_hash": "d51c8dd5fd79ad5041684877fd7fc9ad",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/eligibility.ts": {
@@ -6906,9 +6906,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/dup-borderline.ts": {
-    "mtime": 1796675296.5795205,
-    "seen": 1796676196.8070047,
-    "ast_hash": "ee8a187e118b50b98fa0f5d9041b0318",
+    "mtime": 1796677529.4026892,
+    "seen": 1796677634.0414424,
+    "ast_hash": "ae6561e9b8fca98084069c43ca3d0c44",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/load.ts": {
@@ -6924,15 +6924,15 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/pipeline.ts": {
-    "mtime": 1796675263.200114,
-    "seen": 1796676196.8070695,
-    "ast_hash": "10988b03e0c451c878b7374c3ea234dc",
+    "mtime": 1796677545.5244994,
+    "seen": 1796677634.0415134,
+    "ast_hash": "d8741890d82caece04b4884094273932",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/prepare.ts": {
-    "mtime": 1796675271.4161131,
-    "seen": 1796676196.8070714,
-    "ast_hash": "5da18ca5ad109317c8a892e3f865d600",
+    "mtime": 1796677769.6994576,
+    "seen": 1796677787.422392,
+    "ast_hash": "899e45f61852e3a795f8797a4b8fb3ed",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/fakes.ts": {
@@ -6960,9 +6960,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/s1-prepare.test.ts": {
-    "mtime": 1796675491.390686,
-    "seen": 1796676196.807179,
-    "ast_hash": "0be1ecb34b554250ff12a2b990926e98",
+    "mtime": 1796677582.2299337,
+    "seen": 1796677634.0417726,
+    "ast_hash": "3edffb4e785aafa992e108b1b7bfb4d5",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/setpiece-dates-profile.test.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796674985.7886934,
-    "seen": 1796676196.8279831,
-    "ast_hash": "29c5696dbb7e547ee5a5d435f741207c",
+    "mtime": 1796677351.3668532,
+    "seen": 1796677634.0824015,
+    "ast_hash": "26212b2e458d5a132ac217abd85a5473",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7020,9 +7020,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/README.md": {
-    "mtime": 1796675857.0888135,
-    "seen": 1796676196.8284166,
-    "ast_hash": "c54e48bf6effca98be2526c1facb0276",
+    "mtime": 1796677776.211407,
+    "seen": 1796677787.4475083,
+    "ast_hash": "feaf8c6b97f17c5127d00b7cefd3e876",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/personmap.ts": {
@@ -7104,15 +7104,15 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s1/import-dup-marks.ts": {
-    "mtime": 1796675905.308169,
-    "seen": 1796676196.8070068,
-    "ast_hash": "e7e17f2162523329bea9c409da052015",
+    "mtime": 1796677484.3232508,
+    "seen": 1796677634.0414455,
+    "ast_hash": "5de126474f2eb6cd9e75274ed119ed0e",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/dup-rule.test.ts": {
-    "mtime": 1796675428.3478286,
-    "seen": 1796676196.8070738,
-    "ast_hash": "76701b44a9e73f30d51ddd6ad36fb89c",
+    "mtime": 1796677769.6990557,
+    "seen": 1796677787.4223936,
+    "ast_hash": "e539b947f6c22663301104c4174617f0",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/fixtures/difflib_fixtures.json": {
@@ -7128,9 +7128,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/import-dup-marks.test.ts": {
-    "mtime": 1796675585.736152,
-    "seen": 1796676196.807104,
-    "ast_hash": "0b3a634d5280a60e9af08ed8fb073aeb",
+    "mtime": 1796677580.0454648,
+    "seen": 1796677634.0416732,
+    "ast_hash": "939fd757b93f65e7c0dc1a2ee2d5f057",
     "semantic_hash": ""
   },
   "scripts/retelling-study/dupcheck/README.md": {
