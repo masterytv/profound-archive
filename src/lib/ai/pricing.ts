@@ -25,6 +25,9 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     // Direct Anthropic. Batch API calls bill at 50% of these — halve at the call site.
     // claude-sonnet-5 has intro pricing of $2/$10 through 2026-08-31; list price below.
     'claude-haiku-4-5': { inputPerM: 1, outputPerM: 5 },
+    // Haiku 5.5: $0.10/$0.50 per M tokens up to 100K input tokens; above 100K input tokens the price is $0.50/$2.50
+    // (this table has no long-context tier, so the research estimator refuses prompts over 100K).
+    'claude-haiku-5-5': { inputPerM: 0.10, outputPerM: 0.50 },
     'claude-sonnet-5': { inputPerM: 3, outputPerM: 15 },
     'claude-sonnet-5-5': { inputPerM: 2, outputPerM: 10 }, // blog pipeline default from 2026-11
     'claude-sonnet-4-5': { inputPerM: 3, outputPerM: 15 }, // blog pipeline

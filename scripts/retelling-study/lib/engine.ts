@@ -16,9 +16,9 @@ import {
   MAX_BYTES_PER_BATCH, MAX_REQUESTS_PER_BATCH, makeCustomId, parseCustomId, pollBatch, streamResults, buildParams,
   type BatchRequest, type Effort, type RequestParams,
 } from '../../book-tally/lib/batch';
-import { classifyOutcome, maxTokensFor } from '../../book-tally/job2/rows';
+import { classifyOutcome } from '../../book-tally/job2/rows';
 import { fingerprint } from '../../book-tally/job2/estimate';
-import { RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, type PaidStage } from './config';
+import { MAX_TOKENS_CAP, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
 import { sha256Hex } from './hash';
 import {
   BudgetRefusal, assertRetryBudget, checkBudget, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
@@ -48,16 +48,19 @@ export interface BuiltRequest {
   key: string;
   person_code: string;
   attempt: number;
+  /** max_tokens actually sent: sized from the expected output (requestMaxTokens), doubled once per earlier truncation. */
   maxTokens: number;
   params: RequestParams;
   /** Fingerprint line: independent of attempt and of a raised max_tokens. */
   line: string;
   /** Transcript words in the request (reporting only). */
   words: number;
+  /** Modelled output (incl. reasoning) BEFORE the max_tokens clamp: estimateItems clamps it, so expected never exceeds max_tokens. */
   expectedOutputTokens: number;
 }
 
-export interface Overrides { attempt: number; maxTokens: number }
+/** A retry or a first attempt inside a re-build: the attempt number and how many truncations came before (each doubles max_tokens). */
+export interface Overrides { attempt: number; raises: number }
 
 export interface StoredMessage {
   model?: string | null;
@@ -113,12 +116,13 @@ export interface MakeRequestInput {
 export function makeRequest(i: MakeRequestInput): BuiltRequest {
   const o = i.overrides?.get(i.key);
   const attempt = o?.attempt ?? 1;
-  const maxTokens = o?.maxTokens ?? i.def.maxTokens;
+  const baseMaxTokens = requestMaxTokens(i.expectedOutputTokens, i.def.maxTokens);
+  const maxTokens = raisedMaxTokens(baseMaxTokens, o?.raises ?? 0);
   const params = buildParams({
     model: i.def.model, system: i.def.prompt.system, user: i.user, maxTokens, effort: i.def.effort,
     schema: i.def.prompt.schema, cacheSystem: false,
   });
-  const line = [i.key, i.def.model, i.def.effort, i.def.maxTokens, i.def.prompt.sha256, sha256Hex(i.user)].join('|');
+  const line = [i.key, i.def.model, i.def.effort, i.def.maxTokens, baseMaxTokens, i.def.prompt.sha256, sha256Hex(i.user)].join('|');
   return { key: i.key, person_code: i.person_code, attempt, maxTokens, params, line, words: i.words, expectedOutputTokens: i.expectedOutputTokens };
 }
 
@@ -208,11 +212,18 @@ export function estimateLines(def: Pick<StageDef, 'stage' | 'runId' | 'model' | 
     `ESTIMATE ${def.stage} run=${def.runId}`,
     `  ${def.model} effort=${def.effort}: ${s.requests} requests, ${s.inputTokens.toLocaleString('en-US')} input tokens (mean ${Math.round(s.meanPromptTokens).toLocaleString('en-US')}/request), ` +
       `${s.outputTokens.toLocaleString('en-US')} assumed output tokens incl. reasoning (${Math.round(s.outputTokens / Math.max(1, s.requests))}/request)`,
-    `  expected cost ${formatUsd(s.expectedUsd)} (batch prices, 50% discount, no cache); first-attempt worst case ${formatUsd(s.firstAttemptWorstUsd)} (every response at max_tokens=${s.maxTokens})`,
+    `  expected cost ${formatUsd(s.expectedUsd)} (batch prices, 50% discount, no cache); first-attempt worst case ${formatUsd(s.firstAttemptWorstUsd)} ` +
+      `(every response at its own max_tokens: floor ${s.maxTokens.toLocaleString('en-US')}, sized up to ${MAX_TOKENS_CAP.toLocaleString('en-US')} from the expected output; ${s.maxTokensTotal.toLocaleString('en-US')} in total)`,
     `  token count: ${e.tokenMethod}`,
     `  cap ${formatUsd(e.budget.budgetUsd)}; study budget ${formatUsd(e.budget.studyBudgetUsd)}, ${formatUsd(e.budget.committedUsd)} committed by other runs, ${formatUsd(e.budget.remainingStudyUsd)} left`,
   ];
-  if (e.budget.worstCaseAboveCap) out.push('  NOTE: the first-attempt worst case is above the cap; submitting then needs --accept-worst-case (or a lower --max-tokens).');
+  if (s.overCap.length) {
+    out.push(
+      `  WARNING: ${s.overCap.length} request(s) have an expected output above the per-request cap of ${MAX_TOKENS_CAP.toLocaleString('en-US')} tokens and are expected to be truncated ` +
+      `(their output is counted at the cap): ${s.overCap.slice(0, 10).join(', ')}${s.overCap.length > 10 ? ', ...' : ''}`,
+    );
+  }
+  if (e.budget.worstCaseAboveCap) out.push('  NOTE: the first-attempt worst case is above the cap; submitting then needs --accept-worst-case (which still cannot exceed the whole-study budget), or a lower --max-tokens floor.');
   return out;
 }
 
@@ -234,7 +245,8 @@ export async function recordEstimate(ctx: EngineCtx, r: RecordInput): Promise<'i
   const e = r.outcome;
   const estimate = {
     fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd,
-    requests: e.est.requests, input_tokens: e.est.inputTokens, assumed_output_tokens: e.est.outputTokens, max_tokens: e.est.maxTokens,
+    requests: e.est.requests, input_tokens: e.est.inputTokens, assumed_output_tokens: e.est.outputTokens, max_tokens: e.est.maxTokens, max_tokens_total: e.est.maxTokensTotal,
+    over_cap_requests: e.est.overCap.length,
     max_attempts: RT_MAX_ATTEMPTS, prompt_tokens_by_key: e.promptTokensByKey, output_assumption: 'assumed (lib/config.ts OUTPUT_ASSUMPTION); replace with pilot actuals',
     ...(r.extraEstimate ?? {}),
   };
@@ -354,8 +366,15 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   if (committed + o.budgetUsd > STUDY_BUDGET_USD + 1e-9) {
     throw new BudgetRefusal(`Refusing to spend: cap ${formatUsd(o.budgetUsd)} plus ${formatUsd(committed)} committed by other runs is over the ${formatUsd(STUDY_BUDGET_USD)} study budget`);
   }
-  if (Number(run.estimate.first_attempt_worst_usd) > o.budgetUsd + 1e-9 && !o.acceptWorstCase) {
-    throw new BudgetRefusal(`Refusing to spend: the first-attempt worst case ${formatUsd(Number(run.estimate.first_attempt_worst_usd))} is above the cap; pass --accept-worst-case to accept that, or re-estimate with a lower --max-tokens`);
+  const worst = Number(run.estimate.first_attempt_worst_usd);
+  if (worst > o.budgetUsd + 1e-9) {
+    if (!o.acceptWorstCase) {
+      throw new BudgetRefusal(`Refusing to spend: the first-attempt worst case ${formatUsd(worst)} is above the cap; pass --accept-worst-case to accept that, or re-estimate with a lower --max-tokens floor`);
+    }
+    // --accept-worst-case lifts the CAP only, never the whole-study budget.
+    if (committed + worst > STUDY_BUDGET_USD + 1e-9) {
+      throw new BudgetRefusal(`Refusing to spend even with --accept-worst-case: the first-attempt worst case ${formatUsd(worst)} plus ${formatUsd(committed)} committed by other runs is over the ${formatUsd(STUDY_BUDGET_USD)} study budget`);
+    }
   }
   await settlePending(ctx, def, o.adoptBatch);
   const fresh = (await fetchRun(ctx.db, run.id))!;
@@ -368,8 +387,8 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   const only = new Map<string, Overrides>();
   for (const key of def.keys) {
     const s = states.get(key);
-    if (!s) { only.set(key, { attempt: 1, maxTokens: def.maxTokens }); continue; }
-    if (outcomeOf(s.last, s.maxAttempt).action === 'retry') only.set(key, { attempt: s.maxAttempt + 1, maxTokens: maxTokensFor(def.maxTokens, s.truncated) });
+    if (!s) { only.set(key, { attempt: 1, raises: 0 }); continue; }
+    if (outcomeOf(s.last, s.maxAttempt).action === 'retry') only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated });
   }
   if (only.size === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
 
@@ -379,9 +398,11 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   let bytes = 0;
   const limit = Math.floor(MAX_BYTES_PER_BATCH * 0.85);
   const chunks: BatchRequest[][] = [[]];
+  const sentMaxTokens = new Map<string, number>();
   for await (const r of def.build(only)) {
     lines.push(r.line);
     if (!only.has(r.key)) continue;
+    sentMaxTokens.set(r.key, r.maxTokens);
     const req: BatchRequest = { custom_id: customIdFor(def, r.key, r.attempt), params: r.params as BatchRequest['params'] };
     const size = Buffer.byteLength(JSON.stringify(r.params.system ?? '')) + Buffer.byteLength(String(r.params.messages[0].content)) + 2000;
     let cur = chunks[chunks.length - 1];
@@ -393,12 +414,12 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   if (fingerprint(lines) !== run.estimate.fingerprint) {
     throw new BudgetRefusal(`Refusing to spend: the requests changed since the estimate for ${run.id} (fingerprint mismatch: transcripts, prompt, model or settings differ); re-run --estimate`);
   }
-  const retries = [...only.entries()].filter(([, v]) => v.attempt > 1).map(([key, v]) => ({ key, maxTokens: v.maxTokens }));
+  const retries = [...only.entries()].filter(([, v]) => v.attempt > 1).map(([key]) => ({ key, maxTokens: sentMaxTokens.get(key)! }));
   if (retries.length) {
     assertRetryBudget({
       capUsd: o.budgetUsd, spentUsd: spentUsd(def.model, refs),
       queuedWorstUsd: queuedRetriesWorstUsd(def.model, retries, run.estimate.prompt_tokens_by_key ?? {}),
-      confirmedRetries: o.confirmRetries,
+      confirmedRetries: o.confirmRetries, committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD,
     });
   }
   await ensureStagePrompt(ctx.db, def.prompt);

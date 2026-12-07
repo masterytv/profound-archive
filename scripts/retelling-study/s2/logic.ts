@@ -154,8 +154,10 @@ export interface StoredSegment {
 
 /**
  * Why a telling leaves the study after S2, or null when it stays. Rows are those of ONE video; only the highest
- * attempt present is used. Order: narrated reading, segmentation failed, target person not found, no usable NDE
- * segment (a valid EXPERIENCER segment of type NDE).
+ * attempt present is used. Order: narrated reading, segmentation failed, target person not found, then the NDE check:
+ * a valid EXPERIENCER segment of type NDE keeps the telling; otherwise 'nde_quote_unverified' when an experiencer NDE
+ * segment was marked but its quotes failed verification, 'segmentation_failed' when nothing valid came back, and
+ * 'no_nde_segment' when valid segments exist but none is an experiencer NDE segment.
  */
 export function classifyTelling(rows: ReadonlyArray<StoredSegment>): ExclusionReason | null {
   if (rows.length === 0) return 'segmentation_failed';
@@ -165,7 +167,11 @@ export function classifyTelling(rows: ReadonlyArray<StoredSegment>): ExclusionRe
   if (cur.every((r) => !r.valid) && cur.some((r) => r.speaker === null)) return 'segmentation_failed';
   if (cur.some((r) => r.target_person_confident === false)) return 'target_not_confident';
   const valid = cur.filter((r) => r.valid);
+  const isNde = (r: StoredSegment) => r.speaker === 'EXPERIENCER' && r.segment_type === 'NDE';
+  if (valid.some(isNde)) return null;
+  // No usable NDE segment. Say WHY: the model did mark an experiencer NDE segment but its quotes failed verification
+  // (nde_quote_unverified), against no NDE segment found at all (no_nde_segment) or nothing usable in the answer.
+  if (cur.some((r) => !r.valid && isNde(r) && /quote/.test(r.error ?? ''))) return 'nde_quote_unverified';
   if (valid.length === 0) return 'segmentation_failed';
-  if (!valid.some((r) => r.speaker === 'EXPERIENCER' && r.segment_type === 'NDE')) return 'no_nde_segment';
-  return null;
+  return 'no_nde_segment';
 }

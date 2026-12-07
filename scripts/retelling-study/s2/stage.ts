@@ -11,12 +11,16 @@ import { fetchVerifiedTranscripts, readSnapshot, type SnapshotRow } from '../lib
 import { rtInsert, type Db } from '../lib/supabase';
 import { assertPlanIntact, chunk, defaultRunId, modelFor, promptOfRun, rowCountsByRaw, snapshotMap, stageParams } from '../lib/stage-common';
 import type { Env } from '../lib/env';
+import { loadDisplayNames, s2UserPrefix } from '../lib/names';
+import { ownVideos, reusableVideos, type Reuse } from '../lib/reuse';
+import { requireUpstream } from '../s3/stage';
 import { parseSegmentation, segmentRows } from './logic';
 
-export const S2_USER_PREFIX = 'Transcript:\n\n';
-
 export interface S2Plan {
+  /** ALL tellings of each person (downstream stages read them all). */
   people: StudyPerson[];
+  /** Long run only: tellings the full run already coded; their S2 rows are reused, not requested again. */
+  reuse?: Reuse;
 }
 
 export interface S2StageInput {
@@ -35,7 +39,8 @@ export function makeS2Stage(i: S2StageInput): StageDef {
   const byId = snapshotMap(i.snapshotRows);
   const personOf = new Map<string, string>();
   const keys: string[] = [];
-  for (const p of i.plan.people) for (const v of p.videos) { personOf.set(v, p.person_code); keys.push(v); }
+  for (const p of i.plan.people) for (const v of p.videos) personOf.set(v, p.person_code);
+  for (const p of i.plan.people) keys.push(...ownVideos(p.videos, i.plan.reuse));        // the long run codes only the extra tellings
   const rowOf = (v: string): SnapshotRow => {
     const r = byId.get(v);
     if (!r) throw new Error(`video ${v} of the plan is not in the snapshot`);
@@ -49,12 +54,14 @@ export function makeS2Stage(i: S2StageInput): StageDef {
         // Transcripts are fetched page by page and checked against the frozen SHA-256 BEFORE they are used.
         const got = new Map<string, string>();
         for await (const ts of fetchVerifiedTranscripts(i.db, page.map(rowOf), { pageSize: 20 })) for (const t of ts) got.set(t.videoId, t.text);
+        // The experiencer's display name (public video listing / profile) goes to the API only; never logged or stored.
+        const names = await loadDisplayNames(i.db, page.map(rowOf));
         for (const key of page) {
           const text = got.get(key);
           if (text === undefined) throw new Error(`transcript not returned for ${key}`);
           const words = wordCount(text);
           yield makeRequest({
-            def, key, person_code: personOf.get(key)!, user: S2_USER_PREFIX + text, words,
+            def, key, person_code: personOf.get(key)!, user: s2UserPrefix(names.get(key) ?? null) + text, words,
             expectedOutputTokens: Math.ceil(a.thinking + Math.ceil(words / a.wordsPerUnit) * a.perUnit), overrides,
           });
         }
@@ -96,6 +103,9 @@ export interface PlanS2Options {
   s1RunId?: string;
   pilotFile?: string;
   pilotSha?: string;
+  pilotShaFile?: string;
+  /** Long run: the completed full-mode S2 run whose rows are reused (default rt-s2-full-20261207). */
+  fullS2RunId?: string;
   maxTokens?: number;
   env: Env;
 }
@@ -121,9 +131,16 @@ export async function planS2(ctx: EngineCtx, o: PlanS2Options): Promise<S2Planne
     recordedPilotSha = ((data ?? []) as unknown as Array<{ params: { pilot_sample_sha256?: string } }>)[0]?.params?.pilot_sample_sha256;
   }
   const cohort = await buildStudyCohort({
-    db: ctx.db, mode: o.mode, snapshotRunId: o.snapshotRunId, s1RunId: o.s1RunId, pilotFile: o.pilotFile, pilotSha: o.pilotSha, recordedPilotSha, log: ctx.log,
+    db: ctx.db, mode: o.mode, snapshotRunId: o.snapshotRunId, s1RunId: o.s1RunId, pilotFile: o.pilotFile, pilotSha: o.pilotSha, pilotShaFile: o.pilotShaFile, recordedPilotSha, log: ctx.log,
   });
   const plan: S2Plan = { people: cohort.people.map((p) => ({ person_code: p.person_code, group: p.group, videos: p.videos })) };
+  if (o.mode === 'long_run') {
+    // PROTOCOL 13 (2026-12-07, decision 4): reuse the full run's S2 rows for tellings it already coded; code only the extras.
+    const full = await requireUpstream(ctx, o.fullS2RunId ?? defaultRunId('S2', 'full'), 'S2', 'full');
+    if (String(full.params.snapshot_run_id) !== cohort.snapshotRunId) throw new Error(`full S2 run ${full.id} used snapshot ${String(full.params.snapshot_run_id)}, not ${cohort.snapshotRunId}`);
+    plan.reuse = { s2_run_id: full.id, videos: reusableVideos(plan.people, (full.params.plan as S2Plan).people) };
+    ctx.log(`long run: ${plan.reuse.videos.length} tellings reused from ${full.id}; ${plan.people.flatMap((p) => ownVideos(p.videos, plan.reuse)).length} extra tellings to code`);
+  }
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S2.maxTokens;
   const effort = STAGE_SETTINGS.S2.effort;
   const def = makeS2Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId: cohort.snapshotRunId, snapshotRows: cohort.snapshotRows, plan });
@@ -139,7 +156,7 @@ export async function planS2(ctx: EngineCtx, o: PlanS2Options): Promise<S2Planne
   return {
     def, scope: o.mode === 'pilot' ? 'pilot' : o.mode === 'full' ? 'full' : null, snapshotRunId: cohort.snapshotRunId, params,
     groups: new Map(plan.people.map((p) => [p.person_code, p.group])), s1RunId: cohort.s1.id,
-    notes: [`${plan.people.length} people, ${def.keys.length} tellings`],
+    notes: [`${plan.people.length} people, ${def.keys.length} tellings to code${plan.reuse ? ` (${plan.reuse.videos.length} reused from ${plan.reuse.s2_run_id})` : ''}`],
   };
 }
 

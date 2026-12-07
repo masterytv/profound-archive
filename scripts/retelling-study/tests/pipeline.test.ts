@@ -7,7 +7,7 @@ import { writeFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { STAGE_SETTINGS } from '../lib/config';
+import { ALIGN_ORDER_SEED, RECALL_ORDER_SEED, RECALL_SEED, STAGE_SETTINGS } from '../lib/config';
 import { collectRun, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx } from '../lib/engine';
 import { sha256Hex, wordCount } from '../lib/hash';
 import { loadStagePrompt } from '../lib/rt-prompts';
@@ -16,7 +16,9 @@ import { runStage, type CliDeps } from '../lib/stage-cli';
 import { stageParams } from '../lib/stage-common';
 import { makeS2Stage } from '../s2/stage';
 import { planS3, s3FromRun } from '../s3/stage';
-import { planS4, s4FromRun } from '../s4/stage';
+import { planS4, planS4Recall, s4FromRun } from '../s4/stage';
+import { readSameEventFlow } from '../s4/flow';
+import { assignmentSwapped } from '../s4/logic';
 import { fakeDb, world, type Row } from './fakes';
 import { checkRow } from './rt-checks';
 
@@ -61,6 +63,7 @@ const s3Answer = JSON.stringify({
   telling_codes: [{ code: 'MEANING', term: null, text: 'it felt like peace', quote: 'bright light and felt peace' }],
 });
 const s4Answer = JSON.stringify({
+  same_event: 'yes', event_quote_a: 'The doctors said my heart stopped on the table', event_quote_b: 'I went through a tunnel toward a bright light',
   alignments: [
     { a_id: 'A1', b_id: 'B1', story_part: 'the accident night', covered: true, change_code: 'CONSISTENT', similar_subtype: null, quote_a: 'the accident happened on a rainy night in March', quote_b: 'the accident happened on a rainy night in March' },
     { a_id: 'A2', b_id: 'B2', story_part: 'heart stopped', covered: true, change_code: 'CONSISTENT', similar_subtype: null, quote_a: 'The doctors said my heart stopped on the table', quote_b: 'The doctors said my heart stopped on the table' },
@@ -105,7 +108,7 @@ function build(answers: { s3?: string; s4?: string } = {}) {
 describe('S2 -> S3 -> S4', () => {
   it('runs the whole chain; narrated readings and one-telling people leave; set pieces are code-made; pairs follow the protocol', async () => {
     const w = build();
-    const { f, ctx, client, snap } = w;
+    const { f, ctx, client, snap, logs } = w;
     const cap = 5;
 
     // ---- S2: a completed run whose recorded plan S3 reads
@@ -148,7 +151,7 @@ describe('S2 -> S3 -> S4', () => {
 
     // ---- S4: pairs
     const p4 = await planS4(ctx, { mode: 'pilot', env: ENV });
-    const plan4 = p4.params.plan as { pairs: Array<{ pair_id: string; kind: string; a: string; b: string }> };
+    const plan4 = p4.params.plan as { pairs: Array<{ pair_id: string; person_code: string; kind: string; a: string; b: string }> };
     expect(plan4.pairs.map((p) => `${p.a}>${p.b}:${p.kind}`)).toEqual(['a1>a2:consecutive', 'c1>c2:consecutive', 'c2>c3:consecutive', 'c1>c3:first_last']);
     expect(plan4.pairs[0].pair_id).toBe('P0001:a1:a2');
     expect(p4.params.pairs).toEqual({ consecutive: 3, first_last: 1 });
@@ -160,13 +163,57 @@ describe('S2 -> S3 -> S4', () => {
     const s4Def = await s4FromRun(ctx, (await fetchRun(f.db, p4.def.runId))!);
     expect((await collectRun(ctx, s4Def, (await fetchRun(f.db, p4.def.runId))!, { noWait: false })).status).toBe('completed');
     const al = f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId);
-    expect(al).toHaveLength(12);                                  // 4 pairs x 3 alignments, nothing left unaligned
-    expect(al.every((r) => r.valid === true && r.quote_a_verified === true && r.quote_b_verified === true && r.check_role === 'primary')).toBe(true);
-    expect(al.filter((r) => r.change_code === 'SIMILAR').every((r) => r.similar_subtype === 'MORE_SPECIFIC')).toBe(true);
-    expect(al.filter((r) => r.pair_kind === 'first_last')).toHaveLength(3);
+    expect(al).toHaveLength(16);                                  // 4 pairs x (1 same-event judgement + 3 alignments), nothing left unaligned
+    const judged = al.filter((r) => r.valid === false);
+    expect(judged).toHaveLength(4);
+    expect(judged.every((r) => r.error === 'same_event_yes' && r.change_code === null && r.quote_a_verified === true && r.quote_b_verified === true)).toBe(true);
+    const aligned = al.filter((r) => r.valid === true);
+    expect(aligned).toHaveLength(12);
+    expect(aligned.every((r) => r.quote_a_verified === true && r.quote_b_verified === true && r.check_role === 'primary')).toBe(true);
+    // blinding: the model's A is the later telling for some pairs; the stored SIMILAR subtype is mapped back accordingly
+    const swappedOf = (r: Record<string, unknown>) => assignmentSwapped(ALIGN_ORDER_SEED, String(r.pair_id));
+    expect(aligned.filter((r) => r.change_code === 'SIMILAR').every((r) => r.similar_subtype === (swappedOf(r) ? 'LESS_SPECIFIC' : 'MORE_SPECIFIC'))).toBe(true);
+    expect(new Set(plan4.pairs.map((p) => assignmentSwapped(ALIGN_ORDER_SEED, p.pair_id))).size).toBe(2);       // both orders occur among these 4 pairs
+    expect(aligned.filter((r) => r.pair_kind === 'first_last')).toHaveLength(3);
+    expect(p4.params.order_seed).toBe(ALIGN_ORDER_SEED);
+    // what the model was sent carries no part or order word, and the A transcript is the later telling exactly for the swapped pairs
+    for (const b of client.created) for (const q of b.requests.filter((x) => x.custom_id.includes('_s4_'))) {
+      const user = String(q.params.messages[0].content);
+      expect(user).not.toMatch(/earlier|later|"part"|BACKSTORY/);
+    }
     // every row of every stage is an append: one INSERT per row, UPDATE only on rt_runs
     expect(f.ops.filter((o) => o.op === 'update').every((o) => o.table === 'rt_runs')).toBe(true);
     expect(f.tables.rt_prompts).toHaveLength(3);
+
+    // ---- the same-event flow of the primary run, then the recall check (PROTOCOL 8a) with a DIFFERENT model
+    const flow = await readSameEventFlow(f.db, p4.def.runId, plan4.pairs);
+    expect(flow.pairs).toMatchObject({ total: 4, yes: 4, aligned: 4, no: 0, unclear: 0, no_answer: 0 });
+    expect(flow.people).toEqual({ total: 2, withAlignedPair: 2, dropped: 0 });
+    const HAIKU = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-haiku-5-5'))!;
+    await expect(planS4Recall(ctx, { mode: 'full', env: { ...ENV, RT_MODEL_RECALL: HAIKU } })).rejects.toThrow(/pilot step/);
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: ENV, sampleSize: 3 })).rejects.toThrow(/no model different from the primary/);
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: ENV })).rejects.toThrow(/only 4 pairs; the recall check needs 15|no model different/);
+    const rc = await planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3 });
+    expect(rc.def.runId).toBe('rt-s4-recall-20261207');
+    expect(rc.def.model).toBe(HAIKU);
+    expect(rc.def.keys).toHaveLength(3);
+    expect(rc.params).toMatchObject({ order_seed: RECALL_ORDER_SEED, recall_check: { primary_run_id: p4.def.runId, primary_model: MODEL, model_env: 'RT_MODEL_RECALL', check_role: 'recall_check', seed: RECALL_SEED, sample_size: 3 } });
+    expect(rc.def.prompt.sha256).toBe(p4.def.prompt.sha256);                      // the primary run's own prompt
+    const recOut = await estimateRun(ctx, rc.def, { client: client.asClient(), dryRun: false, budgetUsd: 2 });      // its own estimate and cap
+    await recordEstimate(ctx, { def: rc.def, scope: 'pilot', snapshotRunId: SNAP, params: rc.params, outcome: recOut, budgetUsd: 2, script: 't', gitSha: null });
+    await submitRun(ctx, rc.def, (await fetchRun(f.db, rc.def.runId))!, { budgetUsd: 2, acceptWorstCase: true, confirmRetries: false });
+    const rcDef = await s4FromRun(ctx, (await fetchRun(f.db, rc.def.runId))!);
+    expect((await collectRun(ctx, rcDef, (await fetchRun(f.db, rc.def.runId))!, { noWait: false })).status).toBe('completed');
+    const rcRows = f.tables.rt_alignments.filter((r) => r.run_id === rc.def.runId);
+    expect(rcRows).toHaveLength(12);                                              // 3 pairs x (judgement + 3 alignments)
+    expect(rcRows.every((r) => r.check_role === 'recall_check' && r.model === HAIKU)).toBe(true);
+    expect(f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId).every((r) => r.check_role === 'primary')).toBe(true);
+    expect((await fetchRun(f.db, rc.def.runId))!.model).toBe(HAIKU);
+    expect(logs.some((l) => /RECALL CHECK \(PROTOCOL 8a\): 3 pairs/.test(l))).toBe(true);
+    // idempotent: a second resume writes nothing (the existence check on rt_alignments, which has no unique key)
+    const before = f.tables.rt_alignments.length;
+    await collectRun(ctx, rcDef, (await fetchRun(f.db, rc.def.runId))!, { noWait: false });
+    expect(f.tables.rt_alignments).toHaveLength(before);
     // test-only: dump the tables so the row shapes can be loaded into a THROWAWAY local Postgres (see README, never the real database)
     if (process.env.RT_DUMP_FAKE_DB) writeFileSync(process.env.RT_DUMP_FAKE_DB, JSON.stringify(f.tables));
   });
@@ -182,6 +229,7 @@ describe('S2 -> S3 -> S4', () => {
       telling_codes: [{ code: 'TEMPLATE_TERM', term: null, text: 'a term without the term', quote: 'bright light and felt peace' }],
     });
     const badS4 = JSON.stringify({
+      same_event: 'yes', event_quote_a: 'The doctors said my heart stopped on the table', event_quote_b: 'I went through a tunnel toward a bright light',
       alignments: [
         { a_id: 'A1', b_id: 'B1', story_part: 'the accident night', covered: true, change_code: 'CONSISTENT', similar_subtype: null, quote_a: 'the accident happened on a rainy night in March', quote_b: 'the accident happened on a snowy night in March' },
         { a_id: 'A2', b_id: 'B9', story_part: 'tunnel and light', covered: true, change_code: 'CONSISTENT', similar_subtype: null, quote_a: 'I went through a tunnel toward a bright light', quote_b: 'I went through a tunnel toward a bright light' },
@@ -213,11 +261,15 @@ describe('S2 -> S3 -> S4', () => {
     const al = f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId);
     // two alignable details per telling (the invented and the unknown-segment details never reach S4); per pair: A1/B1 has an unverified quote, A2/B9 an unknown id, B2 is left out
     const byErr = (e: string) => al.filter((r) => r.error === e).length;
-    expect(byErr('quote_b_not_found')).toBe(4);
-    expect(byErr('unknown_b_id')).toBe(4);
-    expect(byErr('detail_not_aligned')).toBe(4);              // B2 of each pair was never mentioned
-    expect(al.some((r) => r.valid === true)).toBe(false);
-    expect(al.filter((r) => r.error === 'quote_b_not_found').every((r) => r.quote_a_verified === true && r.quote_b_verified === false && r.quote_b_norm_offset === null)).toBe(true);
+    // the model's side names follow the stored side: a swapped pair reports the same fault as quote_a / unknown_a_id
+    const either = (x: string, y: string) => byErr(x) + byErr(y);
+    expect(either('quote_b_not_found', 'quote_a_not_found')).toBe(4);
+    expect(either('unknown_b_id', 'unknown_a_id')).toBe(4);
+    expect(byErr('detail_not_aligned')).toBe(4);              // the model's B2 of each pair was never mentioned
+    expect(al.filter((r) => r.valid === true)).toHaveLength(0);
+    expect(al.filter((r) => r.error === 'same_event_yes')).toHaveLength(4);
+    const bad = al.filter((r) => r.error === 'quote_b_not_found' || r.error === 'quote_a_not_found');
+    expect(bad.every((r) => (r.error === 'quote_b_not_found' ? r.quote_a_verified === true && r.quote_b_verified === false && r.quote_b_norm_offset === null : r.quote_b_verified === true && r.quote_a_verified === false && r.quote_a_norm_offset === null))).toBe(true);
     if (process.env.RT_DUMP_FAKE_DB) writeFileSync(process.env.RT_DUMP_FAKE_DB.replace(/(\.json)?$/, '-flawed.json'), JSON.stringify(f.tables));
   });
 
@@ -242,11 +294,18 @@ describe('command line', () => {
   const hooks = { stage: 'S2' as const, script: 's2/segment.ts', summary: 's', plan: async () => { throw new Error('plan must not run'); }, fromRun: async () => { throw new Error('no'); } };
 
   it('needs exactly one action and exactly one cohort mode', async () => {
-    await expect(runStage(hooks, ['--pilot'], deps())).rejects.toThrow(/exactly one of --estimate, --submit, --resume/);
+    await expect(runStage(hooks, ['--pilot'], deps())).rejects.toThrow(/exactly one of --estimate, --submit/);
     await expect(runStage(hooks, ['--estimate', '--submit', '--pilot'], deps())).rejects.toThrow(/exactly one of --estimate/);
     await expect(runStage(hooks, ['--estimate'], deps())).rejects.toThrow(/exactly one of --pilot, --full, --long-run/);
     await expect(runStage(hooks, ['--estimate', '--pilot', '--full'], deps())).rejects.toThrow(/exactly one of --pilot/);
     await expect(runStage(hooks, ['--submit', '--pilot', '--dry-run'], deps())).rejects.toThrow(/--dry-run only goes with --estimate/);
+  });
+  it('--confirm-spend is an alias of --submit; the recall check belongs to S4 and to the pilot', async () => {
+    await expect(runStage(hooks, ['--confirm-spend', '--pilot', '--budget-usd', '5'], deps())).rejects.toThrow(/no rt_runs row rt-s2-pilot-20261207; run --estimate first/);
+    await expect(runStage(hooks, ['--confirm-spend', '--estimate', '--pilot'], deps())).rejects.toThrow(/exactly one of --estimate, --submit/);
+    await expect(runStage(hooks, ['--estimate', '--pilot', '--recall-check', '--budget-usd', '5'], deps())).rejects.toThrow(/belong to the S4 script/);
+    const s4 = { ...hooks, stage: 'S4' as const, script: 's4/align.ts', planRecall: async () => { throw new Error('no'); } };
+    await expect(runStage(s4, ['--estimate', '--full', '--recall-check', '--budget-usd', '5'], deps())).rejects.toThrow(/pilot step/);
   });
   it('an estimate refuses before reading anything when the model is not set or has no price row', async () => {
     const d = deps({ env: {} });

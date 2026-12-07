@@ -2,7 +2,8 @@
  * S3 stage definition: plan (the usable tellings of S2), request building, response storage, SET_PIECE by code.
  */
 import { OUTPUT_ASSUMPTION, STAGE_SETTINGS, type StudyMode } from '../lib/config';
-import { applyExclusions, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
+import { groupByRun, ownVideos, type Reuse } from '../lib/reuse';
+import { applyExclusions, assertUpstreamPilotSha, readPilotShaRecord, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, fetchRun, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { wordCount } from '../lib/hash';
 import { prepareTranscript } from '../lib/quotes';
@@ -15,8 +16,11 @@ import { classifyTelling, segmentSpanEnd, type StoredSegment } from '../s2/logic
 import { detailRows, parseExtraction, setPieceDetailRows, setPieceRows, type SegInfo, type SetPieceTelling } from './logic';
 
 export interface S3Plan {
+  /** The S2 run of THIS mode (for the long run: the long S2 run, which holds only the extra tellings). */
   s2_run_id: string;
   people: StudyPerson[];
+  /** Long run only: tellings reused from the full run's S2 and S3 rows. These are not requested again. */
+  reuse?: Reuse;
 }
 
 const SEG_COLUMNS = 'id, video_id, attempt, seq, speaker, segment_type, event_id, start_quote, end_quote, start_norm_offset, end_norm_offset, target_person_confident, valid, error';
@@ -27,6 +31,15 @@ export async function readS2Segments(db: Db, s2RunId: string, videoIds: readonly
   for (const ids of chunk(videoIds, 100)) {
     const rows = await selectAllKeyset<StoredSegment & Record<string, unknown>>(db, 'rt_segments', SEG_COLUMNS, 'id', (q) => q.eq('run_id', s2RunId).in('video_id', ids as string[]));
     for (const r of rows) (out.get(r.video_id) ?? out.set(r.video_id, []).get(r.video_id)!).push(r);
+  }
+  return out;
+}
+
+/** S2 rows of the given videos, each read from the run that holds it (the long run reuses the full run's rows). */
+export async function readS2SegmentsFor(db: Db, src: { s2_run_id: string; reuse?: Reuse }, videoIds: readonly string[]): Promise<Map<string, StoredSegment[]>> {
+  const out = new Map<string, StoredSegment[]>();
+  for (const [run, ids] of groupByRun(videoIds, src.s2_run_id, src.reuse, src.reuse?.s2_run_id)) {
+    for (const [v, rows] of await readS2Segments(db, run, ids)) out.set(v, rows);
   }
   return out;
 }
@@ -68,7 +81,8 @@ export function makeS3Stage(i: S3StageInput): StageDef {
   const byId = snapshotMap(i.snapshotRows);
   const personOf = new Map<string, string>();
   const keys: string[] = [];
-  for (const p of i.plan.people) for (const v of p.videos) { personOf.set(v, p.person_code); keys.push(v); }
+  for (const p of i.plan.people) for (const v of p.videos) { personOf.set(v, p.person_code); }
+  for (const p of i.plan.people) keys.push(...ownVideos(p.videos, i.plan.reuse));      // the long run codes only the extra tellings
   const rowOf = (v: string): SnapshotRow => {
     const r = byId.get(v);
     if (!r) throw new Error(`video ${v} of the plan is not in the snapshot`);
@@ -131,7 +145,7 @@ export function makeS3Stage(i: S3StageInput): StageDef {
         if (p.videos.some((v) => have.has(v))) continue;
         const texts = new Map<string, string>();
         for (const page of chunk(p.videos, 20)) for await (const ts of fetchVerifiedTranscripts(i.db, page.map(rowOf), { pageSize: 20 })) for (const t of ts) texts.set(t.videoId, t.text);
-        const segsBy = await readS2Segments(i.db, i.plan.s2_run_id, p.videos);
+        const segsBy = await readS2SegmentsFor(i.db, i.plan, p.videos);
         const tellings: SetPieceTelling[] = p.videos.map((v) => ({
           video_id: v, nt: prepareTranscript(texts.get(v) ?? ''),
           experiencerSpans: segInfos(segsBy.get(v) ?? []).filter((s) => s.speaker === 'EXPERIENCER').map((s) => ({ id: s.id, start: s.start, endExcl: s.endExcl })),
@@ -150,6 +164,10 @@ export interface PlanS3Options {
   runId?: string;
   s2RunId?: string;
   maxTokens?: number;
+  /** Committed pilot record; when given (the CLI always gives it) the S2 run must have used exactly that sample. */
+  pilotShaFile?: string;
+  /** Long run: the completed full-mode S3 run whose rows are reused (default rt-s3-full-20261207). */
+  fullS3RunId?: string;
   env: Env;
 }
 
@@ -164,7 +182,7 @@ export interface S3Planned {
 }
 
 /** The completed S2 run S3 reads. Refuses anything else. */
-export async function requireUpstream(ctx: EngineCtx, id: string, stage: 'S2' | 'S3', mode: StudyMode): Promise<RunRow> {
+export async function requireUpstream(ctx: EngineCtx, id: string, stage: 'S2' | 'S3' | 'S4', mode: StudyMode): Promise<RunRow> {
   const run = await fetchRun(ctx.db, id);
   if (!run) throw new Error(`upstream run ${id} is not recorded in rt_runs`);
   if (run.stage !== stage) throw new Error(`upstream run ${id} is stage ${run.stage}, not ${stage}`);
@@ -177,10 +195,11 @@ export async function requireUpstream(ctx: EngineCtx, id: string, stage: 'S2' | 
 export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planned> {
   const runId = o.runId ?? defaultRunId('S3', o.mode);
   const s2 = await requireUpstream(ctx, o.s2RunId ?? defaultRunId('S2', o.mode), 'S2', o.mode);
-  const s2Plan = s2.params.plan as { people: StudyPerson[] };
+  if (o.mode === 'pilot' && o.pilotShaFile) assertUpstreamPilotSha(s2.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), s2.id);
+  const s2Plan = s2.params.plan as { people: StudyPerson[]; reuse?: Reuse };
   const snapshotRunId = String(s2.params.snapshot_run_id);
   const all = s2Plan.people.flatMap((p) => p.videos);
-  const segs = await readS2Segments(ctx.db, s2.id, all);
+  const segs = await readS2SegmentsFor(ctx.db, { s2_run_id: s2.id, reuse: s2Plan.reuse }, all);
   const excludedBy = new Map<string, ExclusionReason>();
   for (const v of all) { const why = classifyTelling(segs.get(v) ?? []); if (why) excludedBy.set(v, why); }
   const ex = applyExclusions(s2Plan.people, excludedBy);
@@ -189,7 +208,17 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   const model = modelFor('S3', o.env);
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S3.maxTokens;
   const effort = STAGE_SETTINGS.S3.effort;
-  const plan: S3Plan = { s2_run_id: s2.id, people: ex.people };
+  let reuse: Reuse | undefined;
+  if (o.mode === 'long_run') {
+    if (!s2Plan.reuse) throw new Error(`long-run S2 run ${s2.id} records no reuse of the full run; re-plan S2`);
+    const full = await requireUpstream(ctx, o.fullS3RunId ?? defaultRunId('S3', 'full'), 'S3', 'full');
+    const fullPlan = full.params.plan as S3Plan;
+    if (fullPlan.s2_run_id !== s2Plan.reuse.s2_run_id) throw new Error(`full S3 run ${full.id} read S2 run ${fullPlan.s2_run_id}, not ${s2Plan.reuse.s2_run_id} that the long-run S2 reuses`);
+    if (String(full.params.snapshot_run_id) !== snapshotRunId) throw new Error(`full S3 run ${full.id} used snapshot ${String(full.params.snapshot_run_id)}, not ${snapshotRunId}`);
+    const kept = new Set(ex.people.flatMap((p) => p.videos));
+    reuse = { s2_run_id: s2Plan.reuse.s2_run_id, s3_run_id: full.id, videos: s2Plan.reuse.videos.filter((v) => kept.has(v)) };
+  }
+  const plan: S3Plan = { s2_run_id: s2.id, people: ex.people, ...(reuse ? { reuse } : {}) };
   const rows = await readSnapshot(ctx.db, snapshotRunId);
   const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan });
   const params = stageParams({

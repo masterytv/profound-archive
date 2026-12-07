@@ -4,16 +4,20 @@
  *   --estimate --budget-usd <cap>   build every request, count tokens, print the expected cost per stage and the total,
  *                                   refuse when it exceeds the cap, record an 'estimated' rt_runs row
  *                                   (with --dry-run: no API call, no database write)
- *   --submit --budget-usd <cap>     the only way to spend money; the cap must equal the estimate's
+ *   --submit --budget-usd <cap>     the only way to spend money; the cap must equal the estimate's (PROTOCOL section 7 calls
+ *                                   it --confirm-spend, which is accepted as an alias)
  *   --resume                        collect finished batches, store raw responses, parse, write rows, record actual cost
  *   --adopt-batch / --void-pending  recovery after a lost submission response
+ *   --recall-check (S4, pilot)      the contradiction recall check of PROTOCOL 8a: a separate run that re-aligns 15 seeded pilot
+ *                                   pairs with the other model; --upstream-run is then the primary S4 pilot run
+ *   --recall-report                 read-only: the disagreements of a recall run, for the owner
  * Exactly one of --pilot / --full / --long-run picks the cohort. Nothing here ever updates or deletes an existing row.
  */
 import path from 'path';
 import type Anthropic from '@anthropic-ai/sdk';
-import { PILOT_SAMPLE_RELATIVE_PATH, STUDY_BUDGET_USD, type PaidStage, type StudyMode } from './config';
+import { PILOT_SAMPLE_RELATIVE_PATH, PILOT_SHA_RELATIVE_PATH, STUDY_BUDGET_USD, STUDY_DATE_TAG, type PaidStage, type StudyMode } from './config';
 import { CliError, gitSha, helpText, parseCli, str, type OptDef } from './cli';
-import { createAnthropicClient, type Env } from './env';
+import { createAnthropicClient, requireEnv, type Env } from './env';
 import {
   collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun,
   type EngineCtx, type RunRow, type StageDef,
@@ -43,6 +47,9 @@ export interface PlanArgs {
   s1RunId?: string;
   pilotSha?: string;
   pilotFile?: string;
+  /** research/retelling-study/results/pilot-sample.sha256 (the committed record of the pilot sample). */
+  pilotShaFile?: string;
+  recallCheck?: boolean;
   env: Env;
 }
 
@@ -52,6 +59,9 @@ export interface StageHooks {
   summary: string;
   plan(ctx: EngineCtx, a: PlanArgs): Promise<Planned>;
   fromRun(ctx: EngineCtx, run: RunRow, env: Env): Promise<StageDef>;
+  /** S4 only: the recall check of PROTOCOL 8a (planned with the OTHER model, see s4/recall.ts). */
+  planRecall?(ctx: EngineCtx, a: PlanArgs): Promise<Planned>;
+  recallReport?(ctx: EngineCtx, run: RunRow): Promise<string[]>;
 }
 
 export interface CliDeps {
@@ -77,10 +87,13 @@ export const OPTIONS: Record<string, OptDef> = {
   estimate: { type: 'boolean', help: 'print the cost estimate and record it; spends nothing' },
   'dry-run': { type: 'boolean', help: 'with --estimate: no API call (characters/3.5 approximation) and no database write' },
   'budget-usd': { type: 'string', help: `explicit dollar cap for this run (whole-study budget ${STUDY_BUDGET_USD})` },
-  'max-tokens': { type: 'string', help: 'max_tokens per request (default per stage); part of the estimate' },
+  'max-tokens': { type: 'string', help: 'FLOOR of max_tokens per request (default per stage); each request is sized up from its expected output, capped at 64,000; part of the estimate' },
   submit: { type: 'boolean', help: 'SPENDS MONEY: submit the estimated requests (needs --budget-usd equal to the estimate cap)' },
-  'accept-worst-case': { type: 'boolean', help: 'accept that the first-attempt worst case is above the cap' },
-  'confirm-retries': { type: 'boolean', help: 'allow retries beyond the cap' },
+  'confirm-spend': { type: 'boolean', help: 'alias of --submit (the name PROTOCOL section 7 uses)' },
+  'recall-check': { type: 'boolean', help: 'S4, with --pilot: the contradiction recall check (PROTOCOL 8a): 15 seeded pilot pairs re-aligned by the OTHER model; --upstream-run = the primary S4 run' },
+  'recall-report': { type: 'boolean', help: 'read-only: print the recall run\'s disagreements with the primary run (ids only)' },
+  'accept-worst-case': { type: 'boolean', help: 'accept that the first-attempt worst case is above the cap (never beyond the whole-study budget)' },
+  'confirm-retries': { type: 'boolean', help: 'allow retries beyond the cap (never beyond the whole-study budget)' },
   resume: { type: 'boolean', help: 'collect finished batches and store the results (never submits)' },
   'no-wait': { type: 'boolean', help: 'with --resume: do not wait for batches that have not ended' },
   'poll-seconds': { type: 'string', help: 'polling interval while waiting (default 30)' },
@@ -107,11 +120,17 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   const parsed = parseCli(argv, OPTIONS);
   if (parsed.help) { log(helpText(hooks.script, hooks.summary, OPTIONS)); return; }
   const v = parsed.values;
-  const actions = (['estimate', 'submit', 'resume', 'void-pending'] as const).filter((k) => (k === 'void-pending' ? str(v[k]) !== undefined : v[k] === true));
-  if (actions.length !== 1) throw new CliError('give exactly one of --estimate, --submit, --resume, --void-pending <marker>');
+  const actions = ([
+    v.estimate === true && 'estimate', (v.submit === true || v['confirm-spend'] === true) && 'submit', v.resume === true && 'resume',
+    str(v['void-pending']) !== undefined && 'void-pending', v['recall-report'] === true && 'recall-report',
+  ].filter(Boolean)) as Array<'estimate' | 'submit' | 'resume' | 'void-pending' | 'recall-report'>;
+  if (actions.length !== 1) throw new CliError('give exactly one of --estimate, --submit (or --confirm-spend), --resume, --void-pending <marker>, --recall-report');
   const action = actions[0];
   const mode = modeOf(v);
-  const runId = str(v['run-id']) ?? defaultRunId(hooks.stage, mode);
+  const recall = v['recall-check'] === true || action === 'recall-report';
+  if (recall && (hooks.stage !== 'S4' || !hooks.planRecall)) throw new CliError('--recall-check and --recall-report belong to the S4 script (s4/align.ts)');
+  if (recall && mode !== 'pilot') throw new CliError('the recall check is a pilot step (PROTOCOL 8a): use --pilot');
+  const runId = str(v['run-id']) ?? (recall ? `rt-s4-recall-${STUDY_DATE_TAG}` : defaultRunId(hooks.stage, mode));
   const budgetUsd = numOpt(v['budget-usd'], 'budget-usd');
   if (v['dry-run'] === true && action !== 'estimate') throw new CliError('--dry-run only goes with --estimate');
   const pollSeconds = numOpt(v['poll-seconds'], 'poll-seconds') ?? 30;
@@ -124,13 +143,15 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
 
   if (action === 'estimate') {
     if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
-    const model = modelFor(hooks.stage, env);
-    priceFor(model);                       // refuses here, before anything is read, when the price table has no row
+    if (!recall) priceFor(modelFor(hooks.stage, env));          // refuses here, before anything is read, when the price table has no row
     const root = deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..');
-    const planned = await hooks.plan(ctx, {
+    const planArgs: PlanArgs = {
       mode, runId, upstream: str(v['upstream-run']), maxTokens: numOpt(v['max-tokens'], 'max-tokens'), snapshotRunId: str(v['snapshot-run']),
-      s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), pilotFile: path.join(root, PILOT_SAMPLE_RELATIVE_PATH), env,
-    });
+      s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), pilotFile: path.join(root, PILOT_SAMPLE_RELATIVE_PATH),
+      pilotShaFile: path.join(root, PILOT_SHA_RELATIVE_PATH), recallCheck: recall, env,
+    };
+    const planned = await (recall ? hooks.planRecall!(ctx, planArgs) : hooks.plan(ctx, planArgs));
+    priceFor(planned.def.model);                                // the recall check's model is the other one: checked once it is known
     for (const n of planned.notes) log(`  ${n}`);
     const dry = v['dry-run'] === true;
     const outcome = await estimateRun(ctx, planned.def, { client: dry ? null : ctx.makeClient(), dryRun: dry, budgetUsd });
@@ -141,7 +162,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
       if (sizes) {
         const price = priceFor(planned.def.model);
         const proj = projectFullFromPilot(
-          outcome.items.map((it) => ({ person_code: it.person_code, group: (planned.groups.get(it.person_code) ?? null) as never, usd: requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: it.outputTokens }) })),
+          outcome.items.map((it) => ({ person_code: it.person_code, group: (planned.groups.get(it.person_code) ?? null) as never, usd: requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: Math.min(it.outputTokens, it.maxTokens) }) })),
           sizes,
         );
         for (const l of formatProjection(hooks.stage, proj)) log(l);
@@ -161,10 +182,16 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   const run = await fetchRun(db, runId);
   if (!run) throw new CliError(`no rt_runs row ${runId}; run --estimate first`);
   if (run.stage !== hooks.stage) throw new CliError(`run ${runId} is stage ${run.stage}, not ${hooks.stage}`);
-  const envModel = modelFor(hooks.stage, env);
+  const recallParams = run.params.recall_check as { model_env?: string } | undefined;
+  if (recall !== (recallParams !== undefined)) throw new CliError(`run ${runId} ${recallParams ? 'is a recall check; use --recall-check' : 'is not a recall check'}`);
+  const envModel = recallParams ? requireEnv(String(recallParams.model_env), env) : modelFor(hooks.stage, env);
   if (run.model !== envModel) throw new CliError(`the model in the environment differs from the one run ${runId} was estimated with; refusing (a model change needs a new estimate)`);
   const def = await hooks.fromRun(ctx, run, env);
 
+  if (action === 'recall-report') {
+    for (const l of await hooks.recallReport!(ctx, run)) log(l);
+    return;
+  }
   if (action === 'void-pending') {
     const r = await voidPending({ db, client: ctx.makeClient(), runId, marker: str(v['void-pending'])!, now: ctx.now });
     log(`voided pending marker ${r.voided}; run status now "${r.status}"`);

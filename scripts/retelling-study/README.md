@@ -209,9 +209,12 @@ filter; the round order is checked per marker, so the roles can be imported in e
 
 ### Commands, per stage, for the pilot
 
-`R` is the same prefix as above. The pilot is the 36 people of `out/pilot_sample.json` and nothing else. The first time,
-give the SHA-256 that `s1/pilot-sample.ts` printed (`--pilot-sha`); the run **refuses** if the file's hash differs from it,
-or from the one an earlier pilot S2 run recorded. Set `RT_MODEL_SEGMENT` (S2, S3) and `RT_MODEL_ALIGN` (S4) first.
+`R` is the same prefix as above. The pilot is the 36 people of `out/pilot_sample.json` and nothing else. The committed file
+`research/retelling-study/results/pilot-sample.sha256` (two lines, `sha256: <64 hex>` and `seed: <seed>`) records that sample:
+every pilot run **refuses** unless `out/pilot_sample.json` hashes to it and carries its seed, **whatever `--run-id` is used**
+(a missing file refuses too). S3 and S4 pilot runs also refuse an upstream run made with another sample. `--pilot-sha`, and the
+hash an earlier pilot S2 run recorded, are extra checks on top of that file. Set `RT_MODEL_SEGMENT` (S2, S3) and `RT_MODEL_ALIGN`
+(S4) first; `RT_MODEL_RECALL` (optional) is the model of the recall check.
 
 ```bash
 # 1. ESTIMATE. Counts the real input tokens of every request with the free countTokens endpoint (no spend), prints the
@@ -221,6 +224,7 @@ $R/s2/segment.ts --pilot --pilot-sha <sha256> --estimate --budget-usd 5
 #    add --dry-run for characters/3.5 instead of countTokens, and no database write at all.
 
 # 2. SUBMIT: the only command that spends. The cap must equal the estimate's. One Message Batches batch.
+#    The flag is --submit (PROTOCOL section 7 calls it --confirm-spend, accepted as an alias).
 $R/s2/segment.ts --pilot --submit --budget-usd 5          # add --accept-worst-case if the estimate said it was needed
 
 # 3. RESUME: waits for the batch, stores every raw response FIRST, then parses and writes rows, then records actual usage and cost.
@@ -229,6 +233,10 @@ $R/s2/segment.ts --pilot --resume                          # --no-wait: do not w
 # S3 reads the COMPLETED S2 run of the same mode; S4 reads the completed S3 run (--upstream-run overrides). Same three steps:
 $R/s3/extract.ts --pilot --estimate --budget-usd 20      # then --submit --budget-usd 20, then --resume
 $R/s4/align.ts   --pilot --estimate --budget-usd 20      # then --submit --budget-usd 20, then --resume
+
+# PROTOCOL 8a recall check (pilot only, after the primary S4 pilot run completed): a SEPARATE rt_runs row, its own estimate and cap.
+$R/s4/align.ts   --pilot --recall-check --estimate --budget-usd 5     # then --submit --budget-usd 5, then --resume
+$R/s4/align.ts   --pilot --recall-report                              # read-only: the disagreements the owner rules on (ids only)
 ```
 
 `--full` is the whole S1 cohort (cap of 4 tellings per person; first-to-last pair added for 3 or more). `--long-run` is the
@@ -240,11 +248,24 @@ A recorded plan is never changed: a different request set or cap under the same 
 
 ### Spending rules
 
-- **The study budget is $100 including the pilot.** The estimate refuses a cap larger than what is left after the money other
-  S2 to S4 runs have committed (actual cost when known, otherwise their estimate, for runs that were ever submitted).
+- **The study budget is $100 including the pilot, and every unfinished run counts at its CAP.** `lib/estimate.ts`
+  `runCommitmentUsd`: an S2 to S4 run that holds real batch ids counts `max(cap, actual so far)` while it is not completed
+  (submitted, collecting with retries pending, failed, and also a run voided back to `estimated` or `canceled` that holds billed
+  batches) and its actual cost once completed; only a run with no real batch id counts nothing (an unresolved `pending:` marker
+  counts: it may hide a created batch). S1 runs that recorded an `actual_cost_usd` count that. Two runs with caps 60 + 60 can
+  therefore never both stand against $100: the second estimate is refused, and so is the second submit. Residual risk: the check
+  and the submit are not atomic across processes; do not submit two runs at the same moment.
+- **`--accept-worst-case` and `--confirm-retries` lift the cap, never the study budget.** Even with either flag, a submit or a
+  retry is refused when its worst case plus what other runs have committed exceeds $100.
 - **Estimate over cap: refused.** Expected cost = counted input tokens + an assumed output size (`OUTPUT_ASSUMPTION` in
   `lib/config.ts`; output includes reasoning tokens), at **batch prices** (50% of `src/lib/ai/pricing.ts`). The **first-attempt
-  worst case** (every response at `max_tokens`) is also printed; if it is above the cap, `--submit` needs `--accept-worst-case`.
+  worst case** (every response at its own `max_tokens`) is also printed; if it is above the cap, `--submit` needs `--accept-worst-case`.
+- **max_tokens is sized per request** (`requestMaxTokens`): twice the request's expected output, never below the stage floor
+  (`STAGE_SETTINGS`, `--max-tokens` changes the floor) and never above `MAX_TOKENS_CAP` = 64,000 (Haiku 5.5 and Sonnet 5.5 document
+  128K output; requests above about 16K must be streamed or batched, and all of these are batched; 64K is the cap book-tally's
+  retry doubling also uses). The modelled output is clamped to max_tokens, so the expected cost never exceeds the worst case.
+  A request whose expected output is above the 64,000 cap is **flagged in the estimate** (it is expected to be truncated; its output
+  is counted at the cap).
 - **No price row, no estimate.** Prices come only from `src/lib/ai/pricing.ts`. If the model has no row the estimate stops
   (it never guesses or borrows another model's price). A prompt over 100,000 tokens also stops the estimate (the table has
   no long-context tier).
@@ -252,8 +273,9 @@ A recorded plan is never changed: a different request set or cap under the same 
   rebuilt requests have the same fingerprint as the estimate (transcripts, prompt, model, settings). A durable
   `pending:<time>:<n>:<hash>` marker is written before `batches.create`, so a lost response can be adopted (`--adopt-batch`)
   or, after 30 minutes and a fresh batch listing, voided (`--void-pending <marker>`) and the run is never submitted twice.
-- **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled) are at most two per request, are priced
-  on their own counted tokens, and must fit the cap together with what was already spent, unless `--confirm-retries`.
+- **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled up to the cap) are at most two per request, are priced
+  on their own counted tokens, and must fit the cap together with what was already spent, unless `--confirm-retries` (which
+  still cannot exceed the study budget).
 - **Transcript hashes are verified against `rt_snapshot` before any text is sent** (every estimate, every submit, every
   parse). A changed transcript stops the run with no API call.
 - Token counting uses the **free `countTokens` endpoint** (as in book-tally) except under `--dry-run`.
@@ -270,15 +292,56 @@ ignored; whole words, in order, contiguous; at least 5 words). Nothing is droppe
 |---|---|---|---|
 | S2 | `rt_segments` | a span with speaker, `segment_type`, `event_id`, start and end quote with offsets | a narrated reading is **one invalid row, `error = narrated_reading`**; the S2 schema also has `target_person_confident` |
 | S3 | `rt_details` | a detail (`row_kind = detail`: segment, origin, text, quote) or a telling-level code (`MEANING`, `CERTAINTY`, `TEMPLATE_TERM`) | `SET_PIECE` rows are made by code (`seq` from 1,000,000, no model, no prompt hash), found only inside the experiencer's own segments |
-| S4 | `rt_alignments` | an alignment of one detail of telling A with one of telling B (or an unpaired one) with story part, covered flag, change code, subtype, both quotes | every listed detail the model leaves out becomes an invalid `detail_not_aligned` row |
+| S4 | `rt_alignments` | an alignment of one detail of the earlier telling (a) with one of the later (b) (or an unpaired one) with story part, covered flag, change code, subtype, both quotes | one **same-event judgement row** per answer (below); every listed detail the model leaves out becomes an invalid `detail_not_aligned` row |
 
 A detail's quote must lie inside the S2 segment the model named; origin must fit that segment's speaker (INTERVIEWER only in
 an interviewer segment); S3 keeps only details of NDE and BACKSTORY segments. S4 sees only **valid, quote-verified details
 the experiencer said** (VOLUNTEERED or SPECIFIC_Q): INTERVIEWER and UNCLEAR details are stored by S3 but never aligned.
-`similar_subtype` is read from telling B relative to telling A (`MORE_SPECIFIC` = B is more specific).
+`similar_subtype` is stored as the later telling relative to the earlier (`MORE_SPECIFIC` = the later is more specific).
+Quotes of an alignment (`quote_a`, `quote_b`) are verified **only inside the S2 segments of that telling in which the
+experiencer is speaking**; a phrase elsewhere in the transcript (an interviewer's words) is `quote_a_not_in_experiencer_segment`.
+
+**S4: same-event check and blinding (PROTOCOL 13, 2026-12-07 decisions 1 and 2).** The model first answers `same_event`
+(yes / no / unclear) with one verbatim quote from each telling, and aligns details only when it says yes. The tellings are shown
+as A and B only; which of them is the earlier one is drawn per pair from a recorded seed (`ALIGN_ORDER_SEED`, in
+`rt_runs.params.order_seed`; the recall check uses its own seed) and mapped back in code, and a detail's part (NDE or BACKSTORY)
+is never shown. To keep that blinding the prompt cannot say "earlier" and "later", so **OMITTED and NEW are asked for as `ONLY_A` and
+`ONLY_B`** (same wording as the protocol's rows with A and B for earlier and later, and the same coverage rule), and code stores
+OMITTED or NEW depending on which telling the model saw as A; the SIMILAR subtype is mirrored the same way; error names that name a
+side (`quote_a_...`, `unknown_b_id`) follow the stored side. Every other code row is the protocol's, word for word.
+Storage without a migration change: every parsed answer writes **one judgement row** (`valid = false`, `error` =
+`same_event_yes` / `same_event_no` / `same_event_unclear`, the evidence quotes in `quote_a` / `quote_b` with their verification flags,
+no detail ids, no change code). It is a judgement, not a failure. A pair judged no or unclear gets only that row; its raw
+response is stored as always. `s4/flow.ts` turns the rows into the flow lines (printed when an S4 run completes): pairs yes / no /
+unclear / no usable answer; pairs aligned (yes with at least one valid alignment row); people left with no aligned pair, who drop
+out. **S7 must apply the same rule** (only pairs with same event yes and valid alignment rows count toward C1/C2).
+
+**S2 and the experiencer's name (decision 3).** Every S2 message starts with `Experiencer name (from the public video listing): <name>`
+or `... not known`: `experiencer_profiles.full_name` for `profile:<id>` persons, else `nde_vids.experiencerFullName` of that video, else the
+`named:` key (`anon:` persons have none). Read-only SELECTs; the name goes to the API only (never logged, never in an rt_ table, never in
+a plan).
+
+**Long run reuses the full run (decision 4).** `--long-run` S2 and S3 plans look up the completed full-mode runs
+(`rt-s2-full-20261207`, `rt-s3-full-20261207`; `--upstream-run` is not used for this, they are refused if missing) and code only the
+extra tellings of people the full run already coded; `plan.reuse` records which tellings come from which run, and later stages read each
+telling from the run that holds it. `params.mode` tells the runs apart. S4 of the long run aligns all consecutive pairs afresh.
+
+**The recall check (PROTOCOL 8a).** `s4/align.ts --pilot --recall-check` is a separate S4 run (`rt-s4-recall-20261207`, params
+`recall_check`, its own estimate and cap) that re-aligns a seeded sample of 15 pairs of the completed primary pilot run (`RECALL_SEED`;
+`--upstream-run` = the primary S4 run) with **a different model than the primary used**: `RT_MODEL_RECALL` when set, else the first of
+`RT_MODEL_ALIGN` / `RT_MODEL_SEGMENT` that differs (no model id is in the code). It uses the primary run's own prompt and writes
+`rt_alignments` rows with `check_role = 'recall_check'`. When it completes (and with `--recall-report`, read-only) it prints the
+disagreements for the owner, ids only: CONTRADICTORY detail pairs found only by the recall check (possible misses), found only by the
+primary run, and pairs on which the same-event verdicts differ. The owner rules on each (S6); the miss rate is computed from the rulings.
+
+**No double inserts.** `rt_alignments` has no unique key (one answer makes several rows), so two overlapping `--resume` processes could
+insert the same response twice. S4 checks for rows of the response (`run_id`, `raw_response_id`) before inserting and again afterwards;
+a second writer is detected and stops with an error. A check-then-insert is narrower than a lock, not equal to one: **run one `--resume`
+at a time**. A real guarantee needs a unique key or advisory lock, which is a migration (not made here).
 
 **Narrated readings and drop-outs.** S3 plans from the completed S2 run: tellings flagged `narrated_reading`, tellings whose
-target person was not found confidently, tellings whose segmentation failed and tellings with no experiencer NDE segment leave
+target person was not found confidently, tellings whose segmentation failed, tellings whose experiencer NDE segment failed quote
+verification (`nde_quote_unverified`) and tellings with no experiencer NDE segment (`no_nde_segment`) leave
 the study, each as its own line of the flow table; a person left with **fewer than 2 tellings drops out** (PROTOCOL section 13,
 2026-12-07, decision 3). S4 repeats this for tellings with no alignable detail. (S1 cannot see narrated readings, so its duplicate rule
 still counts them as tellings; this is the "Pending for S2" item of the earlier README, now done.)
@@ -289,7 +352,11 @@ still counts them as tellings; this is the "Pending for S2" item of the earlier 
 (template bytes, a NUL, the schema with sorted keys) and is written to `rt_prompts` the first time a prompt is used. A prompt
 is never edited: a change is a `-v2` file; the code refuses to register a different hash under an existing name and version.
 The code definitions are the PROTOCOL tables (6b to 6e) word for word, minus markdown and the protocol's own
-cross-reference; a test compares them against PROTOCOL.md. The prompts contain no model id.
+cross-reference; a test compares them against PROTOCOL.md. The one exception is the align prompt's OMITTED and NEW rows, which say
+ONLY_A / ONLY_B so the prompt does not reveal which telling is earlier (see the blinding paragraph); the test checks that
+wording and that the prompt never says earlier, later, BACKSTORY or NDE-or. The prompts contain no model id. The v1 prompts were edited
+in place on 2026-12-07 for the owner decisions (same-event, blinding, the name line) because they had not been registered in `rt_prompts`
+yet; from the first registration they are frozen.
 
 ### Model settings
 
@@ -303,18 +370,18 @@ the live models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN`; the first paid cal
 
 ### Points the protocol leaves open (decided in code, listed for review)
 
-1. **Haiku and the price table.** `src/lib/ai/pricing.ts` has no row for a Haiku 5.5 model, so an S2 or S3 estimate with
-   one set in `RT_MODEL_SEGMENT` refuses until a row is added and checked against the live price page.
+1. **Haiku and the price table.** `src/lib/ai/pricing.ts` has a `claude-haiku-5-5` row at $0.10 / $0.50 per million tokens (up to
+   100K input tokens; above that the price is $0.50 / $2.50, which is why the estimator refuses prompts over 100K).
 2. **No long-context tier in the price table**, so any prompt over 100,000 tokens stops the estimate.
 3. **No narrated flag column.** `rt_segments` has none; the flag is stored as the invalid sentinel row above.
 4. **Event matching across tellings** is not a separate step. S2 gives each NDE span an `event_id` slug and S4 shows the
    labels to the model; S4's coverage rule is applied by the model with the transcripts in front of it.
 5. **AFTER and OTHER details are not stored** (`rt_details.segment_type` allows only NDE and BACKSTORY).
-6. **The SIMILAR subtype direction** (`MORE_SPECIFIC` etc.) is not defined in the protocol; B relative to A is assumed.
+6. **The SIMILAR subtype direction**: the model reads it as B relative to A; stored, it is the later telling relative to the earlier.
 7. **Long-run first-to-last pair.** The change log says "all consecutive pairs"; no first-to-last pair is added. The long-run
    runs have `scope` NULL (the column allows only pilot or full). Long-run people who are also in the main cohort are coded
    twice (extra cost); the runs are separate.
-8. **Target person in a panel** is identified by what the transcript says only; no name is sent to the model.
+8. **Target person in a panel** is identified from the transcript and the experiencer's display name (decision 3 above).
 9. **Output-token sizes in the estimate are assumptions** until the pilot gives real ones; the pilot S2 run is the first
    real measurement and the full-cohort projection uses it.
 10. **The "recorded" pilot hash** is the one in the `params` of an earlier pilot S2 run (no other place stores it).

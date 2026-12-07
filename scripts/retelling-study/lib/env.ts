@@ -3,7 +3,7 @@
  *
  * Secrets are read by NAME and never logged. The API key and Supabase config use the same rules as
  * the book-tally pipeline (re-exported, not copied). Model ids come ONLY from RT_MODEL_SEGMENT and
- * RT_MODEL_ALIGN; there is no default, and no model id is written anywhere in this code.
+ * RT_MODEL_ALIGN (and the optional RT_MODEL_RECALL for the §8a recall check); there is no default, and no model id is written anywhere in this code.
  */
 import { CUTOFF_TS } from './config';
 import {

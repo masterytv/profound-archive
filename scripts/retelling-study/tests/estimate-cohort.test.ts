@@ -8,11 +8,10 @@ import {
   applyExclusions, assertPilotSha, CohortError, exclusionFlowLines, expectedPilotSha, pairsFor, readPilotSampleFile, selectPeople, type PilotSample, type StudyPerson,
 } from '../lib/cohort';
 import {
-  approxTokens, assertRetryBudget, BudgetRefusal, checkBudget, committedSpendUsd, estimateItems, formatProjection, projectFullFromPilot, queuedRetriesWorstUsd,
+  approxTokens, assertRetryBudget, BudgetRefusal, checkBudget, estimateItems, formatProjection, projectFullFromPilot, queuedRetriesWorstUsd,
 } from '../lib/estimate';
 import { PriceMissingError, priceFor, requestCostUsd, usageCostUsd } from '../lib/model';
 import { sha256Hex } from '../lib/hash';
-import { fakeDb } from './fakes';
 
 // Ids come from the app's own price table so no model id is written in this file either.
 const PRICED = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-sonnet-5-5'))!;
@@ -97,20 +96,6 @@ describe('budget refusal', () => {
     const usd = queuedRetriesWorstUsd(PRICED, [{ key: 'a', maxTokens: 32_000 }, { key: 'b', maxTokens: 32_000 }], { a: 10_000, b: 20_000, c: 1 });
     expect(usd).toBeCloseTo(((10_000 + 20_000) * p.inputPerM + 64_000 * p.outputPerM) / 2e6, 10);
     expect(() => queuedRetriesWorstUsd(PRICED, [{ key: 'a', maxTokens: 1 }], {})).toThrow(/re-estimate/);
-  });
-  it('committed spend counts other S2-S4 runs once submitted (actual, else estimate), never S1, estimated-only or canceled runs, nor itself', async () => {
-    const f = fakeDb({
-      rt_runs: [
-        { id: 'a', stage: 'S2', status: 'completed', estimated_cost_usd: 5, actual_cost_usd: 4.5 },
-        { id: 'b', stage: 'S3', status: 'submitted', estimated_cost_usd: 7, actual_cost_usd: null },
-        { id: 'c', stage: 'S4', status: 'estimated', estimated_cost_usd: 50, actual_cost_usd: null },
-        { id: 'd', stage: 'S4', status: 'canceled', estimated_cost_usd: 9, actual_cost_usd: null },
-        { id: 'e', stage: 'S1', status: 'completed', estimated_cost_usd: 0, actual_cost_usd: 0 },
-        { id: 'me', stage: 'S2', status: 'submitted', estimated_cost_usd: 3, actual_cost_usd: null },
-      ],
-    });
-    expect(await committedSpendUsd(f.db, 'me')).toBeCloseTo(11.5, 10);
-    expect(f.ops.every((o) => o.op === 'select')).toBe(true);
   });
 });
 

@@ -71,7 +71,22 @@ describe('PROTOCOL code definitions appear in the prompts word for word', () => 
     const rows = section(title);
     expect(rows.length).toBeGreaterThanOrEqual(4);
     const text = loadStagePrompt(name).template;
-    for (const row of rows) expect(text, row).toContain(asPromptLine(row));
+    // align: OMITTED and NEW say "the earlier telling" / "the later telling", which the blinded prompt must not (PROTOCOL 13,
+    // 2026-12-07 decision 2); they appear as ONLY_A / ONLY_B below and code maps them back. Every other row is word for word.
+    const blinded = name === 'align' ? (r: string) => /^\| `(OMITTED|NEW)` /.test(r) : () => false;
+    for (const row of rows.filter((r) => !blinded(r))) expect(text, row).toContain(asPromptLine(row));
+    if (name === 'align') expect(rows.filter(blinded)).toHaveLength(2);
+  });
+  it('align carries the blinded counterparts of OMITTED and NEW, the same-event step, and never says which telling is earlier', () => {
+    const text = loadStagePrompt('align').template;
+    expect(text).toContain('ONLY_A: In telling A, not in telling B. Only counted when telling B covered that part of the story; otherwise it is coded NOT_COVERED and left out of the rates');
+    expect(text).toContain('ONLY_B: In telling B, not in telling A, under the same coverage rule');
+    for (const w of ['same_event', 'yes', 'no', 'unclear', 'event_quote_a', 'event_quote_b']) expect(text).toContain(w);
+    expect(text).not.toMatch(/\b(earlier|later|BACKSTORY)\b|NDE or/);
+    expect(text).not.toMatch(/\bOMITTED\b|\bNEW\b/);
+  });
+  it('segment is told the experiencer name comes first in the message', () => {
+    expect(loadStagePrompt('segment').template).toMatch(/starts with the experiencer's name/);
   });
   it('extract carries the §6e rows for MEANING, CERTAINTY and TEMPLATE_TERM, and says SET_PIECE is by code', () => {
     const rows = section('### 6e. Telling-level codes for meaning');
@@ -90,7 +105,7 @@ describe('schemas', () => {
   const ok = {
     segment: { narrated_reading: false, target_person_confident: true, segments: [{ speaker: 'EXPERIENCER', segment_type: 'NDE', event_id: null, start_quote: 'a b c d e', end_quote: 'f g h i j' }] },
     extract: { details: [{ segment_seq: 0, origin: 'VOLUNTEERED', detail_text: 'x', quote: 'a b c d e' }], telling_codes: [] },
-    align: { alignments: [{ a_id: 'A1', b_id: 'B1', story_part: 'x', covered: true, change_code: 'CONSISTENT', similar_subtype: null, quote_a: 'a b c d e', quote_b: 'a b c d e' }] },
+    align: { same_event: 'yes', event_quote_a: 'a b c d e', event_quote_b: 'a b c d e', alignments: [{ a_id: 'A1', b_id: 'B1', story_part: 'x', covered: true, change_code: 'CONSISTENT', similar_subtype: null, quote_a: 'a b c d e', quote_b: 'a b c d e' }] },
   } as const;
   it.each(Object.keys(ok) as Array<keyof typeof ok>)('%s: a good document validates, a missing key, extra key and wrong enum do not', (name) => {
     const schema = loadStagePrompt(name).schema as JsonSchema;
@@ -105,7 +120,8 @@ describe('schemas', () => {
     const seg = JSON.stringify(loadStagePrompt('segment').schema);
     for (const c of ['NDE', 'BACKSTORY', 'AFTER', 'OTHER', 'EXPERIENCER', 'INTERVIEWER']) expect(seg).toContain(`"${c}"`);
     const al = JSON.stringify(loadStagePrompt('align').schema);
-    for (const c of ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'OMITTED', 'NEW', 'OTHER', 'NOT_COVERED', 'MORE_SPECIFIC', 'LESS_SPECIFIC', 'OTHER_SHIFT']) expect(al).toContain(`"${c}"`);
+    for (const c of ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'ONLY_A', 'ONLY_B', 'OTHER', 'NOT_COVERED', 'MORE_SPECIFIC', 'LESS_SPECIFIC', 'OTHER_SHIFT', 'yes', 'no', 'unclear']) expect(al).toContain(`"${c}"`);
+    expect(al).not.toContain('"OMITTED"');
     const ex = JSON.stringify(loadStagePrompt('extract').schema);
     for (const c of ['VOLUNTEERED', 'SPECIFIC_Q', 'INTERVIEWER', 'UNCLEAR', 'MEANING', 'CERTAINTY', 'TEMPLATE_TERM']) expect(ex).toContain(`"${c}"`);
     expect(ex).not.toContain('"SET_PIECE"');           // the model never codes it

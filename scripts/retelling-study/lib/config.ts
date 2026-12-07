@@ -89,6 +89,23 @@ export const LONG_RUN_MIN_TELLINGS = 10;
 /** PROTOCOL section 8a. The pilot uses the sample recorded by s1/pilot-sample.ts. */
 export const PILOT_SAMPLE_RELATIVE_PATH = 'scripts/retelling-study/out/pilot_sample.json';
 
+/**
+ * The committed record of the pilot sample (sha256 and seed). A pilot run refuses unless out/pilot_sample.json hashes to
+ * the value in this file, whatever --run-id is used. Format: lines `sha256: <64 hex>` and `seed: <seed>`.
+ */
+export const PILOT_SHA_RELATIVE_PATH = 'research/retelling-study/results/pilot-sample.sha256';
+
+/** PROTOCOL section 8a: the contradiction recall check re-aligns this many random pilot pairs with the other model. */
+export const RECALL_PAIRS = 15;
+/** Recorded seed of the recall-check pair sample. */
+export const RECALL_SEED = 'rt-recall-v1';
+/**
+ * Seeds of the S4 blinding (PROTOCOL 13, 2026-12-07 decision 2): they decide, per pair, which telling the model sees as "A".
+ * The recall check uses its own seed so the two models do not share a positional bias.
+ */
+export const ALIGN_ORDER_SEED = 'rt-align-order-v1';
+export const RECALL_ORDER_SEED = 'rt-align-order-recall-v1';
+
 /** Attempts per request: the first submission plus at most two retries (same rule as book-tally). */
 export const RT_MAX_ATTEMPTS = 3;
 
@@ -101,9 +118,10 @@ export type StudyMode = keyof typeof MODE_TAG;
 export const STUDY_DATE_TAG = '20261207';
 
 /**
- * Per-stage request settings. max_tokens bounds the output AND the worst case the budget check prints;
- * truncated requests are retried with a doubled max_tokens (book-tally raiseMaxTokens). No temperature is sent:
- * the 5.5 models reject non-default sampling parameters (book-tally README section 2); see the README.
+ * Per-stage request settings. `maxTokens` is the FLOOR of max_tokens per request (the stage's minimum); the real
+ * per-request max_tokens is sized from the request's expected output with headroom (requestMaxTokens below).
+ * Truncated requests are retried with a doubled max_tokens, capped at MAX_TOKENS_CAP. No temperature is sent: the 5.5
+ * models reject non-default sampling parameters (book-tally README section 2); see the README.
  */
 export const STAGE_SETTINGS = {
   S2: { maxTokens: 16_000, effort: 'medium' as const, tag: 's2', promptName: 'segment', modelEnv: 'RT_MODEL_SEGMENT' },
@@ -133,3 +151,27 @@ export const CHARS_PER_TOKEN = 3.5;
  * billed at a rate the table does not know, so the estimate REFUSES (there is no override; the human decides how to handle them).
  */
 export const LONG_CONTEXT_GUARD_TOKENS = 100_000;
+
+/**
+ * Output cap per request that this code asks for. The documented output limit of Haiku 5.5 (S2, S3) and Sonnet 5.5 (S4)
+ * is 128K tokens; a non-streaming request above about 16K output tokens must be streamed or batched, and ours are all
+ * batched. 64K is chosen (the cap book-tally's retry doubling also uses): large enough for the longest telling expected,
+ * and it bounds the worst case. A request whose EXPECTED output is above it is flagged in the estimate (it is
+ * expected to be truncated: split it or raise this deliberately).
+ */
+export const MAX_TOKENS_CAP = 64_000;
+/** max_tokens = expected output x this, between the stage floor and MAX_TOKENS_CAP (reasoning tokens vary a lot). */
+export const MAX_TOKENS_HEADROOM = 2;
+
+/** max_tokens of the first attempt of one request. Always at least min(expected output, MAX_TOKENS_CAP). */
+export function requestMaxTokens(expectedOutputTokens: number, floor: number): number {
+  const wanted = Math.ceil(expectedOutputTokens * MAX_TOKENS_HEADROOM);
+  return Math.min(MAX_TOKENS_CAP, Math.max(floor, wanted));
+}
+
+/** Retry after `raises` truncations: doubled each time, never above MAX_TOKENS_CAP. */
+export function raisedMaxTokens(base: number, raises: number): number {
+  let m = base;
+  for (let i = 0; i < raises; i++) m = Math.min(MAX_TOKENS_CAP, Math.max(m + 1, m * 2));
+  return m;
+}

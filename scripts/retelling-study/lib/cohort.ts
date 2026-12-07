@@ -70,6 +70,48 @@ export function readPilotSampleFile(file: string): { record: PilotSample; sha256
   return { record, sha256: sha256Hex(text), text };
 }
 
+// ---- committed pilot sha record ---------------------------------------------------------------------------------
+
+export interface PilotShaRecord { sha256: string; seed: string }
+
+/** Parses research/retelling-study/results/pilot-sample.sha256: lines `sha256: <64 hex>` and `seed: <seed>` (`=` or space also accepted). */
+export function parsePilotShaRecord(text: string): PilotShaRecord {
+  const grab = (key: string): string | undefined => {
+    const m = new RegExp(`^\\s*${key}\\s*[:= ]\\s*(\\S+)\\s*$`, 'im').exec(text);
+    return m ? m[1] : undefined;
+  };
+  const sha = (grab('sha256') ?? '').toLowerCase();
+  const seed = grab('seed');
+  if (!/^[0-9a-f]{64}$/.test(sha)) throw new CohortError('pilot-sample.sha256 has no valid "sha256: <64 hex>" line');
+  if (!seed) throw new CohortError('pilot-sample.sha256 has no "seed: <seed>" line');
+  return { sha256: sha, seed };
+}
+
+/** Reads the committed record; refuses when the file is missing (a pilot cannot run without it). */
+export function readPilotShaRecord(file: string): PilotShaRecord {
+  let text: string;
+  try { text = readFileSync(file, 'utf8'); } catch { throw new CohortError(`the committed pilot sample record ${file} is missing; a pilot run needs it (sha256 and seed of out/pilot_sample.json)`); }
+  return parsePilotShaRecord(text);
+}
+
+/**
+ * The pilot sample file must hash to the committed record and carry its seed, WHATEVER the run id: a re-run under a new
+ * --run-id cannot swap in another sample.
+ */
+export function assertCommittedPilot(actualSha: string, actualSeed: string, committed: PilotShaRecord): void {
+  if (actualSha !== committed.sha256) {
+    throw new CohortError(`out/pilot_sample.json hashes to ${actualSha.slice(0, 12)}... but the committed pilot-sample.sha256 records ${committed.sha256.slice(0, 12)}...; refusing`);
+  }
+  if (actualSeed !== committed.seed) throw new CohortError(`pilot sample seed "${actualSeed}" differs from the committed seed "${committed.seed}"; refusing`);
+}
+
+/** S3 and S4 pilot runs: the S2 run they read must have been made with the committed sample. */
+export function assertUpstreamPilotSha(upstreamSha: unknown, committed: PilotShaRecord, upstreamId: string): void {
+  if (typeof upstreamSha !== 'string' || upstreamSha !== committed.sha256) {
+    throw new CohortError(`upstream run ${upstreamId} records pilot sample ${String(upstreamSha).slice(0, 12)}..., not the committed ${committed.sha256.slice(0, 12)}...; refusing`);
+  }
+}
+
 /**
  * Decides which SHA-256 the pilot file must have. `cliSha` is --pilot-sha; `recordedSha` is the one an earlier
  * pilot run stored in rt_runs.params. When both exist they must agree. When neither exists the run is refused:
@@ -91,6 +133,22 @@ export function assertPilotSha(actual: string, expected: string): void {
   if (actual !== expected) {
     throw new CohortError(`pilot sample SHA-256 ${actual.slice(0, 12)}... differs from the expected ${expected.slice(0, 12)}...; refusing (the sample must be exactly the one recorded)`);
   }
+}
+
+export interface LoadPilotInput { pilotFile?: string; pilotShaFile?: string; cliSha?: string; recordedSha?: string }
+
+/**
+ * Reads out/pilot_sample.json and refuses unless it matches ALL of: the committed pilot-sample.sha256 (sha and seed,
+ * whatever the run id), --pilot-sha when given, and the sha recorded by an earlier pilot run of the same id.
+ */
+export function loadPilotSample(i: LoadPilotInput): { record: PilotSample; sha256: string; text: string } {
+  if (!i.pilotFile) throw new CohortError('pilot mode needs the pilot sample file');
+  if (!i.pilotShaFile) throw new CohortError('pilot mode needs the committed pilot-sample.sha256 record');
+  const pilot = readPilotSampleFile(i.pilotFile);
+  assertCommittedPilot(pilot.sha256, pilot.record.seed, readPilotShaRecord(i.pilotShaFile));
+  // --pilot-sha and the sha an earlier run recorded are extra checks; the committed record is the authority and is always checked.
+  if (i.cliSha !== undefined || i.recordedSha !== undefined) assertPilotSha(pilot.sha256, expectedPilotSha(i.cliSha, i.recordedSha));
+  return pilot;
 }
 
 // ---- recorded S1 run ----------------------------------------------------------------------------------------
@@ -156,7 +214,7 @@ export function pairsFor(mode: StudyMode, tellings: ReadonlyArray<{ video_id: st
 
 // ---- S2 exclusions ---------------------------------------------------------------------------------------------
 
-export type ExclusionReason = 'narrated_reading' | 'target_not_confident' | 'segmentation_failed' | 'no_nde_segment' | 'details_failed';
+export type ExclusionReason = 'narrated_reading' | 'target_not_confident' | 'segmentation_failed' | 'no_nde_segment' | 'nde_quote_unverified' | 'details_failed';
 
 export interface ExclusionResult {
   people: StudyPerson[];
@@ -173,7 +231,7 @@ export interface ExclusionResult {
  * reason it left (the first reason found). Videos not in `excludedBy` stay.
  */
 export function applyExclusions(people: ReadonlyArray<StudyPerson>, excludedBy: ReadonlyMap<string, ExclusionReason>): ExclusionResult {
-  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], details_failed: [] };
+  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [] };
   const kept: StudyPerson[] = [];
   const dropped: string[] = [];
   let tellingsIn = 0;
@@ -208,6 +266,8 @@ export interface BuildCohortInput {
   pilotFile?: string;
   pilotSha?: string;
   recordedPilotSha?: string;
+  /** The committed record (PILOT_SHA_RELATIVE_PATH). REQUIRED in pilot mode. */
+  pilotShaFile?: string;
   log: (s: string) => void;
 }
 
@@ -230,9 +290,7 @@ export async function buildStudyCohort(i: BuildCohortInput): Promise<BuiltCohort
   let pilot: { record: PilotSample; sha256: string } | undefined;
   let rows = snap.rows;
   if (i.mode === 'pilot') {
-    if (!i.pilotFile) throw new CohortError('pilot mode needs the pilot sample file');
-    pilot = readPilotSampleFile(i.pilotFile);
-    assertPilotSha(pilot.sha256, expectedPilotSha(i.pilotSha, i.recordedPilotSha));
+    pilot = loadPilotSample({ pilotFile: i.pilotFile, pilotShaFile: i.pilotShaFile, cliSha: i.pilotSha, recordedSha: i.recordedPilotSha });
     if (pilot.record.snapshot_run_id !== snapshotRunId) throw new CohortError(`pilot sample was drawn from snapshot ${pilot.record.snapshot_run_id}, not ${snapshotRunId}`);
     const wanted = new Set(Object.values(pilot.record.person_codes).flat());
     rows = snap.rows.filter((r) => wanted.has(r.person_code));

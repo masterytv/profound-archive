@@ -1,8 +1,9 @@
 /**
  * S4 stage definition: plan (the pairs of tellings), request building, response storage (PROTOCOL sections 5 to 7).
  */
-import { OUTPUT_ASSUMPTION, STAGE_SETTINGS, type StudyMode } from '../lib/config';
-import { applyExclusions, datedVideos, exclusionFlowLines, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
+import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, STAGE_SETTINGS, type StudyMode } from '../lib/config';
+import { groupByRun, type Reuse } from '../lib/reuse';
+import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, customIdFor, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { wordCount } from '../lib/hash';
 import { pairId } from '../lib/pairs';
@@ -12,9 +13,11 @@ import { fetchVerifiedTranscripts, readSnapshot, type SnapshotRow } from '../lib
 import { rtInsert, selectAllKeyset, type Db } from '../lib/supabase';
 import { chunk, defaultRunId, modelFor, promptOfRun, rowCountsByRaw, snapshotMap, stageParams, assertPlanIntact } from '../lib/stage-common';
 import type { Env } from '../lib/env';
-import { readS2Segments, requireUpstream } from '../s3/stage';
+import { readS2SegmentsFor, requireUpstream, segInfos } from '../s3/stage';
 import { isAlignable } from '../s3/logic';
-import { alignmentRows, labelDetails, parseAlignment, type AlignDetail } from './logic';
+import { readSameEventFlow, sameEventFlowLines } from './flow';
+import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
+import { alignmentRows, assignmentSwapped, labelDetails, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
 
 export interface PlannedPair {
   pair_id: string;
@@ -29,6 +32,8 @@ export interface S4Plan {
   s2_run_id: string;
   people: StudyPerson[];
   pairs: PlannedPair[];
+  /** Long run only: tellings whose S2 / S3 rows come from the full run (this plan's s2_run_id / s3_run_id hold only the extras). */
+  reuse?: Reuse;
 }
 
 export interface StoredDetail {
@@ -57,6 +62,15 @@ export async function readS3Details(db: Db, s3RunId: string, videoIds: readonly 
   return out;
 }
 
+/** rt_details of the given videos, each read from the run that holds it (the long run reuses the full run's rows). */
+export async function readS3DetailsFor(db: Db, src: { s3_run_id: string; reuse?: Reuse }, videoIds: readonly string[]): Promise<Map<string, StoredDetail[]>> {
+  const out = new Map<string, StoredDetail[]>();
+  for (const [run, ids] of groupByRun(videoIds, src.s3_run_id, src.reuse, src.reuse?.s3_run_id)) {
+    for (const [v, rows] of await readS3Details(db, run, ids)) out.set(v, rows);
+  }
+  return out;
+}
+
 /** Alignable details of one telling (final attempt), in rt_details id order, without labels. */
 export function alignableOf(rows: ReadonlyArray<StoredDetail>, eventOfSegment: ReadonlyMap<number, string | null>): Array<Omit<AlignDetail, 'label'>> {
   if (rows.length === 0) return [];
@@ -69,9 +83,13 @@ export function alignableOf(rows: ReadonlyArray<StoredDetail>, eventOfSegment: R
     }));
 }
 
+/**
+ * The user message. BLINDED (PROTOCOL 13, 2026-12-07 decision 2): the tellings are "A" and "B" only, nothing says which is earlier,
+ * and a detail's part (NDE / BACKSTORY) is not in the JSON (it stays in `AlignDetail.part`, for code).
+ */
 export function alignUserMessage(textA: string, textB: string, listA: ReadonlyArray<AlignDetail>, listB: ReadonlyArray<AlignDetail>): string {
-  const json = (l: ReadonlyArray<AlignDetail>) => '[\n' + l.map((d) => '  ' + JSON.stringify({ id: d.label, part: d.part, event: d.event, origin: d.origin, text: d.text, quote: d.quote })).join(',\n') + '\n]';
-  return `Telling A (the earlier telling), transcript:\n\n${textA}\n\nTelling B (the later telling), transcript:\n\n${textB}\n\nDetails of telling A (JSON):\n${json(listA)}\n\nDetails of telling B (JSON):\n${json(listB)}`;
+  const json = (l: ReadonlyArray<AlignDetail>) => '[\n' + l.map((d) => '  ' + JSON.stringify({ id: d.label, event: d.event, origin: d.origin, text: d.text, quote: d.quote })).join(',\n') + '\n]';
+  return `Telling A, transcript:\n\n${textA}\n\nTelling B, transcript:\n\n${textB}\n\nDetails of telling A (JSON):\n${json(listA)}\n\nDetails of telling B (JSON):\n${json(listB)}`;
 }
 
 export const pairKey = (a: string, b: string) => `${a}_${b}`;
@@ -86,6 +104,19 @@ export interface S4StageInput {
   snapshotRunId: string;
   snapshotRows: ReadonlyArray<SnapshotRow>;
   plan: S4Plan;
+  /** Seed of the A/B assignment (which telling the model sees as A). Recorded in rt_runs.params. */
+  orderSeed?: string;
+  /** 'recall_check' for the second model's re-alignment of sampled pilot pairs (PROTOCOL 8a); default 'primary'. */
+  checkRole?: CheckRole;
+  /** Code-only report once every request of a run is resolved (the recall check prints its disagreements here). */
+  finalize?: () => Promise<string[]>;
+}
+
+/** Rows already stored for one raw response of this run (rt_alignments has no unique key, see the README). */
+async function storedRowCount(db: Db, runId: string, rawId: number): Promise<number> {
+  const { count, error } = await db.from('rt_alignments').select('id', { count: 'exact', head: true }).eq('run_id', runId).eq('raw_response_id', rawId);
+  if (error) throw new Error(`read rt_alignments failed: ${error.message}`);
+  return count ?? 0;
 }
 
 export function makeS4Stage(i: S4StageInput): StageDef {
@@ -98,16 +129,21 @@ export function makeS4Stage(i: S4StageInput): StageDef {
   const pairs = new Map(i.plan.pairs.map((p) => [pairKey(p.a, p.b), p]));
   const keys = [...pairs.keys()];
   const a = OUTPUT_ASSUMPTION.S4;
+  const role: CheckRole = i.checkRole ?? 'primary';
+  const orderSeed = i.orderSeed ?? ALIGN_ORDER_SEED;
 
   /** Texts and labelled detail lists of the videos in `vids` (verified transcripts; details and events from S3 / S2). */
   async function load(vids: readonly string[]) {
     const texts = new Map<string, string>();
     for (const page of chunk([...new Set(vids)], 20)) for await (const ts of fetchVerifiedTranscripts(i.db, page.map(rowOf), { pageSize: 20 })) for (const t of ts) texts.set(t.videoId, t.text);
-    const details = await readS3Details(i.db, i.plan.s3_run_id, vids);
-    const segs = await readS2Segments(i.db, i.plan.s2_run_id, vids);
+    const details = await readS3DetailsFor(i.db, i.plan, vids);
+    const segs = await readS2SegmentsFor(i.db, i.plan, vids);
     const eventOf = new Map<number, string | null>();
     for (const rows of segs.values()) for (const r of rows) eventOf.set(r.id, r.event_id);
-    return { texts, details, eventOf };
+    // Where the experiencer is speaking, per telling: the only places a quote may be found (S2 segments of the final attempt).
+    const spans = new Map<string, Span[]>();
+    for (const [v, rows] of segs) spans.set(v, segInfos(rows).filter((x) => x.speaker === 'EXPERIENCER').map((x) => ({ start: x.start, endExcl: x.endExcl })));
+    return { texts, details, eventOf, spans };
   }
 
   const def: StageDef = {
@@ -120,12 +156,15 @@ export function makeS4Stage(i: S4StageInput): StageDef {
           const p = pairs.get(key)!;
           const ta = texts.get(p.a), tb = texts.get(p.b);
           if (ta === undefined || tb === undefined) throw new Error(`transcript not returned for pair ${key}`);
-          const listA = labelDetails('A', alignableOf(details.get(p.a) ?? [], eventOf));
-          const listB = labelDetails('B', alignableOf(details.get(p.b) ?? [], eventOf));
+          // blinding: the model's A is the later telling for about half of the pairs (drawn from the seed), mapped back in store()
+          const swapped = assignmentSwapped(orderSeed, p.pair_id);
+          const [mva, mvb] = swapped ? [p.b, p.a] : [p.a, p.b];
+          const listA = labelDetails('A', alignableOf(details.get(mva) ?? [], eventOf));
+          const listB = labelDetails('B', alignableOf(details.get(mvb) ?? [], eventOf));
           if (listA.length + listB.length === 0) throw new Error(`pair ${key} has no alignable details`);
           const units = Math.ceil(0.75 * (listA.length + listB.length));
           yield makeRequest({
-            def, key, person_code: p.person_code, user: alignUserMessage(ta, tb, listA, listB), words: wordCount(ta) + wordCount(tb),
+            def, key, person_code: p.person_code, user: alignUserMessage(swapped ? tb : ta, swapped ? ta : tb, listA, listB), words: wordCount(ta) + wordCount(tb),
             expectedOutputTokens: Math.ceil(a.thinking + units * a.perUnit), overrides,
           });
         }
@@ -151,19 +190,30 @@ export function makeS4Stage(i: S4StageInput): StageDef {
       if (input.failure !== null || input.message === null) {
         parse = { kind: 'failed' as const, error: input.failure ?? 'no_response' };
       } else {
-        const { texts, details, eventOf } = await load([p.a, p.b]);
+        const { texts, details, eventOf, spans } = await load([p.a, p.b]);
         const ta = texts.get(p.a), tb = texts.get(p.b);
         if (ta === undefined || tb === undefined) throw new Error(`transcript not returned for pair ${input.key}`);
-        const listA = labelDetails('A', alignableOf(details.get(p.a) ?? [], eventOf));
-        const listB = labelDetails('B', alignableOf(details.get(p.b) ?? [], eventOf));
+        const swapped = assignmentSwapped(orderSeed, p.pair_id);
+        const [mva, mvb] = swapped ? [p.b, p.a] : [p.a, p.b];
+        const listA = labelDetails('A', alignableOf(details.get(mva) ?? [], eventOf));
+        const listB = labelDetails('B', alignableOf(details.get(mvb) ?? [], eventOf));
         const body = input.message.content?.find((b) => b.type === 'text')?.text ?? '';
-        parse = parseAlignment(body, input.message.stop_reason, prepareTranscript(ta), prepareTranscript(tb), listA, listB, i.prompt.schema);
+        parse = parseAlignment(body, input.message.stop_reason, prepareTranscript(swapped ? tb : ta), prepareTranscript(swapped ? ta : tb), listA, listB, i.prompt.schema, spans.get(mva) ?? [], spans.get(mvb) ?? [], swapped);
       }
-      const rows = alignmentRows(c, parse);
+      // rt_alignments has no unique key: look for rows of this response first, so a second --resume that overlaps the first
+      // (or a re-run after a lost reply) cannot insert them twice; and check afterwards that nobody else did meanwhile.
+      const already = await storedRowCount(i.db, i.runId, input.rawId);
+      if (already > 0) return already;
+      const rows = alignmentRows(c, parse, role);
       await rtInsert(i.db, 'rt_alignments', rows, { validateRefs: false, chunkSize: 100_000 });
+      const after = await storedRowCount(i.db, i.runId, input.rawId);
+      if (after !== rows.length) {
+        throw new Error(`rt_alignments holds ${after} rows for raw response ${input.rawId} of run ${i.runId} but ${rows.length} were just written: two --resume processes overlapped. Stop all runs of this script and tell a human (rows are append-only; the lowest ids are the first write).`);
+      }
       return rows.length;
     },
     rowCountsByRaw: () => rowCountsByRaw(i.db, 'rt_alignments', i.runId),
+    ...(i.finalize ? { finalize: i.finalize } : {}),
   };
   // custom_ids must satisfy the API pattern for every key (run id + key + pass + attempt)
   for (const k of keys) customIdFor(def, k, RT_MAX_ATTEMPTS_FOR_ID);
@@ -177,6 +227,8 @@ export interface PlanS4Options {
   runId?: string;
   s3RunId?: string;
   maxTokens?: number;
+  /** Committed pilot record; when given (the CLI always gives it) the S3 run must descend from exactly that sample. */
+  pilotShaFile?: string;
   env: Env;
 }
 
@@ -193,10 +245,11 @@ export interface S4Planned {
 export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planned> {
   const runId = o.runId ?? defaultRunId('S4', o.mode);
   const s3 = await requireUpstream(ctx, o.s3RunId ?? defaultRunId('S3', o.mode), 'S3', o.mode);
-  const s3Plan = s3.params.plan as { s2_run_id: string; people: StudyPerson[] };
+  if (o.mode === 'pilot' && o.pilotShaFile) assertUpstreamPilotSha(s3.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), s3.id);
+  const s3Plan = s3.params.plan as { s2_run_id: string; people: StudyPerson[]; reuse?: Reuse };
   const snapshotRunId = String(s3.params.snapshot_run_id);
   const all = s3Plan.people.flatMap((p) => p.videos);
-  const details = await readS3Details(ctx.db, s3.id, all);
+  const details = await readS3DetailsFor(ctx.db, { s3_run_id: s3.id, reuse: s3Plan.reuse }, all);
   const excludedBy = new Map<string, ExclusionReason>();
   const noEvents = new Map<number, string | null>();
   for (const v of all) if (alignableOf(details.get(v) ?? [], noEvents).length === 0) excludedBy.set(v, 'details_failed');
@@ -213,13 +266,13 @@ export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planne
   const model = modelFor('S4', o.env);
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S4.maxTokens;
   const effort = STAGE_SETTINGS.S4.effort;
-  const plan: S4Plan = { s3_run_id: s3.id, s2_run_id: s3Plan.s2_run_id, people: ex.people, pairs };
-  const def = makeS4Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan });
+  const plan: S4Plan = { s3_run_id: s3.id, s2_run_id: s3Plan.s2_run_id, people: ex.people, pairs, ...(s3Plan.reuse ? { reuse: s3Plan.reuse } : {}) };
+  const def = makeS4Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, orderSeed: ALIGN_ORDER_SEED, finalize: async () => sameEventFlowLines(await readSameEventFlow(ctx.db, runId, pairs)) });
   const kinds = { consecutive: pairs.filter((p) => p.kind === 'consecutive').length, first_last: pairs.filter((p) => p.kind === 'first_last').length };
   const params = stageParams({
     stage: 'S4', mode: o.mode, prompt, maxTokens, effort, snapshotRunId, s1RunId: String(s3.params.s1_run_id), plan,
     extra: {
-      upstream_run_id: s3.id, upstream_plan_sha256: s3.params.plan_sha256, pairs: kinds,
+      upstream_run_id: s3.id, upstream_plan_sha256: s3.params.plan_sha256, pairs: kinds, order_seed: ALIGN_ORDER_SEED,
       ...(s3.params.pilot_sample_sha256 ? { pilot_sample_sha256: s3.params.pilot_sample_sha256 } : {}),
       exclusions: { tellings_in: ex.tellingsIn, tellings_out: ex.tellingsOut, people_dropped: ex.droppedPeople.length, excluded_video_ids: ex.excluded },
     },
@@ -231,14 +284,75 @@ export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planne
   };
 }
 
+export interface RecallRunParams {
+  primary_run_id: string;
+  primary_model: string;
+  model_env: string;
+  check_role: 'recall_check';
+  seed: string;
+  sample_size: number;
+  pair_ids: string[];
+}
+
+/**
+ * The recall check of PROTOCOL 8a (pilot only): a separate rt_runs row that re-aligns a seeded sample of 15 pairs of the
+ * completed primary pilot run with a DIFFERENT model than the primary used (RT_MODEL_RECALL, else the other configured model), with the primary run's own prompt and its own estimate and cap. Rows are stored with check_role 'recall_check'.
+ */
+export async function planS4Recall(ctx: EngineCtx, o: PlanS4Options & { primaryRunId?: string; sampleSize?: number }): Promise<S4Planned> {
+  if (o.mode !== 'pilot') throw new RecallCheckError('the recall check is a pilot step (PROTOCOL 8a): use --pilot');
+  const runId = o.runId ?? defaultRunId('S4', 'pilot').replace('-pilot-', '-recall-');
+  const primary = await requireUpstream(ctx, o.primaryRunId ?? defaultRunId('S4', o.mode), 'S4', 'pilot');
+  if (o.pilotShaFile) assertUpstreamPilotSha(primary.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), primary.id);
+  if (primary.params.recall_check) throw new RecallCheckError(`run ${primary.id} is itself a recall check; give the primary S4 pilot run`);
+  if (runId === primary.id) throw new RecallCheckError('the recall check needs its own run id, different from the primary run');
+  if (!primary.model) throw new RecallCheckError(`primary run ${primary.id} has no model recorded`);
+  const other = recallModelEnv(primary.model, o.env);
+  const prompt = promptOfRun(primary, STAGE_SETTINGS.S4.promptName);        // exactly the primary run's prompt
+  const snapshotRunId = String(primary.params.snapshot_run_id);
+  const { plan, sampled } = recallPlan(primary.params.plan as S4Plan, RECALL_SEED, o.sampleSize ?? RECALL_PAIRS);
+  const rows = await readSnapshot(ctx.db, snapshotRunId);
+  const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S4.maxTokens;
+  const effort = STAGE_SETTINGS.S4.effort;
+  const seed = RECALL_SEED;
+  const pairIds = sampled.map((p) => p.pair_id);
+  const primaryId = primary.id;
+  const finalize = async () => recallReportLines(await readRecallComparison(ctx.db, runId, primaryId, pairIds));
+  const def = makeS4Stage({ db: ctx.db, runId, model: other.model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, checkRole: 'recall_check', finalize, orderSeed: RECALL_ORDER_SEED });
+  const params = stageParams({
+    stage: 'S4', mode: 'pilot', prompt, maxTokens, effort, snapshotRunId, s1RunId: String(primary.params.s1_run_id), plan,
+    extra: {
+      upstream_run_id: primary.params.upstream_run_id, upstream_plan_sha256: primary.params.upstream_plan_sha256, order_seed: RECALL_ORDER_SEED,
+      ...(primary.params.pilot_sample_sha256 ? { pilot_sample_sha256: primary.params.pilot_sample_sha256 } : {}),
+      recall_check: recallParams({ primaryRunId: primary.id, primaryModel: primary.model, modelEnv: other.envName, seed, sampleSize: sampled.length, poolSize: (primary.params.plan as S4Plan).pairs.length, pairIds }),
+    },
+  });
+  return {
+    def, scope: 'pilot', snapshotRunId, params,
+    groups: new Map(plan.people.map((p) => [p.person_code, p.group])), s1RunId: String(primary.params.s1_run_id),
+    notes: [`recall check of ${primary.id} (${primary.model}) with ${other.envName}: ${sampled.length} of ${(primary.params.plan as S4Plan).pairs.length} pilot pairs, seed ${seed}`],
+  };
+}
+
 export async function s4FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> {
   assertPlanIntact(run);
+  const recall = run.params.recall_check as RecallRunParams | undefined;
   const prompt = promptOfRun(run, STAGE_SETTINGS.S4.promptName);
   const snapshotRunId = String(run.params.snapshot_run_id);
   const rows = await readSnapshot(ctx.db, snapshotRunId);
   if (!run.model) throw new Error(`run ${run.id} has no model recorded`);
   return makeS4Stage({
     db: ctx.db, runId: run.id, model: run.model, effort: run.effort as 'medium', maxTokens: Number(run.params.max_tokens), prompt,
-    snapshotRunId, snapshotRows: rows, plan: run.params.plan as S4Plan,
+    snapshotRunId, snapshotRows: rows, plan: run.params.plan as S4Plan, orderSeed: String(run.params.order_seed ?? ALIGN_ORDER_SEED),
+    ...(recall ? {
+      checkRole: 'recall_check' as const,
+      finalize: async () => recallReportLines(await readRecallComparison(ctx.db, run.id, recall.primary_run_id, recall.pair_ids)),
+    } : { finalize: async () => sameEventFlowLines(await readSameEventFlow(ctx.db, run.id, (run.params.plan as S4Plan).pairs)) }),
   });
+}
+
+/** Read-only: the disagreement list of a recall run (`--recall-report`). */
+export async function recallReport(ctx: EngineCtx, run: RunRow): Promise<string[]> {
+  const recall = run.params.recall_check as RecallRunParams | undefined;
+  if (!recall) throw new RecallCheckError(`run ${run.id} is not a recall check`);
+  return recallReportLines(await readRecallComparison(ctx.db, run.id, recall.primary_run_id, recall.pair_ids));
 }

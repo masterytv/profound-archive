@@ -391,8 +391,105 @@ describe('lost submission response', () => {
     expect(run.batch_ids).toHaveLength(1);
     expect(run.batch_ids[0]).toMatch(/^pending:/);
     client.messages.batches.create = real;
-    await expect(submitRun(e.ctx, e.def, run, { budgetUsd: 5, acceptWorstCase: true, confirmRetries: false })).rejects.toThrow(/no batch found for pending marker .*Do NOT resubmit/s);
+    await expect(submitRun(e.ctx, e.def, run, { budgetUsd: 5, acceptWorstCase: true, confirmRetries: false })).rejects.toThrow(/no batch found for pending marker [\s\S]*Do NOT resubmit/);
     await expect(voidPending({ db: s.f.db, client: client.asClient(), runId: 'rt-s2-p1', marker: run.batch_ids[0], now: () => new Date('2026-12-07T12:05:00Z') })).rejects.toThrow(/refusing to void: marker is 5 min old/);
     expect(client.created).toHaveLength(1);
+  });
+});
+
+describe('budget gates (review B1, S1, S2)', () => {
+  const run = async (s: ReturnType<typeof setup>, id: string) => (await fetchRun(s.f.db, id))!;
+  it('two runs estimated at caps 60 + 60: the first submits, the second is refused at submit and a new estimate is refused too', async () => {
+    const s = setup();
+    const client = new FakeAnthropic();
+    const a = await estimated(s, client, 'rt-s2-b1a', 60);
+    const b = await estimated(s, client, 'rt-s2-b1b', 60);              // neither holds a batch yet: both estimates stand
+    await submitRun(a.ctx, a.def, await run(s, 'rt-s2-b1a'), { budgetUsd: 60, acceptWorstCase: false, confirmRetries: false });
+    await expect(submitRun(b.ctx, b.def, await run(s, 'rt-s2-b1b'), { budgetUsd: 60, acceptWorstCase: false, confirmRetries: false })).rejects.toThrow(/over the \$100\.00 study budget/);
+    await expect(estimated(s, client, 'rt-s2-b1c', 60)).rejects.toThrow(/left of the \$100\.00 study budget/);
+    expect(client.created).toHaveLength(1);
+  });
+  it('a partial collect with a retry pending still counts the cap of its run, not the few cents spent', async () => {
+    const s = setup();
+    const client = new FakeAnthropic((id) => (id.includes('_v1_') ? { type: 'succeeded', message: msg('{"narrated_reading":', 'max_tokens', { output_tokens: 16000 }) } : { type: 'succeeded', message: msg(goodAnswer) }));
+    const e = await estimated(s, client, 'rt-s2-b2', 5);
+    await submitRun(e.ctx, e.def, await run(s, 'rt-s2-b2'), { budgetUsd: 5, acceptWorstCase: true, confirmRetries: false });
+    const r = await collectRun(e.ctx, e.def, await run(s, 'rt-s2-b2'), { noWait: false });
+    expect(r).toMatchObject({ status: 'collecting', retriesPending: 1 });
+    const cur = await run(s, 'rt-s2-b2');
+    expect(Number(cur.actual_cost_usd)).toBeLessThan(0.2);
+    const { committedSpendUsd } = await import('../lib/estimate');
+    expect(await committedSpendUsd(s.f.db, 'someone-else')).toBe(5);
+  });
+  it('--accept-worst-case lifts the cap only: refused when the worst case plus other runs exceeds the study budget', async () => {
+    const s = setup();
+    const client = new FakeAnthropic();
+    const { def } = await estimated(s, client, 'rt-s2-b3', 0.1);           // worst case ~ $0.17 above the cap of $0.10
+    s.f.tables.rt_runs.push({ id: 'other', stage: 'S3', status: 'collecting', estimated_cost_usd: 1, budget_usd: 99.85, actual_cost_usd: 1, batch_ids: ['msgbatch_x'] });
+    const cur = await run(s, 'rt-s2-b3');
+    await expect(submitRun(s.ctxFor(client), def, cur, { budgetUsd: 0.1, acceptWorstCase: true, confirmRetries: false })).rejects.toThrow(/even with --accept-worst-case/);
+    expect(client.created).toHaveLength(0);
+    // with room left the same flag works
+    s.f.tables.rt_runs.find((r) => r.id === 'other')!.budget_usd = 50;
+    await expect(submitRun(s.ctxFor(client), def, cur, { budgetUsd: 0.1, acceptWorstCase: true, confirmRetries: false })).resolves.toMatchObject({ requests: 2 });
+  });
+  it('--confirm-retries lifts the cap only: a retry that would take the study over $100 is refused even with the flag', async () => {
+    const s = setup();
+    const client = new FakeAnthropic((id) => (id.includes('_v1_') ? { type: 'succeeded', message: msg('{', 'max_tokens', { output_tokens: 16000 }) } : { type: 'succeeded', message: msg(goodAnswer) }));
+    const cap = 0.1;
+    const e = await estimated(s, client, 'rt-s2-b4', cap);
+    await submitRun(e.ctx, e.def, await run(s, 'rt-s2-b4'), { budgetUsd: cap, acceptWorstCase: true, confirmRetries: false });
+    await collectRun(e.ctx, e.def, await run(s, 'rt-s2-b4'), { noWait: false });
+    s.f.tables.rt_runs.push({ id: 'other', stage: 'S3', status: 'submitted', estimated_cost_usd: 1, budget_usd: 99.8, actual_cost_usd: null, batch_ids: ['msgbatch_x'] });
+    await expect(submitRun(e.ctx, e.def, await run(s, 'rt-s2-b4'), { budgetUsd: cap, acceptWorstCase: true, confirmRetries: true })).rejects.toThrow(/whole-study budget \(no flag overrides this\)/);
+    expect(client.created).toHaveLength(1);
+    s.f.tables.rt_runs.find((r) => r.id === 'other')!.budget_usd = 10;
+    await expect(submitRun(e.ctx, e.def, await run(s, 'rt-s2-b4'), { budgetUsd: cap, acceptWorstCase: true, confirmRetries: true })).resolves.toMatchObject({ retries: 1 });
+  });
+  it('max_tokens is sized per request from its expected output; expected output never exceeds it; a request expected above the cap is flagged', async () => {
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i % 97}`).join(' ');
+    const s = setup({ texts: { v1: TEXT, v2: words(20_000), v3: words(140_000) } });
+    const client = new FakeAnthropic();
+    const ctx = s.ctxFor(client);
+    const def = s.defFor('rt-s2-b5', 1000);                                   // a small floor so the sizing shows
+    const out = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: 50 });
+    const a = OUTPUT_ASSUMPTION.S2;
+    const expected = (w: number) => Math.ceil(a.thinking + Math.ceil(w / a.wordsPerUnit) * a.perUnit);
+    const byKey = Object.fromEntries(out.items.map((i) => [i.key, i]));
+    expect(byKey.v1.maxTokens).toBe(1000 > expected(wordCount(TEXT)) * 2 ? 1000 : expected(wordCount(TEXT)) * 2);
+    expect(byKey.v2.maxTokens).toBe(expected(20_000) * 2);
+    expect(byKey.v3.maxTokens).toBe(64_000);                                  // 2 x expected is above the cap: capped
+    expect(byKey.v3.outputTokens).toBeGreaterThan(64_000);                    // the raw expectation is above the cap...
+    expect(out.est.overCap).toEqual(['v3']);                                  // ...so it is flagged
+    for (const it of out.items) expect(Math.min(it.outputTokens, it.maxTokens)).toBeLessThanOrEqual(it.maxTokens);
+    expect(out.est.outputTokens).toBe(out.items.reduce((n, it) => n + Math.min(it.outputTokens, it.maxTokens), 0));
+    expect(out.est.firstAttemptWorstUsd).toBeGreaterThanOrEqual(out.est.expectedUsd);
+    expect(estimateLines(def, out).join('\n')).toMatch(/WARNING: 1 request\(s\) have an expected output above the per-request cap of 64,000 tokens.*v3/);
+  });
+});
+
+describe('S2 request content and long-run reuse (PROTOCOL 13, 2026-12-07 decisions 3 and 4)', () => {
+  it('every S2 request starts with the experiencer display name (or says it is not known); the name is neither stored nor logged', async () => {
+    const s = setup();
+    (s.f.tables.nde_vids.find((r) => r.videoId === 'v1') as Row).experiencerFullName = 'Vic Video';
+    const client = new FakeAnthropic();
+    const ctx = s.ctxFor(client);
+    const e = await estimateRun(ctx, s.defFor('rt-s2-n1'), { client: client.asClient(), dryRun: false, budgetUsd: 5 });
+    await recordEstimate(ctx, { def: s.defFor('rt-s2-n1'), scope: 'pilot', snapshotRunId: SNAP, params: { snapshot_run_id: SNAP }, outcome: e, budgetUsd: 5, script: 't', gitSha: null });
+    const users = client.counted.map((p) => String(p.messages[0].content));
+    expect(users.filter((u) => u.startsWith('Experiencer name (from the public video listing): Vic Video\n\nTranscript:\n\n'))).toHaveLength(1);
+    expect(users.filter((u) => u.startsWith('Experiencer name (from the public video listing): not known\n\nTranscript:\n\n'))).toHaveLength(1);
+    expect(JSON.stringify(s.f.tables.rt_runs)).not.toContain('Vic Video');
+    expect(s.logs.join('\n')).not.toContain('Vic Video');
+  });
+  it('a long-run S2 plan requests only the extra tellings; the reused ones are not built, estimated or sent', async () => {
+    const s = setup({ texts: { v1: TEXT, v2: TEXT, v3: TEXT } });
+    const plan = { people: [{ person_code: 'P0001', group: '6+' as const, videos: ['v1', 'v2', 'v3'] }], reuse: { s2_run_id: 'rt-s2-full-20261207', videos: ['v1', 'v2'] } };
+    const def = makeS2Stage({ db: s.f.db, runId: 'rt-s2-long-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: STAGE_SETTINGS.S2.maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: s.snap, plan });
+    expect(def.keys).toEqual(['v3']);
+    const client = new FakeAnthropic();
+    const out = await estimateRun(s.ctxFor(client), def, { client: client.asClient(), dryRun: false, budgetUsd: 5 });
+    expect(out.est.requests).toBe(1);
+    expect(client.counted).toHaveLength(1);
   });
 });

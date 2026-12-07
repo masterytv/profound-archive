@@ -9,7 +9,8 @@
  * OUTPUT_ASSUMPTION in lib/config.ts.
  */
 import type Anthropic from '@anthropic-ai/sdk';
-import { CHARS_PER_TOKEN, LONG_CONTEXT_GUARD_TOKENS, STUDY_BUDGET_USD, type PilotGroup } from './config';
+import { CHARS_PER_TOKEN, LONG_CONTEXT_GUARD_TOKENS, MAX_TOKENS_CAP, STUDY_BUDGET_USD, type PilotGroup } from './config';
+import { realBatchIds, unresolvedMarkers } from './batch-rt';
 import { formatUsd, priceFor, requestCostUsd } from './model';
 import { rtTablesExist, selectAll, type Db } from './supabase';
 
@@ -22,8 +23,9 @@ export interface EstItem {
   person_code: string;
   /** Counted (or approximated) prompt tokens of the whole request. */
   promptTokens: number;
-  /** Modelled output tokens including reasoning. */
+  /** Modelled output tokens including reasoning (unclamped; estimateItems clamps it to maxTokens). */
   outputTokens: number;
+  /** max_tokens of the request's first attempt. */
   maxTokens: number;
   /** Size measure of the request (transcript words), for the report. */
   words: number;
@@ -38,10 +40,15 @@ export interface StageEstimate {
   expectedUsd: number;
   /** Every request once, every response at max_tokens: the most the first batch can cost. */
   firstAttemptWorstUsd: number;
+  /** The stage's max_tokens floor (the request sizes are in `maxTokensTotal`, and per request in the items). */
   maxTokens: number;
+  /** Sum of the per-request max_tokens of the first attempt. */
+  maxTokensTotal: number;
   meanPromptTokens: number;
   /** Requests whose prompt exceeds LONG_CONTEXT_GUARD_TOKENS (the estimate refuses). */
   oversize: string[];
+  /** Requests whose EXPECTED output is above the per-request cap (MAX_TOKENS_CAP): expected to be truncated; flagged, not refused. */
+  overCap: string[];
 }
 
 export function approxTokens(chars: number): number {
@@ -56,21 +63,31 @@ export async function countPromptTokens(client: Anthropic, p: Anthropic.Messages
   return r.input_tokens;
 }
 
-/** Throws PriceMissingError (via priceFor) when the model has no row in src/lib/ai/pricing.ts. */
-export function estimateItems(model: string, items: readonly EstItem[], maxTokens: number): StageEstimate {
+/**
+ * Throws PriceMissingError (via priceFor) when the model has no row in src/lib/ai/pricing.ts.
+ * Invariant: a request's modelled output never exceeds its max_tokens (the model cannot write more), so the
+ * worst case is always at least the expected cost. A request whose raw expected output is above `cap` is flagged.
+ */
+export function estimateItems(model: string, items: readonly EstItem[], floorMaxTokens: number, cap = MAX_TOKENS_CAP): StageEstimate {
   const price = priceFor(model);
-  let input = 0, output = 0, expected = 0, worst = 0;
+  let input = 0, output = 0, expected = 0, worst = 0, maxTotal = 0;
   const oversize: string[] = [];
+  const overCap: string[] = [];
   for (const it of items) {
+    const maxTokens = Math.max(1, it.maxTokens);
+    const out = Math.min(it.outputTokens, maxTokens);
     input += it.promptTokens;
-    output += it.outputTokens;
-    expected += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: it.outputTokens });
-    worst += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: it.maxTokens });
+    output += out;
+    maxTotal += maxTokens;
+    expected += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: out });
+    worst += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: maxTokens });
     if (it.promptTokens > LONG_CONTEXT_GUARD_TOKENS) oversize.push(it.key);
+    if (it.outputTokens > cap) overCap.push(it.key);
   }
   return {
     model, requests: items.length, inputTokens: input, outputTokens: output, expectedUsd: expected,
-    firstAttemptWorstUsd: worst, maxTokens, meanPromptTokens: items.length ? input / items.length : 0, oversize,
+    firstAttemptWorstUsd: worst, maxTokens: floorMaxTokens, maxTokensTotal: maxTotal,
+    meanPromptTokens: items.length ? input / items.length : 0, oversize, overCap,
   };
 }
 
@@ -87,9 +104,20 @@ export function queuedRetriesWorstUsd(
   return retries.reduce((s, r) => s + requestCostUsd(price, { inputTokens: promptTokensByKey[r.key] ?? fallback, outputTokens: r.maxTokens }), 0);
 }
 
-/** Throws unless spent + queued worst case stays within the approved cap, or retries were confirmed explicitly. */
-export function assertRetryBudget(b: { capUsd: number; spentUsd: number; queuedWorstUsd: number; confirmedRetries?: boolean }): void {
+/**
+ * Throws unless spent + queued worst case stays within the approved cap. --confirm-retries lifts the CAP only: even
+ * confirmed, this run's spend + queued worst case plus what other runs have committed must stay within the
+ * whole-study budget (`committedOthersUsd`; omitted = 0, which only tests may do).
+ */
+export function assertRetryBudget(b: { capUsd: number; spentUsd: number; queuedWorstUsd: number; confirmedRetries?: boolean; committedOthersUsd?: number; studyBudgetUsd?: number }): void {
   const projected = b.spentUsd + b.queuedWorstUsd;
+  const study = b.studyBudgetUsd ?? STUDY_BUDGET_USD;
+  const others = b.committedOthersUsd ?? 0;
+  if (projected + others > study + 1e-9) {
+    throw new BudgetRefusal(
+      `retry budget exceeded the whole-study budget (no flag overrides this): spent ${formatUsd(b.spentUsd)} + queued worst case ${formatUsd(b.queuedWorstUsd)} + ${formatUsd(others)} committed by other runs = ${formatUsd(projected + others)} > ${formatUsd(study)}`,
+    );
+  }
   if (projected <= b.capUsd + 1e-9 || b.confirmedRetries === true) return;
   throw new BudgetRefusal(
     `retry budget exceeded: spent ${formatUsd(b.spentUsd)} + queued worst case ${formatUsd(b.queuedWorstUsd)} = ${formatUsd(projected)} > cap ${formatUsd(b.capUsd)}. ` +
@@ -129,24 +157,46 @@ export function checkBudget(est: Pick<StageEstimate, 'expectedUsd' | 'firstAttem
   };
 }
 
+export interface CommitRow {
+  id?: string;
+  stage: string;
+  status: string;
+  estimated_cost_usd: number | string | null;
+  budget_usd?: number | string | null;
+  actual_cost_usd: number | string | null;
+  batch_ids?: string[] | null;
+}
+
+const asNum = (v: number | string | null | undefined): number | null => (v === null || v === undefined ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+
 /**
- * Money already committed by OTHER runs of S2 to S4 (every mode, long-run included): actual cost when known,
- * otherwise the estimate, for runs that were submitted at some point. Runs that were only estimated or canceled
- * commit nothing.
+ * What one run commits of the study budget (pure; the unit of committedSpendUsd).
+ *  - S2 to S4: nothing when the run has no real batch id (and no unresolved pending marker, which may hide a created
+ *    batch), WHATEVER its status: a run voided back to 'estimated' or 'canceled' that holds billed batches still counts.
+ *  - a completed run counts its actual cost (its cap when no actual was recorded);
+ *  - any other run counts max(cap, actual so far): it may still collect, retry and bill up to its cap.
+ *  - S1 (cheap AI for dates) counts its recorded actual cost, if any.
  */
+export function runCommitmentUsd(r: CommitRow): number {
+  const actual = asNum(r.actual_cost_usd);
+  const est = asNum(r.estimated_cost_usd) ?? 0;
+  const cap = asNum(r.budget_usd);
+  if (r.stage === 'S1') return actual !== null ? Math.max(actual, 0) : 0;
+  if (!['S2', 'S3', 'S4'].includes(r.stage)) return 0;
+  const ids = r.batch_ids ?? [];
+  if (realBatchIds(ids).length === 0 && unresolvedMarkers(ids).length === 0) return 0;
+  if (r.status === 'completed') return actual !== null ? Math.max(actual, 0) : Math.max(cap ?? 0, est);
+  return Math.max(cap ?? est, actual ?? 0, 0);
+}
+
+/** Money already committed by runs OTHER than `excludeRunId` (see runCommitmentUsd). */
 export async function committedSpendUsd(db: Db, excludeRunId: string): Promise<number> {
   if (!(await rtTablesExist(db))) return 0;
-  const rows = await selectAll<{ id: string; stage: string; status: string; estimated_cost_usd: number | string | null; actual_cost_usd: number | string | null }>(
-    db, 'rt_runs', 'id, stage, status, estimated_cost_usd, actual_cost_usd', { orderBy: 'id' },
+  const rows = await selectAll<CommitRow & { id: string }>(
+    db, 'rt_runs', 'id, stage, status, estimated_cost_usd, budget_usd, actual_cost_usd, batch_ids', { orderBy: 'id' },
   );
   let sum = 0;
-  for (const r of rows) {
-    if (r.id === excludeRunId || !['S2', 'S3', 'S4'].includes(r.stage)) continue;
-    if (['estimated', 'canceled'].includes(r.status)) continue;
-    const actual = r.actual_cost_usd === null ? null : Number(r.actual_cost_usd);
-    const est = r.estimated_cost_usd === null ? 0 : Number(r.estimated_cost_usd);
-    sum += actual !== null && Number.isFinite(actual) ? Math.max(actual, 0) : est;
-  }
+  for (const r of rows) if (r.id !== excludeRunId) sum += runCommitmentUsd(r);
   return sum;
 }
 

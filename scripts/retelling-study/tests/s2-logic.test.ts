@@ -110,7 +110,14 @@ describe('classifyTelling: who leaves the study after S2', () => {
     expect(classifyTelling([])).toBe('segmentation_failed');
     expect(classifyTelling([stored({ target_person_confident: false }), stored({ seq: 1, id: 2, target_person_confident: false })])).toBe('target_not_confident');
     expect(classifyTelling([stored({ segment_type: 'BACKSTORY' }), stored({ seq: 1, id: 2, speaker: 'INTERVIEWER' })])).toBe('no_nde_segment');
-    expect(classifyTelling([stored({ valid: false, error: 'start_quote_not_found' })])).toBe('segmentation_failed');
+    // an experiencer NDE segment WAS marked but its quotes failed verification: its own reason, not 'no_nde_segment'
+    expect(classifyTelling([stored({ valid: false, error: 'start_quote_not_found' })])).toBe('nde_quote_unverified');
+    expect(classifyTelling([stored({ segment_type: 'BACKSTORY' }), stored({ seq: 1, id: 2, valid: false, error: 'end_quote_not_found' })])).toBe('nde_quote_unverified');
+    // invalid for another reason, or not an experiencer NDE segment: nothing usable came back
+    expect(classifyTelling([stored({ valid: false, error: 'bad_event_id' })])).toBe('segmentation_failed');
+    expect(classifyTelling([stored({ segment_type: 'BACKSTORY', valid: false, error: 'start_quote_not_found' })])).toBe('segmentation_failed');
+    // a valid NDE segment next to a failed one keeps the telling
+    expect(classifyTelling([stored({}), stored({ seq: 1, id: 2, valid: false, error: 'start_quote_not_found' })])).toBeNull();
     expect(classifyTelling([stored({}), stored({ seq: 1, id: 2, valid: false, error: 'x' })])).toBeNull();
   });
   it('uses only the highest attempt', () => {

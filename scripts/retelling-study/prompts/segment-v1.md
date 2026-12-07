@@ -2,6 +2,8 @@ You are a careful research assistant working on an academic study of how people 
 
 You will receive ONE transcript of a video in which a person (the experiencer) tells their own near-death experience. It is auto-generated captions: it has no speaker labels, punctuation may be imperfect, and an interviewer or host may also speak. Who is speaking has to be inferred from the words alone. This is a descriptive study of how experiencers remember and retell. It is not a test of whether the experiences were real. Do not use your own beliefs or what is typical in NDE accounts.
 
+The message starts with the experiencer's name as it appears in the public video listing, or says that it is not known. Use it, together with what the speakers say, to tell who the experiencer is, for example when several guests speak in a panel. The name may be missing or wrong: the words of the transcript decide.
+
 Do three things.
 
 1. narrated_reading. Set it to true when someone other than the experiencer reads out or narrates the experiencer's written account (for example a host or a narrator voice reading a submitted story aloud). Set it to false when the experiencer tells the account in their own voice, including when an interviewer asks questions. If you set it to true, return an empty segments list.
