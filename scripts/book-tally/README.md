@@ -320,3 +320,25 @@ npx ts-node --transpile-only --project scripts/tsconfig.json scripts/book-tally/
 
 Outputs (CSV and reports) are written to `scripts/book-tally/out/`. That folder is not committed,
 because it contains transcript quotes.
+
+### Job 3 codebooks: v1 (frozen) and v2 (supplement)
+
+`job3/run-codebook.ts` and `job3/book-rollup.ts` take `--codebook codebook-v1|codebook-v2` (default
+`codebook-v1`; v1's files and prompt hash are unchanged and a test pins them). `codebook-v2` is a
+supplement of 9 new questions (11 items, no facts; see `codebook/codebook-v2.md`). Same model and
+settings as v1, so the temperature note in section 2 applies: no sampling parameter is sent.
+
+- A multiple-choice item may set its own `max_choices` (v1's 3 stays the default); `max_choices: 1`
+  is a single-choice item. The prompt shows each item's limit and `job3/validate.ts` enforces it (extra
+  answers are dropped with a note). `other` stays available on every multiple-choice item.
+- Scope, chosen at `--estimate`/`--dry-run` and stored in the run's params (a confirmed run submits
+  exactly the stored video list and prompt; the request digest covers both): `--items n4a,n4b` codes
+  only those items (the prompt, and so the prompt hash, covers only them); `--only-addressed q22,q23`
+  keeps only videos whose latest v1 row for any listed item is addressed, quote-verified and valid in v1's
+  two completed runs (`--addressed-runs` overrides them). v2 also skips the channel "Life After Life NDE".
+- v2 answers go to a new table, `bt_coded_answers_v2` (migration written, not applied:
+  `supabase/migrations/20261207_001_book_tally_codebook_v2.sql`). `bt_coded_answers` rejects `n` keys and is not altered.
+- `book-rollup --codebook codebook-v2` tallies completed v2 runs (a run counts when its hash is the
+  hash of the prompt for the items it coded) and writes `coded_tally_by_item_v2.csv` and
+  `coded_tally_per_video_v2.csv`. It still checks the 3,229 people / 5,523 videos and says so when
+  they do not match (for example while only a subset run exists).
