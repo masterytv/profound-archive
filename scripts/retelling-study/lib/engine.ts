@@ -20,11 +20,11 @@ import {
 } from '../../book-tally/lib/batch';
 import { classifyOutcome } from '../../book-tally/job2/rows';
 import { fingerprint } from '../../book-tally/job2/estimate';
-import { MAX_TOKENS_CAP, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
+import { MAX_TOKENS_CAP, RETRY_ALLOWANCE_EXHAUSTED, RETRY_SHARE_MAX, RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
 import { sha256Hex } from './hash';
 import {
-  BudgetRefusal, assertRetryBudget, assertSubmitGate, checkBudget, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
-  type BudgetCheck, type EstItem, type StageEstimate,
+  BudgetRefusal, allocateRetries, assertRetryBudget, assertSubmitGate, checkBudget, retryAllowanceFor, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
+  type BudgetCheck, type EstItem, type RetryNeed, type StageEstimate,
 } from './estimate';
 import { addUsageTotals, emptyTotals, formatUsd, type UsageTotals } from './model';
 import type { StagePrompt } from './rt-prompts';
@@ -222,7 +222,8 @@ export function estimateLines(def: Pick<StageDef, 'stage' | 'runId' | 'model' | 
       `${s.outputTokens.toLocaleString('en-US')} assumed output tokens incl. reasoning (${Math.round(s.outputTokens / Math.max(1, s.requests))}/request)`,
     `  expected cost ${formatUsd(s.expectedUsd)} (batch prices, 50% discount, no cache); first-attempt worst case ${formatUsd(s.firstAttemptWorstUsd)} ` +
       `(every response at its own max_tokens: floor ${s.maxTokens.toLocaleString('en-US')}, sized up to ${MAX_TOKENS_CAP.toLocaleString('en-US')} from the expected output; ${s.maxTokensTotal.toLocaleString('en-US')} in total)`,
-    `  WORST CASE over all ${RT_MAX_ATTEMPTS} permitted attempts (max_tokens doubled per attempt up to ${MAX_TOKENS_CAP.toLocaleString('en-US')}, input paid again each time): ${formatUsd(s.allAttemptsWorstUsd)}; the run can be submitted only when this fits the cap`,
+    `  retry allowance: ${s.retryAllowanceRequests} of ${s.requests} requests (${RETRY_SHARE_MAX * 100}% rounded up), each up to ${RT_MAX_ATTEMPTS - 1} retries at doubled max_tokens (up to ${MAX_TOKENS_CAP.toLocaleString('en-US')}), input paid again: worst case ${formatUsd(s.retryAllowanceWorstUsd)}; failures beyond the allowance are not retried (${RETRY_ALLOWANCE_EXHAUSTED})`,
+    `  TOTAL WORST CASE ${formatUsd(s.totalWorstUsd)} = first attempts ${formatUsd(s.firstAttemptWorstUsd)} + retry allowance ${formatUsd(s.retryAllowanceWorstUsd)}; the run can be submitted only when this fits the cap`,
     `  token count: ${e.tokenMethod}`,
     `  cap ${formatUsd(e.budget.budgetUsd)}; study budget ${formatUsd(e.budget.studyBudgetUsd)}, ${formatUsd(e.budget.committedUsd)} committed by other runs, ${formatUsd(e.budget.remainingStudyUsd)} left`,
   ];
@@ -252,7 +253,7 @@ export interface RecordInput {
 export async function recordEstimate(ctx: EngineCtx, r: RecordInput): Promise<'inserted' | 'same'> {
   const e = r.outcome;
   const estimate = {
-    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd, all_attempts_worst_usd: e.est.allAttemptsWorstUsd,
+    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd, retry_allowance_requests: e.est.retryAllowanceRequests, retry_allowance_worst_usd: e.est.retryAllowanceWorstUsd, retry_share_max: RETRY_SHARE_MAX, total_worst_usd: e.est.totalWorstUsd,
     requests: e.est.requests, input_tokens: e.est.inputTokens, assumed_output_tokens: e.est.outputTokens, max_tokens: e.est.maxTokens, max_tokens_total: e.est.maxTokensTotal,
     over_cap_requests: e.est.overCap.length,
     max_attempts: RT_MAX_ATTEMPTS, prompt_tokens_by_key: e.promptTokensByKey, output_assumption: 'assumed (lib/config.ts OUTPUT_ASSUMPTION); replace with pilot actuals',
@@ -295,6 +296,22 @@ export async function fetchRawRefs(db: Db, runId: string): Promise<RawRef[]> {
 }
 
 interface KeyState { last: RawRef; maxAttempt: number; truncated: number }
+
+/** Requests that want a retry (an API-level retry, or an answer the stage marks retryable with attempts left), in key order. */
+function retryNeeds(keys: readonly string[], states: ReadonlyMap<string, KeyState>, contentRetry: ReadonlySet<string>): RetryNeed[] {
+  const out: RetryNeed[] = [];
+  for (const key of keys) {
+    const s = states.get(key);
+    if (!s) continue;
+    if (outcomeOf(s.last, s.maxAttempt).action === 'retry' || (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS)) out.push({ key, maxAttempt: s.maxAttempt });
+  }
+  return out;
+}
+
+/** Requests of the run that have been retried at least once. */
+function retriedRequests(keys: readonly string[], states: ReadonlyMap<string, KeyState>): number {
+  return keys.filter((k) => (states.get(k)?.maxAttempt ?? 1) > 1).length;
+}
 
 function keyStates(refs: readonly RawRef[], runId: string): Map<string, KeyState> {
   const by = new Map<string, KeyState>();
@@ -395,7 +412,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   if (!run.estimate?.fingerprint) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has no stored estimate; run --estimate first`);
   if (Number(run.budget_usd) !== o.budgetUsd) throw new BudgetRefusal(`Refusing to spend: --budget-usd ${o.budgetUsd} differs from the cap recorded with the estimate (${run.budget_usd}); re-run --estimate with the new cap`);
   const committed = await committedSpendUsd(ctx.db, run.id);
-  const worstRecorded = run.estimate.all_attempts_worst_usd;
+  const worstRecorded = run.estimate.total_worst_usd;
   assertSubmitGate({
     capUsd: o.budgetUsd, recordedCapUsd: Number(run.budget_usd), committedOthersUsd: committed,
     worstCaseUsd: worstRecorded === undefined || worstRecorded === null ? null : Number(worstRecorded),
@@ -411,12 +428,13 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   const states = keyStates(refs, run.id);
   const only = new Map<string, Overrides>();
   const contentRetry = await contentRetrySet(def);
-  for (const key of def.keys) {
-    const s = states.get(key);
-    if (!s) { only.set(key, { attempt: 1, raises: 0 }); continue; }
-    if (outcomeOf(s.last, s.maxAttempt).action === 'retry') only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated });
-    else if (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS) only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated });
-  }
+  for (const key of def.keys) if (!states.get(key)) only.set(key, { attempt: 1, raises: 0 });
+  // Retries stay inside the RETRY ALLOWANCE recorded with the estimate: failures beyond it are not retried (collect marks them).
+  const allowance = Number(run.estimate.retry_allowance_requests);
+  if (!Number.isFinite(allowance)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} records no retry allowance; re-estimate under a new --run-id`);
+  const plan = allocateRetries(retryNeeds(def.keys, states, contentRetry), retriedRequests(def.keys, states), allowance);
+  for (const key of plan.allowed) { const s = states.get(key)!; only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated }); }
+  if (plan.exhausted.length) ctx.log(`  ${run.id}: ${plan.exhausted.length} failed request(s) are beyond the retry allowance of ${allowance} and are not retried (${RETRY_ALLOWANCE_EXHAUSTED})`);
   if (only.size === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
 
   // Rebuild every request: the fingerprint must equal the estimate's (transcripts, prompt, model, settings unchanged).
@@ -459,7 +477,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
     await assertNoConcurrentSubmit(ctx, run.id);
     assertSubmitGate({
       capUsd: o.budgetUsd, recordedCapUsd: Number(run.budget_usd), committedOthersUsd: await committedSpendUsd(ctx.db, run.id),
-      worstCaseUsd: Number(run.estimate.all_attempts_worst_usd),
+      worstCaseUsd: Number(run.estimate.total_worst_usd),
     });
     const r = await submitGuarded({ db: ctx.db, client, runId: run.id, expectedStatus: status, requests: chunk, now: ctx.now, sleep: ctx.sleep });
     status = 'submitted';
@@ -482,6 +500,8 @@ export interface CollectResult {
   rowsWritten: number;
   unresolved: number;
   retriesPending: number;
+  /** Requests that failed beyond the retry allowance: not retried, marked failed (RETRY_ALLOWANCE_EXHAUSTED); estimate a follow-up run for them. */
+  allowanceExhausted: string[];
   totals: UsageTotals;
   waiting: string[];
 }
@@ -497,7 +517,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   if (run.status === 'canceled') throw new EngineError(`run ${run.id} is canceled`);
   if (run.status === 'completed') {
     ctx.log(`  ${run.id}: already completed; nothing to collect`);
-    return { status: 'completed', stored: 0, rowsWritten: 0, unresolved: 0, retriesPending: 0, totals: emptyTotals(), waiting: [] };
+    return { status: 'completed', stored: 0, rowsWritten: 0, unresolved: 0, retriesPending: 0, allowanceExhausted: [], totals: emptyTotals(), waiting: [] };
   }
   if (run.status === 'estimated' && realBatchIds(run.batch_ids).length === 0) throw new EngineError(`run ${run.id} was never submitted (status "estimated"); nothing to collect`);
   await settlePending(ctx, def, o.adoptBatch);
@@ -549,18 +569,34 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
 
   const refs = await fetchRawRefs(ctx.db, run.id);
   const states = keyStates(refs, run.id);
-  const counts = await def.rowCountsByRaw();
+  let counts = await def.rowCountsByRaw();
   let unresolved = 0;
   let retriesPending = 0;
   const contentRetry = await contentRetrySet(def);
+  // The retry allowance: failures beyond it are final. Decided only when no batch is still running (all failures are known).
+  const recorded = Number(fresh.estimate?.retry_allowance_requests);
+  const allowance = Number.isFinite(recorded) ? recorded : retryAllowanceFor(def.keys.length);
+  const exhausted = new Set<string>(waiting.length === 0 ? allocateRetries(retryNeeds(def.keys, states, contentRetry), retriedRequests(def.keys, states), allowance).exhausted : []);
+  let wroteFailures = false;
+  for (const key of exhausted) {
+    const s = states.get(key)!;
+    // An API-level failure has no row yet: store the reason. (An unverified S4 answer already has its judgement row, which is final too.)
+    if (outcomeOf(s.last, s.maxAttempt).action === 'retry' && (counts.get(s.last.id) ?? 0) === 0) {
+      await def.store({ key, attempt: s.maxAttempt, rawId: s.last.id, modelVersion: s.last.model_version, message: null, failure: RETRY_ALLOWANCE_EXHAUSTED });
+      wroteFailures = true;
+    }
+  }
+  if (wroteFailures) counts = await def.rowCountsByRaw();
   for (const key of def.keys) {
     const s = states.get(key);
     if (!s) { unresolved++; continue; }
+    if (exhausted.has(key)) continue;                                   // final: failed beyond the allowance
     const out = outcomeOf(s.last, s.maxAttempt);
     if (out.action === 'retry') { unresolved++; retriesPending++; continue; }
     if ((counts.get(s.last.id) ?? 0) === 0) { unresolved++; continue; }
     if (contentRetry.has(`${key}|${s.maxAttempt}`) && s.maxAttempt < RT_MAX_ATTEMPTS) { unresolved++; retriesPending++; }
   }
+  if (exhausted.size) ctx.log(`  ${run.id}: ${exhausted.size} failed request(s) beyond the retry allowance of ${allowance} were NOT retried and are marked failed (${RETRY_ALLOWANCE_EXHAUSTED}); estimate a separate follow-up run for them: ${[...exhausted].slice(0, 20).join(', ')}${exhausted.size > 20 ? ', ...' : ''}`);
   const totals = emptyTotals();
   for (const r of refs) if (r.usage) addUsageTotals(totals, def.model, r.usage);
   let status = (await readRunState(ctx.db, run.id)).status;
@@ -576,7 +612,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   } else if (waiting.length === 0) {
     await rtUpdateRun(ctx.db, run.id, { actual_usage: { ...totals, unresolved_requests: unresolved }, actual_cost_usd: totals.costUsd });
   }
-  return { status, stored, rowsWritten, unresolved, retriesPending, totals, waiting };
+  return { status, stored, rowsWritten, unresolved, retriesPending, allowanceExhausted: [...exhausted], totals, waiting };
 }
 
 async function fetchResponses(db: Db, ids: readonly number[]): Promise<Map<number, StoredMessage>> {

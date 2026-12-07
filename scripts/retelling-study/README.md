@@ -218,7 +218,7 @@ hash an earlier pilot S2 run recorded, are extra checks on top of that file. Set
 
 ```bash
 # 1. ESTIMATE. Counts the real input tokens of every request with the free countTokens endpoint (no spend), prints the
-#    expected cost, the first-attempt worst case, the WORST CASE OVER ALL ATTEMPTS, the cap, what is left of the $100 study
+#    expected cost, the first-attempt worst case, the retry allowance, the TOTAL WORST CASE, the cap, what is left of the $100 study
 #    budget and (pilot) the projected cost of the full cohort. Refuses (and records nothing) if the expected cost or the
 #    worst case is over the cap. Records an 'estimated' rt_runs row.
 $R/s2/segment.ts --pilot --pilot-sha <sha256> --estimate --budget-usd 5
@@ -256,13 +256,20 @@ A recorded plan is never changed: a different request set or cap under the same 
   counts: it may hide a created batch). S1 runs that recorded an `actual_cost_usd` count that. Two runs with caps 60 + 60 can
   therefore never both stand against $100: the second estimate is refused, and so is the second submit.
 - **The worst case must fit the cap; there is no flag to accept more.** The `--accept-worst-case` and `--confirm-retries` flags
-  were removed. A run's worst case (`allAttemptsWorstUsd`, recorded as `estimate.all_attempts_worst_usd`) is every request on all 3
-  permitted attempts, each at the `max_tokens` that attempt would be sent with (doubled per attempt up to 64,000, the input paid
-  again each time). `--estimate` refuses, and records nothing, when that is above the cap; `--submit` refuses again
-  (`assertSubmitGate`) unless (1) the cap equals the recorded cap, (2) worst case <= cap, and (3) cap + every other run's
-  commitment <= $100. So the worst cases of all runs that hold batches sum to at most $100. If the worst case is over the cap
-  the operator re-estimates with a larger cap (a new `--run-id`: a recorded run is never changed) or splits the run. Note the
-  worst case is several times the expected cost (three attempts at doubled output); that is the price of a guarantee.
+  were removed. A run's **worst case** (`totalWorstUsd`, recorded as `estimate.total_worst_usd`) is **every first attempt at its
+  `max_tokens` (input + the whole max output) + a retry allowance**: at most `RETRY_SHARE_MAX` = 10% of the run's requests (rounded
+  up, so a small run may retry one request; `estimate.retry_allowance_requests`) may be retried, up to 2 retries each, each retry
+  costed at its doubled `max_tokens` (never above 64,000) with the input paid again; the worst case takes the most expensive requests
+  for the allowance. `--estimate` prints all of it (expected, first-attempt worst, retry allowance, total worst), refuses and records
+  nothing when the total is above the cap, and `--submit` refuses again (`assertSubmitGate`) unless (1) the cap equals the recorded
+  cap, (2) total worst case <= cap, and (3) cap + every other run's commitment <= $100. So the worst cases of all runs that hold
+  batches sum to at most $100. If the worst case is over the cap the operator re-estimates with a larger cap (a new `--run-id`: a
+  recorded run is never changed) or splits the run.
+- **Retry allowance exhausted: not retried.** The count is of requests retried at least once (`allocateRetries`). A request that
+  fails its first attempt is retried only while the allowance has room, in key order; a request already being retried continues. Further
+  failures are **not retried**: `--resume` marks them failed with `error = retry_allowance_exhausted`, logs and reports their ids
+  (`allowanceExhausted`), and counts them as resolved. To get them done, estimate a **separate follow-up run** for them. (For an S4 answer
+  whose same-event evidence is unverified, the unverified judgement row is the final row; the report names it too.)
 - **Estimate over cap: refused.** Expected cost = counted input tokens + an assumed output size (`OUTPUT_ASSUMPTION` in
   `lib/config.ts`; output includes reasoning tokens), at **batch prices** (50% of `src/lib/ai/pricing.ts`). The
   first-attempt worst case (every response at its own `max_tokens`) is printed too, next to the all-attempts worst case.
@@ -283,11 +290,11 @@ A recorded plan is never changed: a different request set or cap under the same 
   rebuilt requests have the same fingerprint as the estimate (transcripts, prompt, model, settings). A durable
   `pending:<time>:<n>:<hash>` marker is written before `batches.create`, so a lost response can be adopted (`--adopt-batch`)
   or, after 30 minutes and a fresh batch listing, voided (`--void-pending <marker>`) and the run is never submitted twice.
-- **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled up to the cap) are at most two per request, are priced
+- **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled up to the cap) are at most two per request and only for the retry allowance (10% of the requests), are priced
   on their own counted tokens, and must fit the run's OWN recorded cap together with what was already spent (and the study budget
   together with the other runs); nothing lifts that. A request truncated when it already had the 64,000-token output cap is **not**
   retried (the same truncation would be paid for again): it fails with `error = truncated_at_output_cap_64000`. An S4 answer whose
-  same-event evidence is unverified (below) is retried the same way, inside the cap, at most 3 attempts in all.
+  same-event evidence is unverified (below) is retried the same way, inside the cap and the retry allowance, at most 3 attempts in all.
 - **Transcript hashes are verified against `rt_snapshot` before any text is sent** (every estimate, every submit, every
   parse). A changed transcript stops the run with no API call.
 - Token counting uses the **free `countTokens` endpoint** (as in book-tally) except under `--dry-run`.
@@ -409,7 +416,7 @@ the live models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN`; the first paid cal
 10. **The "recorded" pilot hash** is the one in the `params` of an earlier pilot S2 run (no other place stores it).
 11. **TEMPLATE_TERM "first appears in a later telling"** is not computed here: each telling's terms are stored (with
    the `term` text), so S7 can derive it from the per-telling rows.
-12. **Worst case over all attempts** must fit the cap or the run is neither recorded nor submitted; there is no flag to accept it (stricter than book-tally).
+12. **Total worst case** (first attempts + the 10% retry allowance) must fit the cap or the run is neither recorded nor submitted; there is no flag to accept it (stricter than book-tally). Failures beyond the allowance are not retried.
 
 ## Database objects
 

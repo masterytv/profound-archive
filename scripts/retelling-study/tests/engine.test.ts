@@ -129,12 +129,19 @@ describe('estimate', () => {
     expect(Number(run!.budget_usd)).toBe(5);
     expect(nonSelectOps(s.f).map((o) => o.table)).toEqual(['rt_runs']);
     expect(estimateLines(s.defFor('rt-s2-t1'), outcome).join('\n')).toMatch(/expected cost \$[\d.]+ .*first-attempt worst case/);
-    // the worst case of the whole run: every request on all 3 attempts, max_tokens doubled per attempt (16,000 + 32,000 + 64,000 output tokens), input paid each time
+    // worst case of the whole run: both first attempts at 16,000 + a retry allowance of 1 request (10% rounded up) retried twice (32,000 + 64,000), input paid each time
     const price = priceFor(MODEL);
-    const perReq = [16_000, 32_000, 64_000].reduce((n, m) => n + requestCostUsd(price, { inputTokens: 5000, outputTokens: m }), 0);
-    expect(outcome.est.allAttemptsWorstUsd).toBeCloseTo(2 * perReq, 10);
-    expect(Number(run!.estimate!.all_attempts_worst_usd)).toBeCloseTo(2 * perReq, 10);
-    expect(estimateLines(s.defFor('rt-s2-t1'), outcome).join('\n')).toMatch(/WORST CASE over all 3 permitted attempts/);
+    const cost = (m: number) => requestCostUsd(price, { inputTokens: 5000, outputTokens: m });
+    const retry = cost(32_000) + cost(64_000);
+    expect(outcome.est).toMatchObject({ retryAllowanceRequests: 1 });
+    expect(outcome.est.retryAllowanceWorstUsd).toBeCloseTo(retry, 10);
+    expect(outcome.est.totalWorstUsd).toBeCloseTo(2 * cost(16_000) + retry, 10);
+    expect(run!.estimate).toMatchObject({ retry_allowance_requests: 1, retry_share_max: 0.1 });
+    expect(Number(run!.estimate!.total_worst_usd)).toBeCloseTo(2 * cost(16_000) + retry, 10);
+    const lines = estimateLines(s.defFor('rt-s2-t1'), outcome).join('\n');
+    expect(lines).toMatch(/expected cost \$[\d.]+ .*first-attempt worst case \$[\d.]+/);
+    expect(lines).toMatch(/retry allowance: 1 of 2 requests \(10% rounded up\).*worst case \$[\d.]+.*retry_allowance_exhausted/);
+    expect(lines).toMatch(/TOTAL WORST CASE \$[\d.]+ = first attempts \$[\d.]+ \+ retry allowance \$[\d.]+/);
   });
   it('the request carries no temperature, a JSON-schema output format, the static system prompt and the model from the stage', async () => {
     const s = setup();
@@ -209,11 +216,11 @@ describe('submit guards', () => {
     await expect(sub(s, client, def, run, { budgetUsd: undefined })).rejects.toThrow(/needs --budget-usd/);
     await expect(sub(s, client, def, run, { budgetUsd: 50 })).rejects.toThrow(/differs from the cap recorded/);
     // a recorded estimate whose worst case is above the cap (hand-edited in this in-memory table) is refused, whatever else is passed
-    (s.f.tables.rt_runs.find((r) => r.id === 'rt-s2-g1')!.estimate as Record<string, unknown>).all_attempts_worst_usd = 5.01;
+    (s.f.tables.rt_runs.find((r) => r.id === 'rt-s2-g1')!.estimate as Record<string, unknown>).total_worst_usd = 5.01;
     await expect(sub(s, client, def, (await fetchRun(s.f.db, 'rt-s2-g1'))!)).rejects.toThrow(/worst case \$5\.01 .* is above the cap \$5\.00; re-estimate with a cap of at least/);
     // an estimate recorded without the worst case over all attempts (older version) is refused too
-    delete (s.f.tables.rt_runs.find((r) => r.id === 'rt-s2-g1')!.estimate as Record<string, unknown>).all_attempts_worst_usd;
-    await expect(sub(s, client, def, (await fetchRun(s.f.db, 'rt-s2-g1'))!)).rejects.toThrow(/no worst case over all attempts/);
+    delete (s.f.tables.rt_runs.find((r) => r.id === 'rt-s2-g1')!.estimate as Record<string, unknown>).total_worst_usd;
+    await expect(sub(s, client, def, (await fetchRun(s.f.db, 'rt-s2-g1'))!)).rejects.toThrow(/no worst case with a retry allowance/);
     expect(client.created).toHaveLength(0);
     expect(s.f.tables.rt_prompts).toHaveLength(0);
   });
@@ -405,6 +412,31 @@ describe('retries', () => {
     expect(s.f.tables.rt_segments.filter((x) => x.video_id === 'v1')).toMatchObject([{ valid: false, error: 'truncated_at_output_cap_64000', attempt: 1 }]);
     expect(client.created).toHaveLength(1);
   });
+  it('the retry allowance: of 100 requests 10 may be retried; the 11th failure is NOT retried, it is marked failed (retry_allowance_exhausted) and reported', async () => {
+    const texts = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`v${i}`, TEXT]));
+    const s = setup({ texts });
+    // v0..v10 (11 requests) are truncated on their first attempt; every retry answers well
+    const client = new FakeAnthropic((id) => (/_v(\d|10)_s2_1$/.test(id) ? { type: 'succeeded', message: msg('{"narrated_reading":', 'max_tokens', { output_tokens: 16000 }) } : { type: 'succeeded', message: msg(goodAnswer) }));
+    const cap = 30;
+    const e = await estimated(s, client, 'rt-s2-q5', cap);
+    expect(e.outcome.est.retryAllowanceRequests).toBe(10);
+    await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { budgetUsd: cap });
+    const r1 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { noWait: false });
+    expect(r1).toMatchObject({ status: 'collecting', retriesPending: 10, unresolved: 10, allowanceExhausted: ['v10'] });
+    expect(s.f.tables.rt_segments.filter((x) => x.video_id === 'v10')).toMatchObject([{ valid: false, error: 'retry_allowance_exhausted', attempt: 1 }]);
+    expect(s.logs.join('\n')).toMatch(/1 failed request\(s\) beyond the retry allowance of 10 were NOT retried.*retry_allowance_exhausted.*v10/);
+    const sent = await submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { budgetUsd: cap });
+    expect(sent).toEqual({ batches: 1, requests: 10, retries: 10 });
+    expect(client.created[1].requests.map((q) => parseCustomId(q.custom_id, 'rt-s2-q5').key).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `v${i}`).sort());
+    const r2 = await collectRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { noWait: false });
+    expect(r2).toMatchObject({ status: 'completed', unresolved: 0, retriesPending: 0, allowanceExhausted: ['v10'] });
+    expect(s.f.tables.rt_raw_responses.filter((r) => String(r.custom_id).includes('_v10_'))).toHaveLength(1);       // never asked again
+    // submitting again sends nothing more and writes nothing new
+    const n = nonSelectOps(s.f).length;
+    await expect(submitRun(e.ctx, e.def, (await fetchRun(s.f.db, 'rt-s2-q5'))!, { budgetUsd: cap })).rejects.toThrow(/status "completed"/);
+    expect(nonSelectOps(s.f)).toHaveLength(n);
+    expect(client.created).toHaveLength(2);
+  });
   it('an answer the stage marks retryable (retryableAnswers) is asked again within the attempts and the cap, then left as it is', async () => {
     const s = setup();
     const client = new FakeAnthropic();
@@ -477,7 +509,7 @@ describe('budget gates (review B1, S1, S2)', () => {
     const s = setup();
     const client = new FakeAnthropic();
     const { def } = await estimated(s, client, 'rt-s2-b3', 5);
-    (s.f.tables.rt_runs.find((r) => r.id === 'rt-s2-b3')!.estimate as Record<string, unknown>).all_attempts_worst_usd = 7;
+    (s.f.tables.rt_runs.find((r) => r.id === 'rt-s2-b3')!.estimate as Record<string, unknown>).total_worst_usd = 7;
     await expect(submitRun(s.ctxFor(client), def, await run(s, 'rt-s2-b3'), { budgetUsd: 5 })).rejects.toThrow(/worst case \$7\.00 .* above the cap \$5\.00/);
     expect(client.created).toHaveLength(0);
   });
@@ -524,7 +556,7 @@ describe('budget gates (review B1, S1, S2)', () => {
     for (const it of out.items) expect(Math.min(it.outputTokens, it.maxTokens)).toBeLessThanOrEqual(it.maxTokens);
     expect(out.est.outputTokens).toBe(out.items.reduce((n, it) => n + Math.min(it.outputTokens, it.maxTokens), 0));
     expect(out.est.firstAttemptWorstUsd).toBeGreaterThanOrEqual(out.est.expectedUsd);
-    expect(out.est.allAttemptsWorstUsd).toBeGreaterThan(out.est.firstAttemptWorstUsd);
+    expect(out.est.totalWorstUsd).toBeGreaterThan(out.est.firstAttemptWorstUsd);
     expect(estimateLines(def, out).join('\n')).toMatch(/WARNING: 1 request\(s\) have an expected output above the per-request cap of 64,000 tokens.*v3/);
   });
 });

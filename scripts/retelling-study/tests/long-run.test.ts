@@ -15,6 +15,7 @@ import { assertReuseCompatible, s2Reuse } from '../lib/reuse';
 import { loadStagePrompt } from '../lib/rt-prompts';
 import { stageParams } from '../lib/stage-common';
 import type { SnapshotRow } from '../lib/snapshot';
+import { planS2 } from '../s2/stage';
 import { planS3, readS2SegmentsFor } from '../s3/stage';
 import { readS3DetailsFor } from '../s4/stage';
 import { fakeDb, world, type Row } from './fakes';
@@ -153,5 +154,56 @@ describe('long run: SET_PIECE is recomputed over all tellings of the person, nev
     const plain = await readS3DetailsFor(f.db, { s3_run_id: 's3-full' }, ['a1']);
     expect(plain.get('a1')!.map((r) => r.id)).toEqual([1, 2, 3]);
     expect(STAGE_SETTINGS.S3.promptName).toBe('extract');
+  });
+});
+
+describe('S2 long-run plan (planS2) on a small synthetic S1 cohort', () => {
+  // One person with 11 distinct English tellings (the long run takes people with 10 or more), the full S2 run coded the first 4.
+  const STOP = ['the', 'and', 'of', 'to', 'that', 'it', 'was', 'i', 'you', 'they', 'for', 'with', 'but', 'on', 'this', 'have', 'had', 'not', 'are', 'my', 'what', 'just', 'like', 'about', 'then'];
+  const bigText = (v: string, seed: number) => {
+    let x = seed * 7919 + 17;
+    const rnd = () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; };
+    return Array.from({ length: 1200 }, (_, i) => (i % 2 === 0 ? STOP[Math.floor(rnd() * STOP.length)] : `${v}u${i}`)).join(' ');
+  };
+  const ids = Array.from({ length: 11 }, (_, i) => `l${i}`);
+  function cohortFixture(over: { fullModel?: string; fullPromptSha?: string } = {}) {
+    const texts = Object.fromEntries(ids.map((v, i) => [v, bigText(v, i + 1)]));
+    const snap: SnapshotRow[] = ids.map((video_id, i) => ({
+      video_id, person_key: 'profile:1', person_code: 'P0001', transcript_column: 'subtitles_punctuated', transcript_sha256: sha256Hex(texts[video_id]), word_count: wordCount(texts[video_id]),
+      upload_date: `2020-01-${String(i + 1).padStart(2, '0')}T00:00:00Z`, created_at_source: '2020-01-01T00:00:00Z', title: null, channel_name: null, description: null, cutoff_ts: '2026-12-07T00:00:00Z',
+    }));
+    const s2p = loadStagePrompt('segment');
+    const fullPlan = { people: [{ person_code: 'P0001', group: '6+' as const, videos: ids.slice(0, 4) }] };
+    const f = fakeDb({
+      ...world(ids.map((id) => ({ id, text: texts[id] }))),
+      rt_runs: [
+        { id: SNAP, stage: 'S0', status: 'completed', params: { summary: { videos: snap.length } }, batch_ids: [] },
+        { id: S1, stage: 'S1', status: 'completed', snapshot_run_id: SNAP, params: {}, batch_ids: [] },
+        {
+          id: 'rt-s2-full-20261207', stage: 'S2', status: 'completed', model: over.fullModel ?? MODEL, scope: 'full', batch_ids: ['msgbatch_1'],
+          params: {
+            ...stageParams({ stage: 'S2', mode: 'full', prompt: s2p, maxTokens: 16000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: fullPlan }),
+            ...(over.fullPromptSha ? { prompt: { name: 'segment', version: 'v1', sha256: over.fullPromptSha } } : {}),
+          },
+        },
+      ],
+      rt_snapshot: snap.map((r) => ({ run_id: SNAP, ...r })),
+    });
+    const ctx: EngineCtx = { db: f.db, makeClient: () => { throw new Error('no API in this test'); }, log: () => undefined, now: () => new Date('2026-12-07T12:00:00Z'), sleep: async () => undefined, pollMs: 1 };
+    return { f, ctx };
+  }
+  it('reuses the 4 tellings the full S2 run coded, requests only the 7 extras, and records the reuse', async () => {
+    const { f, ctx } = cohortFixture();
+    const p = await planS2(ctx, { mode: 'long_run', env: ENV });
+    const plan = p.params.plan as { people: Array<{ videos: string[] }>; reuse: { s2_run_id: string; videos: string[] } };
+    expect(plan.people[0].videos).toEqual(ids);
+    expect(plan.reuse).toEqual({ s2_run_id: 'rt-s2-full-20261207', videos: ids.slice(0, 4) });
+    expect(p.def.keys).toEqual(ids.slice(4));
+    expect(p.scope).toBeNull();
+    expect(f.ops.every((o) => o.op === 'select')).toBe(true);
+  });
+  it('refuses when the full S2 run used another model or another prompt', async () => {
+    await expect(planS2(cohortFixture({ fullModel: OTHER_MODEL }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: .*model/);
+    await expect(planS2(cohortFixture({ fullPromptSha: 'd'.repeat(64) }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: .*prompt/);
   });
 });

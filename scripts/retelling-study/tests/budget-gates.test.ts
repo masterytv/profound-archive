@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { MAX_TOKENS_CAP, MAX_TOKENS_HEADROOM, STUDY_BUDGET_USD, raisedMaxTokens, requestMaxTokens } from '../lib/config';
-import { assertRetryBudget, assertSubmitGate, BudgetRefusal, checkBudget, committedSpendUsd, estimateItems, runCommitmentUsd } from '../lib/estimate';
+import { MAX_TOKENS_CAP, MAX_TOKENS_HEADROOM, RETRY_SHARE_MAX, STUDY_BUDGET_USD, raisedMaxTokens, requestMaxTokens } from '../lib/config';
+import { allocateRetries, assertRetryBudget, assertSubmitGate, retryAllowanceFor, retryAllowanceWorstUsd, BudgetRefusal, checkBudget, committedSpendUsd, estimateItems, runCommitmentUsd } from '../lib/estimate';
 import { priceFor, requestCostUsd } from '../lib/model';
 import { fakeDb } from './fakes';
 
@@ -63,13 +63,13 @@ describe('B1: committedSpendUsd over the table', () => {
     const f = fakeDb({ rt_runs: [run({ id: 'first', status: 'submitted', budget_usd: 60 })] });
     const committed = await committedSpendUsd(f.db, 'second');
     expect(committed).toBe(60);
-    expect(() => checkBudget({ expectedUsd: 5, allAttemptsWorstUsd: 8 }, 60, committed)).toThrow(/left of the \$100\.00 study budget/);
-    expect(checkBudget({ expectedUsd: 5, allAttemptsWorstUsd: 8 }, 40, committed).remainingStudyUsd).toBe(40);
+    expect(() => checkBudget({ expectedUsd: 5, totalWorstUsd: 8 }, 60, committed)).toThrow(/left of the \$100\.00 study budget/);
+    expect(checkBudget({ expectedUsd: 5, totalWorstUsd: 8 }, 40, committed).remainingStudyUsd).toBe(40);
   });
   it('a partial collect with retries pending still counts its cap, and a canceled run with batches counts', async () => {
     const f = fakeDb({ rt_runs: [run({ id: 'p', status: 'collecting', budget_usd: 60, actual_cost_usd: 0.4 }), run({ id: 'q', stage: 'S3', status: 'canceled', budget_usd: 41, batch_ids: ['msgbatch_3'] })] });
     expect(await committedSpendUsd(f.db, 'other')).toBe(101);
-    expect(() => checkBudget({ expectedUsd: 1, allAttemptsWorstUsd: 1 }, 1, 101)).toThrow(/more than the \$0\.0+ left/);
+    expect(() => checkBudget({ expectedUsd: 1, totalWorstUsd: 1 }, 1, 101)).toThrow(/more than the \$0\.0+ left/);
   });
   it('is 0 before the migration is applied', async () => {
     const f = fakeDb({});
@@ -98,7 +98,7 @@ describe('B1: assertSubmitGate', () => {
     expect(() => g({ committedOthersUsd: 90 })).not.toThrow();            // exactly $100
     expect(() => g({ recordedCapUsd: 11 })).toThrow(/differs from the cap recorded/);
     expect(() => g({ worstCaseUsd: 10.01 })).toThrow(/worst case \$10\.01 .* is above the cap \$10\.00; re-estimate with a cap of at least \$10\.01/);
-    expect(() => g({ worstCaseUsd: null })).toThrow(/no worst case over all attempts/);
+    expect(() => g({ worstCaseUsd: null })).toThrow(/no worst case with a retry allowance/);
     expect(() => g({ committedOthersUsd: 90.01 })).toThrow(/over the \$100\.00 study budget/);
     expect(() => g({ capUsd: 0, recordedCapUsd: 0 })).toThrow(BudgetRefusal);
   });
@@ -107,12 +107,13 @@ describe('B1: assertSubmitGate', () => {
   });
 });
 
-describe('B1: no sequence of runs can have a total worst-case exposure above $100', () => {
-  // A seeded simulation of an operator who tries everything: estimates with random caps and worst cases, submits in random order,
-  // retries, in any interleaving. The only things allowed are what the gates allow; the invariant is checked after every step.
+describe('B1: no sequence of runs can have a total worst-case exposure above $100 (retry allowance rule)', () => {
+  // A seeded simulation of an operator who tries everything: estimates with random caps, request counts and costs, submits in
+  // random order, failures of random size, retries in any interleaving. Failures are retried only as allocateRetries allows
+  // (RETRY_SHARE_MAX of the requests); the invariants are checked after every step.
   function lcg(seed: number) { let x = seed; return () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; }; }
-  interface SimRun { id: string; cap: number; worst: number; submitted: boolean; spent: number }
-  it('over 300 random sessions: sum of worst cases of submitted runs <= $100, and every retry keeps spend within its own cap', () => {
+  interface SimRun { id: string; cap: number; first: number[]; retry2: number[]; retry3: number[]; allowance: number; worst: number; submitted: boolean; spent: number; retried: Map<number, number> }      // retried: request -> attempts made (2 or 3)
+  it('over 300 random sessions: sum of worst cases of submitted runs <= $100, retried requests <= 10% (rounded up), every retry fits the run\'s own cap', () => {
     for (let seed = 1; seed <= 300; seed++) {
       const rnd = lcg(seed);
       const runs: SimRun[] = [];
@@ -120,28 +121,45 @@ describe('B1: no sequence of runs can have a total worst-case exposure above $10
       for (let step = 0; step < 40; step++) {
         const action = rnd();
         if (action < 0.35 || runs.length === 0) {
-          const cap = Math.round(rnd() * 70 * 100) / 100 + 0.01;
-          const worst = Math.round(cap * (0.3 + rnd() * 1.2) * 100) / 100;
+          const n = 1 + Math.floor(rnd() * 300);
+          const first = Array.from({ length: n }, () => 0.01 + rnd() * 0.2);
+          const retry2 = first.map((f) => f * (1.5 + rnd() * 2)), retry3 = first.map((f) => f * (2 + rnd() * 2));
+          const retry = retry2.map((c, i) => c + retry3[i]);        // all retries of one request
+          const allowance = retryAllowanceFor(n);
+          const worst = first.reduce((a, b) => a + b, 0) + retryAllowanceWorstUsd(retry, allowance);
+          const cap = Math.round(worst * (0.7 + rnd() * 0.9) * 100) / 100 + 0.01;
           const id = `r${runs.length}`;
-          try { checkBudget({ expectedUsd: Math.min(worst, cap) * 0.2, allAttemptsWorstUsd: worst }, cap, committedOthers(id)); } catch { continue; }       // not recorded
-          runs.push({ id, cap, worst, submitted: false, spent: 0 });
-        } else if (action < 0.7) {
+          try { checkBudget({ expectedUsd: first.reduce((a, b) => a + b, 0) * 0.3, totalWorstUsd: worst }, cap, committedOthers(id)); } catch { continue; }       // not recorded
+          runs.push({ id, cap, first, retry2, retry3, allowance, worst, submitted: false, spent: 0, retried: new Map() });
+        } else if (action < 0.65) {
           const r = runs[Math.floor(rnd() * runs.length)];
           if (r.submitted) continue;
           try { assertSubmitGate({ capUsd: r.cap, recordedCapUsd: r.cap, worstCaseUsd: r.worst, committedOthersUsd: committedOthers(r.id) }); } catch { continue; }
           r.submitted = true;
-          r.spent = r.worst * rnd() * 0.5;              // first batch
+          r.spent = r.first.reduce((a, b) => a + b, 0) * (0.2 + rnd() * 0.8);              // the first batch costs at most its worst case
         } else {
           const r = runs[Math.floor(rnd() * runs.length)];
           if (!r.submitted) continue;
-          const queued = rnd() * r.worst * 0.5;
-          try { assertRetryBudget({ capUsd: r.cap, spentUsd: r.spent, queuedWorstUsd: queued, committedOthersUsd: committedOthers(r.id) }); } catch { continue; }
-          r.spent += queued * rnd();                    // a retry batch costs at most its worst case
+          // a wave of failures: some requests (first failures, or ones already retried) want a retry; only the allowance gets one
+          const failRate = rnd() * 0.5;
+          const needs = r.first.map((_, i) => i).filter((i) => (r.retried.get(i) ?? 1) < 3 && (r.retried.has(i) || rnd() < failRate)).map((i) => ({ key: String(i), maxAttempt: r.retried.get(i) ?? 1 }));
+          const { allowed, exhausted } = allocateRetries(needs, r.retried.size, r.allowance);
+          expect(allowed.length + exhausted.length).toBe(needs.length);
+          const queued = allowed.reduce((n, k) => n + ((r.retried.get(Number(k)) ?? 1) === 1 ? r.retry2[Number(k)] : r.retry3[Number(k)]), 0);       // one attempt each
+          // the retry gate must always pass when only allowed requests are retried (spent <= first-attempt worst, retries <= allowance)
+          expect(() => assertRetryBudget({ capUsd: r.cap, spentUsd: r.spent, queuedWorstUsd: queued, committedOthersUsd: committedOthers(r.id) })).not.toThrow();
+          for (const k of allowed) r.retried.set(Number(k), (r.retried.get(Number(k)) ?? 1) + 1);
+          r.spent += queued * rnd();                                                        // a retry batch costs at most its worst case
         }
         const submitted = runs.filter((r) => r.submitted);
         expect(submitted.reduce((n, r) => n + r.worst, 0)).toBeLessThanOrEqual(STUDY_BUDGET_USD + 1e-6);
         expect(submitted.reduce((n, r) => n + r.cap, 0)).toBeLessThanOrEqual(STUDY_BUDGET_USD + 1e-6);
-        for (const r of submitted) expect(r.spent).toBeLessThanOrEqual(r.cap + 1e-6);
+        for (const r of submitted) {
+          expect(r.retried.size).toBeLessThanOrEqual(r.allowance);
+          expect(r.retried.size).toBeLessThanOrEqual(Math.ceil(r.first.length * 0.1 + 1e-9));
+          expect(r.spent).toBeLessThanOrEqual(r.worst + 1e-6);
+          expect(r.spent).toBeLessThanOrEqual(r.cap + 1e-6);
+        }
       }
     }
   });
@@ -185,12 +203,37 @@ describe('S2: max_tokens is sized per request and expected output never exceeds 
     const odd = estimateItems(PRICED, [item('odd', 5_000, 1_000)], 1_000);
     expect(odd.expectedUsd).toBeCloseTo(odd.firstAttemptWorstUsd, 12);
   });
-  it('the worst case over all attempts prices every request on all 3 attempts at the doubled max_tokens, input paid each time', () => {
+  it('worst case = every first attempt at its max_tokens + a retry allowance of 10% of the requests (rounded up), each retried twice at doubled max_tokens, input paid each time', () => {
     const price = priceFor(PRICED);
-    const e = estimateItems(PRICED, [item('a', 1_000, 8_000), item('b', 1_000, 40_000)], 8_000);
     const one = (maxTokens: number) => requestCostUsd(price, { inputTokens: 10_000, outputTokens: maxTokens });
-    expect(e.allAttemptsWorstUsd).toBeCloseTo(one(8_000) + one(16_000) + one(32_000) + one(40_000) + one(MAX_TOKENS_CAP) + one(MAX_TOKENS_CAP), 10);
-    expect(e.allAttemptsWorstUsd).toBeGreaterThan(e.firstAttemptWorstUsd * 2);
+    // 2 requests: allowance 1, spent on the dearest retry (b: 64,000 + 64,000)
+    const e = estimateItems(PRICED, [item('a', 1_000, 8_000), item('b', 1_000, 40_000)], 8_000);
+    expect(e.retryAllowanceRequests).toBe(1);
+    expect(e.firstAttemptWorstUsd).toBeCloseTo(one(8_000) + one(40_000), 10);
+    expect(e.retryAllowanceWorstUsd).toBeCloseTo(one(MAX_TOKENS_CAP) + one(MAX_TOKENS_CAP), 10);
+    expect(e.totalWorstUsd).toBeCloseTo(e.firstAttemptWorstUsd + e.retryAllowanceWorstUsd, 12);
+    // 20 requests: allowance 2: the two dearest
+    const many = estimateItems(PRICED, Array.from({ length: 20 }, (_, i) => item(`k${i}`, 1_000, i < 2 ? 40_000 : 8_000)), 8_000);
+    expect(many.retryAllowanceRequests).toBe(2);
+    expect(many.retryAllowanceWorstUsd).toBeCloseTo(2 * (2 * one(MAX_TOKENS_CAP)), 10);
+    // far cheaper than "every request on all attempts"
+    const allAttempts = many.firstAttemptWorstUsd + 20 * (one(16_000) + one(32_000));
+    expect(many.totalWorstUsd).toBeLessThan(allAttempts / 2);
+  });
+  it('retryAllowanceFor: RETRY_SHARE_MAX of the requests rounded up, immune to floating point (0.1 x 30 = 3)', () => {
+    expect(RETRY_SHARE_MAX).toBe(0.1);
+    expect([0, 1, 2, 10, 11, 30, 100, 101, 1000].map(retryAllowanceFor)).toEqual([0, 1, 1, 1, 2, 3, 10, 11, 100]);
+    expect(retryAllowanceWorstUsd([1, 5, 3, 2], 2)).toBe(8);
+    expect(retryAllowanceWorstUsd([1], 5)).toBe(1);
+  });
+  it('allocateRetries: requests already on their retries continue; first failures get a retry only while the allowance has room, in key order', () => {
+    const n = (key: string, maxAttempt = 1) => ({ key, maxAttempt });
+    expect(allocateRetries([n('a'), n('b'), n('c')], 0, 2)).toEqual({ allowed: ['a', 'b'], exhausted: ['c'] });
+    expect(allocateRetries([n('a'), n('b'), n('c')], 1, 2)).toEqual({ allowed: ['a'], exhausted: ['b', 'c'] });
+    expect(allocateRetries([n('a', 2), n('b'), n('c')], 2, 2)).toEqual({ allowed: ['a'], exhausted: ['b', 'c'] });          // a is one of the 2 already retried
+    expect(allocateRetries([n('a')], 0, 0)).toEqual({ allowed: [], exhausted: ['a'] });
+    // stable: after the allowed ones were sent (attempt 2) the rest stays exhausted
+    expect(allocateRetries([n('c')], 2, 2)).toEqual({ allowed: [], exhausted: ['c'] });
   });
   it('a request exactly at the cap is not flagged; one token above is', () => {
     expect(estimateItems(PRICED, [item('a', MAX_TOKENS_CAP, MAX_TOKENS_CAP)], 1).overCap).toEqual([]);

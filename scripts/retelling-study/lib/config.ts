@@ -110,6 +110,15 @@ export const RECALL_ORDER_SEED = 'rt-align-order-recall-v1';
 export const RT_MAX_ATTEMPTS = 3;
 
 /**
+ * Retry allowance of a run: at most this share of its requests (rounded UP, so a small run may retry one request) may be
+ * retried (up to RT_MAX_ATTEMPTS - 1 = 2 retries each). The worst case a run must fit its cap with is: every first attempt at
+ * its max_tokens + this allowance of retries, each costed at its doubled max_tokens (never above MAX_TOKENS_CAP). Failures
+ * beyond the allowance are not retried: they fail with `retry_allowance_exhausted` (follow up with a separate estimate).
+ */
+export const RETRY_SHARE_MAX = 0.1;
+export const RETRY_ALLOWANCE_EXHAUSTED = 'retry_allowance_exhausted';
+
+/**
  * "One submit at a time" (README): a submit is refused while ANOTHER run holds an unresolved pending marker younger than
  * this (its batch creation is in flight, or its response was lost and is not settled yet).
  */

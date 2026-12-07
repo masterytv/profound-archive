@@ -6,7 +6,7 @@
  *                                   (with --dry-run: no API call, no database write)
  *   --submit --budget-usd <cap>     the only way to spend money; the cap must equal the estimate's (PROTOCOL section 7 calls
  *                                   it --confirm-spend, which is accepted as an alias). Refused unless the run's worst case
- *                                   (all requests, all attempts) fits the cap. One submit at a time.
+ *                                   (every first attempt + the retry allowance of 10% of the requests) fits the cap. One submit at a time.
  *   --resume                        collect finished batches, store raw responses, parse, write rows, record actual cost
  *   --adopt-batch / --void-pending  recovery after a lost submission response
  *   --recall-check (S4, pilot)      the contradiction recall check of PROTOCOL 8a: a separate run that re-aligns 15 seeded pilot
@@ -206,5 +206,6 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry)`);
   log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
   if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
+  if (res.allowanceExhausted.length > 0) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (error retry_allowance_exhausted); estimate a separate follow-up run for them`);
   if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap; there is no flag to go beyond it)`);
 }

@@ -67,14 +67,14 @@ describe('estimateItems', () => {
 });
 
 describe('budget refusal', () => {
-  const est = { expectedUsd: 12, allAttemptsWorstUsd: 30 };
+  const est = { expectedUsd: 12, totalWorstUsd: 30 };
   it('requires an explicit positive cap', () => {
     expect(() => checkBudget(est, undefined, 0)).toThrow(/--budget-usd <cap> is required/);
     for (const bad of [0, -5, NaN, Infinity]) expect(() => checkBudget(est, bad, 0)).toThrow(BudgetRefusal);
   });
   it('refuses when the expected cost is over the cap', () => {
     expect(() => checkBudget(est, 11.99, 0)).toThrow(/expected cost \$12\.00 exceeds the cap \$11\.99/);
-    expect(checkBudget({ ...est, allAttemptsWorstUsd: 12 }, 12, 0).budgetUsd).toBe(12);
+    expect(checkBudget({ ...est, totalWorstUsd: 12 }, 12, 0).budgetUsd).toBe(12);
   });
   it('refuses a cap above what is left of the $100 study budget (other runs counted)', () => {
     expect(STUDY_BUDGET_USD).toBe(100);
