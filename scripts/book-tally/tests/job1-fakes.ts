@@ -49,6 +49,8 @@ export function fakeDb(seed: Record<string, Row[]> = {}, opts: FakeDbOptions = {
     in(col: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[col])); return this; }
     order(col: string, o: { ascending?: boolean } = {}) { this.orderBy = { col, asc: o.ascending !== false }; return this; }
     range(a: number, b: number) { this.from_ = a; this.to_ = b; return this; }
+    gt(col: string, val: unknown) { this.filters.push((r) => (r[col] as never) > (val as never)); return this; }
+    limit(n: number) { this.to_ = this.from_ + n - 1; return this; }
     private project(r: Row): Row {
       if (this.cols === '*') return { ...r };
       return Object.fromEntries(this.cols.split(',').map((c) => c.trim()).map((c) => [c, r[c]]));

@@ -1,0 +1,327 @@
+{
+ "version": "codebook-v2",
+ "approved": "2026-12-07",
+ "max_choices": 3,
+ "counts_as_answer": "What the experiencer experienced, or learned from their NDE, whether during it or afterwards through the understanding or connection it gave them, at any point in the account. Not: beliefs they say they held only before the NDE, things only an interviewer or host says, or other people's accounts.",
+ "skip_excluded_channels": true,
+ "facts": [],
+ "items": [
+  {
+   "question_id": null,
+   "question": "Who met them on the other side?",
+   "key": "n1",
+   "part": null,
+   "type": "mc",
+   "ask": "Who met them on the other side?",
+   "note": "Count only beings the experiencer met on the other side during the NDE. Do NOT count people at the bedside or anyone in this world; a doctor, nurse or relative at the bedside is not an answer.",
+   "max_choices": 4,
+   "choices": [
+    {
+     "code": "deceased_loved_one",
+     "label": "A deceased relative or friend"
+    },
+    {
+     "code": "pet_animal",
+     "label": "A pet or animal they knew"
+    },
+    {
+     "code": "jesus",
+     "label": "Jesus"
+    },
+    {
+     "code": "god",
+     "label": "God (named, or felt as God)"
+    },
+    {
+     "code": "angel",
+     "label": "An angel"
+    },
+    {
+     "code": "other_religious_figure",
+     "label": "Another religious or spiritual figure (Mary, a saint, Buddha, Krishna, a prophet)"
+    },
+    {
+     "code": "unnamed_light_being",
+     "label": "A being of light they did not name"
+    },
+    {
+     "code": "unknown_guide",
+     "label": "A guide or helper they did not know"
+    },
+    {
+     "code": "presence_unseen",
+     "label": "A presence felt but not seen"
+    },
+    {
+     "code": "no_one",
+     "label": "No one; they were alone"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "Did they see or hear something while out of the body that was later confirmed by someone else?",
+   "key": "n2a",
+   "part": null,
+   "type": "yn",
+   "ask": "Did they see or hear something while out of the body that was later confirmed by someone else?",
+   "yes_means": "confirmed by someone else",
+   "no_means": "they say it was never confirmed, or was shown wrong",
+   "mixed_means": "some of it was confirmed and some was not, or it was only partly confirmed"
+  },
+  {
+   "question_id": null,
+   "question": "Who or what confirmed it?",
+   "key": "n2b",
+   "part": null,
+   "type": "mc",
+   "ask": "Who or what confirmed it?",
+   "max_choices": 2,
+   "choices": [
+    {
+     "code": "medical_staff",
+     "label": "Medical staff"
+    },
+    {
+     "code": "family_friends",
+     "label": "Family or friends"
+    },
+    {
+     "code": "other_witness",
+     "label": "A stranger or other witness"
+    },
+    {
+     "code": "records_investigation",
+     "label": "Records or a later investigation"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "What did they say about hell?",
+   "key": "n3",
+   "part": null,
+   "type": "mc",
+   "ask": "What did they say about hell?",
+   "max_choices": 2,
+   "choices": [
+    {
+     "code": "saw_hell_themselves",
+     "label": "Saw, or was in, a hellish place themselves"
+    },
+    {
+     "code": "shown_told_exists",
+     "label": "Was shown or told in the NDE that hell exists"
+    },
+    {
+     "code": "shown_told_no_hell",
+     "label": "Was shown or told in the NDE that there is no hell, or that it is a state of mind"
+    },
+    {
+     "code": "own_belief",
+     "label": "Their own belief, not something from the NDE"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "Does the account say whether suicide is unforgivable, or that God or the other side understands the person's despair?",
+   "key": "n4a",
+   "part": null,
+   "type": "yn",
+   "ask": "Does the account say whether suicide is unforgivable, or that God or the other side understands the person's despair?",
+   "yes_means": "understood and forgiven, not unforgivable",
+   "no_means": "unforgivable",
+   "mixed_means": "both, or a qualified answer that is neither"
+  },
+  {
+   "question_id": null,
+   "question": "Where does that view come from?",
+   "key": "n4b",
+   "part": null,
+   "type": "mc",
+   "ask": "Where does that view come from?",
+   "max_choices": 1,
+   "choices": [
+    {
+     "code": "told_shown",
+     "label": "Told or shown in their NDE"
+    },
+    {
+     "code": "saw_happen",
+     "label": "Saw it happen to someone in their NDE"
+    },
+    {
+     "code": "own_belief",
+     "label": "Their own belief or later conclusion"
+    },
+    {
+     "code": "others_account",
+     "label": "Someone else's account"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "Did they keep their own identity, or lose it in oneness?",
+   "key": "n5",
+   "part": null,
+   "type": "mc",
+   "ask": "Did they keep their own identity, or lose it in oneness?",
+   "note": "Choose \"stayed_themselves\" only if they say explicitly that they kept their own identity or sense of self; feeling connected or loved alone does NOT count. Choose \"merged_no_self\" only if they say explicitly that they had no separate self; connection alone does NOT count. Choose \"both\" only if they say both: one with everything and still themselves.",
+   "max_choices": 3,
+   "choices": [
+    {
+     "code": "stayed_themselves",
+     "label": "Stayed themselves"
+    },
+    {
+     "code": "merged_no_self",
+     "label": "Merged into oneness, no separate self"
+    },
+    {
+     "code": "both",
+     "label": "Both at once: one with everything and still themselves"
+    },
+    {
+     "code": "larger_self",
+     "label": "Became a larger, higher self"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "How did the NDE change them afterward?",
+   "key": "n6",
+   "part": null,
+   "type": "mc",
+   "ask": "How did the NDE change them afterward?",
+   "max_choices": 3,
+   "choices": [
+    {
+     "code": "lost_fear_death",
+     "label": "Lost their fear of death"
+    },
+    {
+     "code": "values_priorities",
+     "label": "Values or priorities changed"
+    },
+    {
+     "code": "relationships",
+     "label": "Relationships changed or ended"
+    },
+    {
+     "code": "faith_deeper",
+     "label": "New or deeper faith or spirituality"
+    },
+    {
+     "code": "left_religion",
+     "label": "Left organized religion"
+    },
+    {
+     "code": "struggled",
+     "label": "Struggled afterward: depression, isolation, missing the other side"
+    },
+    {
+     "code": "sensitivities",
+     "label": "New sensitivities or abilities (intuition, electrical effects)"
+    },
+    {
+     "code": "work_calling",
+     "label": "Changed their work or calling"
+    },
+    {
+     "code": "health",
+     "label": "Health changes"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "Did they or others get stuck, or not realize they had died?",
+   "key": "n7",
+   "part": null,
+   "type": "mc",
+   "ask": "Did they or others get stuck, or not realize they had died?",
+   "max_choices": 2,
+   "choices": [
+    {
+     "code": "did_not_realize",
+     "label": "Did not realize at first that they had died"
+    },
+    {
+     "code": "stuck_themselves",
+     "label": "Got stuck or lingered themselves"
+    },
+    {
+     "code": "saw_stuck_souls",
+     "label": "Saw or met other souls who were stuck"
+    },
+    {
+     "code": "told_about_stuck",
+     "label": "Was told about stuck souls"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "What was the overall emotional tone of the NDE?",
+   "key": "n8",
+   "part": null,
+   "type": "mc",
+   "ask": "What was the overall emotional tone of the NDE?",
+   "max_choices": 1,
+   "choices": [
+    {
+     "code": "all_positive",
+     "label": "All positive"
+    },
+    {
+     "code": "mostly_positive",
+     "label": "Mostly positive"
+    },
+    {
+     "code": "equally_mixed",
+     "label": "About equally mixed"
+    },
+    {
+     "code": "mostly_negative",
+     "label": "Mostly negative"
+    },
+    {
+     "code": "all_negative",
+     "label": "All negative"
+    }
+   ]
+  },
+  {
+   "question_id": null,
+   "question": "How old were they at the time of the NDE?",
+   "key": "n9",
+   "part": null,
+   "type": "mc",
+   "ask": "How old were they at the time of the NDE?",
+   "note": "Answer only when the experiencer says how old they were at the time of the NDE (or gives a clear marker such as \"I was seven\"). Not stated means not addressed. \"Adult\" means 20 or older.",
+   "max_choices": 1,
+   "choices": [
+    {
+     "code": "under_6",
+     "label": "Under 6"
+    },
+    {
+     "code": "age_6_12",
+     "label": "6 to 12"
+    },
+    {
+     "code": "teen",
+     "label": "13 to 19"
+    },
+    {
+     "code": "adult",
+     "label": "Adult"
+    }
+   ]
+  }
+ ],
+ "merged": {}
+}
