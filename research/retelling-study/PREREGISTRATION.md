@@ -1,8 +1,7 @@
 # Retelling Study: predictions, written before the data is coded
 
-Status: **DRAFT, not frozen.** When the owner approves, this file is committed and the commit hash
-is written here. Nothing below may then change without a dated entry in `PROTOCOL.md` §13 that says
-the change was made after freezing.
+Status: **FROZEN.** Approved by the owner on 2026-12-07, margins confirmed as written. Nothing below
+may change without a dated entry in `PROTOCOL.md` §13 that says the change was made after freezing.
 
 Frozen at commit: `____________` on `__________` (to be filled in at approval).
 

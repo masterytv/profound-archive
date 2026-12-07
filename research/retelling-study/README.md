@@ -1,6 +1,6 @@
 # Retelling Study: how near-death accounts change when the same person tells them again
 
-Status: **PLAN, not yet run** (drafted 2026-12-07). Nothing in this folder is a result yet.
+Status: **PLAN FROZEN 2026-12-07, not yet run.** Nothing in this folder is a result yet.
 
 This is a one-off research study for the book *Three Thousand Witnesses*. Many experiencers in the
 Project Profound archive have told their near-death experience (NDE) on camera more than once,

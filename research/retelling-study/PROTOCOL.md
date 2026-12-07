@@ -1,8 +1,9 @@
 # Retelling Study: protocol
 
-Version 0.1, drafted 2026-12-07. This file changes freely until the owner approves it. After that it
-is frozen together with `PREREGISTRATION.md` (§12), and any later change is logged in §13 with the
-reason.
+Version 1.0, approved by the owner on 2026-12-07 and frozen together with `PREREGISTRATION.md`
+(§12). Any later change is logged in §13 with the reason.
+
+Frozen at commit: `____________` on `__________`.
 
 ---
 
@@ -56,9 +57,9 @@ caveat). The study can only describe change from the first telling it has.
 
 The database grows every day, so the study runs on a fixed snapshot.
 
-- **Cutoff.** `CUTOFF_TS` is a single UTC timestamp, chosen by the owner. **Recommendation:** use
-  the same cutoff as the next tally re-run with the new questions, so every number in the book
-  comes from one snapshot.
+- **Cutoff.** `CUTOFF_TS = 2026-12-07T00:00:00Z`, chosen by the owner on 2026-12-07. The next
+  tally re-run with the new questions uses the same cutoff, so every number in the book comes from
+  one snapshot. (The tally code has no cutoff filter yet; one must be added before that re-run.)
 - **Eligible videos.**
   - `nde_vids.created_at < CUTOFF_TS` (ingested before the cutoff);
   - `nde_analysis.experience_type = 'nde'`;
@@ -349,3 +350,5 @@ picking results after the fact.
 | Date | Change | Why |
 |---|---|---|
 | 2026-12-07 | v0.1 drafted | Based on a literature review, two independent AI reviews (see `REVIEW-LOG.md`) and database checks |
+| 2026-12-07 | Owner decisions before freezing: (1) `CUTOFF_TS = 2026-12-07T00:00:00Z`, shared with the next tally re-run; (2) budget cap $100 for the whole study, pilot included; (3) `PROTOCOL.md` and `PREREGISTRATION.md` approved as written, confirmatory margins confirmed (C1: −5 points; C2: +1 point); (4) the person-count gap (3,559 by current code against 3,229 in the book outline) is reconciled now, read-only; (5) a second person independently marks 20% of the hand-check samples, so between-person agreement (Cohen's kappa) is reported; (6) models: `RT_MODEL_SEGMENT` = Claude Haiku 5.5 for S2 and S3, `RT_MODEL_ALIGN` = Claude Sonnet 5.5 for S4; the contradiction recall check (§8a) uses the other model; the pilot may still move S4 to Haiku if it passes the thresholds | Owner answers, recorded before any data is touched |
+| 2026-12-07 | v1.0 frozen | Owner approval (§12) |
