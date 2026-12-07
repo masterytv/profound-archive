@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "alignments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "a_id": { "type": ["string", "null"] },
+          "b_id": { "type": ["string", "null"] },
+          "story_part": { "type": "string" },
+          "covered": { "type": "boolean" },
+          "change_code": { "type": "string", "enum": ["CONSISTENT", "SIMILAR", "CONTRADICTORY", "OMITTED", "NEW", "OTHER", "NOT_COVERED"] },
+          "similar_subtype": { "type": ["string", "null"], "enum": ["MORE_SPECIFIC", "LESS_SPECIFIC", "OTHER_SHIFT", null] },
+          "quote_a": { "type": ["string", "null"] },
+          "quote_b": { "type": ["string", "null"] }
+        },
+        "required": ["a_id", "b_id", "story_part", "covered", "change_code", "similar_subtype", "quote_a", "quote_b"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["alignments"],
+  "additionalProperties": false
+}

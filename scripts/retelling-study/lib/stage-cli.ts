@@ -1,0 +1,186 @@
+/**
+ * The command line shared by s2/segment.ts, s3/extract.ts and s4/align.ts.
+ *
+ *   --estimate --budget-usd <cap>   build every request, count tokens, print the expected cost per stage and the total,
+ *                                   refuse when it exceeds the cap, record an 'estimated' rt_runs row
+ *                                   (with --dry-run: no API call, no database write)
+ *   --submit --budget-usd <cap>     the only way to spend money; the cap must equal the estimate's
+ *   --resume                        collect finished batches, store raw responses, parse, write rows, record actual cost
+ *   --adopt-batch / --void-pending  recovery after a lost submission response
+ * Exactly one of --pilot / --full / --long-run picks the cohort. Nothing here ever updates or deletes an existing row.
+ */
+import path from 'path';
+import type Anthropic from '@anthropic-ai/sdk';
+import { PILOT_SAMPLE_RELATIVE_PATH, STUDY_BUDGET_USD, type PaidStage, type StudyMode } from './config';
+import { CliError, gitSha, helpText, parseCli, str, type OptDef } from './cli';
+import { createAnthropicClient, type Env } from './env';
+import {
+  collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun,
+  type EngineCtx, type RunRow, type StageDef,
+} from './engine';
+import { formatProjection, projectFullFromPilot } from './estimate';
+import { formatUsd, priceFor, requestCostUsd } from './model';
+import { voidPending } from './batch-rt';
+import { rtTablesExist, createRtServiceClient, type Db } from './supabase';
+import { defaultRunId, modelFor } from './stage-common';
+
+export interface Planned {
+  def: StageDef;
+  scope: 'pilot' | 'full' | null;
+  snapshotRunId: string;
+  params: Record<string, unknown>;
+  groups: Map<string, string | null>;
+  s1RunId: string;
+  notes: string[];
+}
+
+export interface PlanArgs {
+  mode: StudyMode;
+  runId?: string;
+  upstream?: string;
+  maxTokens?: number;
+  snapshotRunId?: string;
+  s1RunId?: string;
+  pilotSha?: string;
+  pilotFile?: string;
+  env: Env;
+}
+
+export interface StageHooks {
+  stage: PaidStage;
+  script: string;
+  summary: string;
+  plan(ctx: EngineCtx, a: PlanArgs): Promise<Planned>;
+  fromRun(ctx: EngineCtx, run: RunRow, env: Env): Promise<StageDef>;
+}
+
+export interface CliDeps {
+  db?: Db;
+  makeClient?: () => Anthropic;
+  log?: (line: string) => void;
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+  env?: Env;
+  /** Repo root for the pilot sample (tests point it at a temp dir). */
+  repoRoot?: string;
+}
+
+export const OPTIONS: Record<string, OptDef> = {
+  pilot: { type: 'boolean', help: 'the 36 people of out/pilot_sample.json (S2 needs --pilot-sha the first time)' },
+  full: { type: 'boolean', help: 'the whole S1 cohort (cap of 4 tellings per person)' },
+  'long-run': { type: 'boolean', help: 'exploratory: everyone with 10 or more tellings after S1, all tellings, all consecutive pairs' },
+  'pilot-sha': { type: 'string', help: 'SHA-256 of out/pilot_sample.json (printed by s1/pilot-sample.ts); the run refuses if the file differs' },
+  'run-id': { type: 'string', help: 'run id (default rt-<stage>-<mode>-20261207); at most 32 characters of A-Za-z0-9_-' },
+  'upstream-run': { type: 'string', help: 'S3: the completed S2 run; S4: the completed S3 run (default: the same mode)' },
+  'snapshot-run': { type: 'string', help: 'frozen S0 run (default rt-s0-20261207)' },
+  's1-run': { type: 'string', help: 'recorded S1 run (default rt-s1-20261207)' },
+  estimate: { type: 'boolean', help: 'print the cost estimate and record it; spends nothing' },
+  'dry-run': { type: 'boolean', help: 'with --estimate: no API call (characters/3.5 approximation) and no database write' },
+  'budget-usd': { type: 'string', help: `explicit dollar cap for this run (whole-study budget ${STUDY_BUDGET_USD})` },
+  'max-tokens': { type: 'string', help: 'max_tokens per request (default per stage); part of the estimate' },
+  submit: { type: 'boolean', help: 'SPENDS MONEY: submit the estimated requests (needs --budget-usd equal to the estimate cap)' },
+  'accept-worst-case': { type: 'boolean', help: 'accept that the first-attempt worst case is above the cap' },
+  'confirm-retries': { type: 'boolean', help: 'allow retries beyond the cap' },
+  resume: { type: 'boolean', help: 'collect finished batches and store the results (never submits)' },
+  'no-wait': { type: 'boolean', help: 'with --resume: do not wait for batches that have not ended' },
+  'poll-seconds': { type: 'string', help: 'polling interval while waiting (default 30)' },
+  'adopt-batch': { type: 'string', help: 'adopt a batch whose creation response was lost (checked against the pending marker)' },
+  'void-pending': { type: 'string', help: 'release a pending marker whose batch could not be found (30+ minutes old, re-checked)' },
+};
+
+function numOpt(v: string | boolean | undefined, name: string): number | undefined {
+  if (v === undefined || v === false) return undefined;
+  const n = typeof v === 'string' ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n <= 0) throw new CliError(`--${name} must be a positive number`);
+  return n;
+}
+
+export function modeOf(values: Record<string, string | boolean | undefined>): StudyMode {
+  const picked = (['pilot', 'full', 'long-run'] as const).filter((k) => values[k] === true);
+  if (picked.length !== 1) throw new CliError('give exactly one of --pilot, --full, --long-run');
+  return picked[0] === 'long-run' ? 'long_run' : picked[0];
+}
+
+export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps = {}): Promise<void> {
+  const log = deps.log ?? ((l: string) => console.log(l));
+  const env = deps.env ?? process.env;
+  const parsed = parseCli(argv, OPTIONS);
+  if (parsed.help) { log(helpText(hooks.script, hooks.summary, OPTIONS)); return; }
+  const v = parsed.values;
+  const actions = (['estimate', 'submit', 'resume', 'void-pending'] as const).filter((k) => (k === 'void-pending' ? str(v[k]) !== undefined : v[k] === true));
+  if (actions.length !== 1) throw new CliError('give exactly one of --estimate, --submit, --resume, --void-pending <marker>');
+  const action = actions[0];
+  const mode = modeOf(v);
+  const runId = str(v['run-id']) ?? defaultRunId(hooks.stage, mode);
+  const budgetUsd = numOpt(v['budget-usd'], 'budget-usd');
+  if (v['dry-run'] === true && action !== 'estimate') throw new CliError('--dry-run only goes with --estimate');
+  const pollSeconds = numOpt(v['poll-seconds'], 'poll-seconds') ?? 30;
+  const db = deps.db ?? createRtServiceClient(deps.env);
+  const ctx: EngineCtx = {
+    db, makeClient: deps.makeClient ?? (() => createAnthropicClient(env).client), log, now: deps.now ?? (() => new Date()),
+    sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), pollMs: pollSeconds * 1000,
+  };
+  log(`${hooks.stage} ${action} (${mode}), run ${runId}`);
+
+  if (action === 'estimate') {
+    if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
+    const model = modelFor(hooks.stage, env);
+    priceFor(model);                       // refuses here, before anything is read, when the price table has no row
+    const root = deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..');
+    const planned = await hooks.plan(ctx, {
+      mode, runId, upstream: str(v['upstream-run']), maxTokens: numOpt(v['max-tokens'], 'max-tokens'), snapshotRunId: str(v['snapshot-run']),
+      s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), pilotFile: path.join(root, PILOT_SAMPLE_RELATIVE_PATH), env,
+    });
+    for (const n of planned.notes) log(`  ${n}`);
+    const dry = v['dry-run'] === true;
+    const outcome = await estimateRun(ctx, planned.def, { client: dry ? null : ctx.makeClient(), dryRun: dry, budgetUsd });
+    for (const l of estimateLines(planned.def, outcome)) log(l);
+    if (mode === 'pilot') {
+      const s1 = await fetchRun(db, planned.s1RunId);
+      const sizes = (s1?.params.counts as { pilot_groups_available?: Record<string, number> } | undefined)?.pilot_groups_available;
+      if (sizes) {
+        const price = priceFor(planned.def.model);
+        const proj = projectFullFromPilot(
+          outcome.items.map((it) => ({ person_code: it.person_code, group: (planned.groups.get(it.person_code) ?? null) as never, usd: requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: it.outputTokens }) })),
+          sizes,
+        );
+        for (const l of formatProjection(hooks.stage, proj)) log(l);
+        log(`  (the whole-study budget is ${formatUsd(STUDY_BUDGET_USD)}; compare the projection with what is left before running the full cohort)`);
+      } else log('  projection: the recorded S1 run has no pilot group sizes; not projected');
+    }
+    if (dry) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
+    const res = await recordEstimate(ctx, {
+      def: planned.def, scope: planned.scope, snapshotRunId: planned.snapshotRunId, params: planned.params, outcome, budgetUsd: budgetUsd!,
+      script: hooks.script, gitSha: gitSha(),
+    });
+    log(res === 'inserted' ? `recorded rt_runs ${runId} (status 'estimated')` : `rt_runs ${runId} already records exactly these requests and this cap; nothing written`);
+    log(`To submit: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${budgetUsd}${planned.def.runId !== defaultRunId(hooks.stage, mode) ? ` --run-id ${runId}` : ''}`);
+    return;
+  }
+
+  const run = await fetchRun(db, runId);
+  if (!run) throw new CliError(`no rt_runs row ${runId}; run --estimate first`);
+  if (run.stage !== hooks.stage) throw new CliError(`run ${runId} is stage ${run.stage}, not ${hooks.stage}`);
+  const envModel = modelFor(hooks.stage, env);
+  if (run.model !== envModel) throw new CliError(`the model in the environment differs from the one run ${runId} was estimated with; refusing (a model change needs a new estimate)`);
+  const def = await hooks.fromRun(ctx, run, env);
+
+  if (action === 'void-pending') {
+    const r = await voidPending({ db, client: ctx.makeClient(), runId, marker: str(v['void-pending'])!, now: ctx.now });
+    log(`voided pending marker ${r.voided}; run status now "${r.status}"`);
+    return;
+  }
+  if (action === 'submit') {
+    const r = await submitRun(ctx, def, run, {
+      budgetUsd, acceptWorstCase: v['accept-worst-case'] === true, confirmRetries: v['confirm-retries'] === true, adoptBatch: str(v['adopt-batch']),
+    });
+    log(`submitted ${r.requests} requests (${r.retries} retries) in ${r.batches} batch(es). Collect with: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --resume`);
+    return;
+  }
+  // resume
+  const res = await collectRun(ctx, def, run, { noWait: v['no-wait'] === true, adoptBatch: str(v['adopt-batch']) });
+  log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry)`);
+  log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
+  if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
+  if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap unless --confirm-retries)`);
+}

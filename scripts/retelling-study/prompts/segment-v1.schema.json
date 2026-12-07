@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "narrated_reading": { "type": "boolean" },
+    "target_person_confident": { "type": "boolean" },
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "speaker": { "type": "string", "enum": ["EXPERIENCER", "INTERVIEWER", "OTHER"] },
+          "segment_type": { "type": "string", "enum": ["NDE", "BACKSTORY", "AFTER", "OTHER"] },
+          "event_id": { "type": ["string", "null"] },
+          "start_quote": { "type": "string" },
+          "end_quote": { "type": "string" }
+        },
+        "required": ["speaker", "segment_type", "event_id", "start_quote", "end_quote"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["narrated_reading", "target_person_confident", "segments"],
+  "additionalProperties": false
+}

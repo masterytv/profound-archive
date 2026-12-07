@@ -75,3 +75,61 @@ export const MANIFEST_RELATIVE_PATH = 'research/retelling-study/results/snapshot
 /** Default run ids (embedded in later batch custom_ids; must match ^[A-Za-z0-9_-]{1,32}$). */
 export const DEFAULT_S0_RUN_ID = 'rt-s0-20261207';
 export const DEFAULT_S1_RUN_ID = 'rt-s1-20261207';
+
+// ---------------------------------------------------------------------------------------------------------
+// S2 to S4 (paid stages). PROTOCOL sections 7, 8a, 10 and 13.
+// ---------------------------------------------------------------------------------------------------------
+
+/** PROTOCOL section 10 and the 2026-12-07 change-log row: $100 for the whole study, the pilot included. */
+export const STUDY_BUDGET_USD = 100;
+
+/** PROTOCOL section 13 (2026-12-07, after S1): everyone with this many tellings or more after S1 is coded in full (exploratory). */
+export const LONG_RUN_MIN_TELLINGS = 10;
+
+/** PROTOCOL section 8a. The pilot uses the sample recorded by s1/pilot-sample.ts. */
+export const PILOT_SAMPLE_RELATIVE_PATH = 'scripts/retelling-study/out/pilot_sample.json';
+
+/** Attempts per request: the first submission plus at most two retries (same rule as book-tally). */
+export const RT_MAX_ATTEMPTS = 3;
+
+/** Prompt versions in use. A prompt is never edited in place: a change is a -v2 file with a new hash. */
+export const PROMPT_VERSION = 'v1';
+
+/** Default stage run ids per mode (must match ^[A-Za-z0-9_-]{1,32}$; embedded in batch custom_ids). */
+export const MODE_TAG = { pilot: 'pilot', full: 'full', long_run: 'long' } as const;
+export type StudyMode = keyof typeof MODE_TAG;
+export const STUDY_DATE_TAG = '20261207';
+
+/**
+ * Per-stage request settings. max_tokens bounds the output AND the worst case the budget check prints;
+ * truncated requests are retried with a doubled max_tokens (book-tally raiseMaxTokens). No temperature is sent:
+ * the 5.5 models reject non-default sampling parameters (book-tally README section 2); see the README.
+ */
+export const STAGE_SETTINGS = {
+  S2: { maxTokens: 16_000, effort: 'medium' as const, tag: 's2', promptName: 'segment', modelEnv: 'RT_MODEL_SEGMENT' },
+  S3: { maxTokens: 24_000, effort: 'medium' as const, tag: 's3', promptName: 'extract', modelEnv: 'RT_MODEL_SEGMENT' },
+  S4: { maxTokens: 16_000, effort: 'medium' as const, tag: 's4', promptName: 'align', modelEnv: 'RT_MODEL_ALIGN' },
+};
+export type PaidStage = keyof typeof STAGE_SETTINGS;
+
+/**
+ * ASSUMED output size, used only by --estimate until a pilot has run (then replace with actuals). Output tokens
+ * include the model's reasoning tokens (billed as output). Deliberately on the high side.
+ *   expected output tokens = thinking + units * perUnit, with units = ceil(words / wordsPerUnit)
+ * S2: a unit is a segment. S3: a unit is a detail (about one per 20 words of the telling is assumed).
+ * S4: a unit is an alignment row (one per listed detail; units are counted from the detail lists, not words).
+ */
+export const OUTPUT_ASSUMPTION = {
+  S2: { thinking: 1500, perUnit: 70, wordsPerUnit: 150 },
+  S3: { thinking: 2500, perUnit: 70, wordsPerUnit: 20 },
+  S4: { thinking: 3000, perUnit: 110, wordsPerUnit: 1 },
+};
+
+/** Conservative characters-per-token for --dry-run (offline) estimates; English text runs about 4. */
+export const CHARS_PER_TOKEN = 3.5;
+
+/**
+ * The app's price table has no long-context tier. A request whose prompt exceeds this many tokens could be
+ * billed at a rate the table does not know, so the estimate REFUSES (there is no override; the human decides how to handle them).
+ */
+export const LONG_CONTEXT_GUARD_TOKENS = 100_000;

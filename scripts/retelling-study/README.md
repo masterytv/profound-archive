@@ -1,7 +1,7 @@
-# Retelling Study: code (S0 snapshot, S1 prepare)
+# Retelling Study: code (S0 snapshot, S1 prepare, S2 segment, S3 extract, S4 align)
 
 Code behind `research/retelling-study/PROTOCOL.md` (frozen 2026-12-07) and `PREREGISTRATION.md`.
-This folder currently holds the two stages that need **no AI and no spend**:
+This folder holds the two stages that need **no AI and no spend** (S0, S1) and the three that **spend money** (S2, S3, S4):
 
 | Stage | Script | What it does |
 |---|---|---|
@@ -11,9 +11,11 @@ This folder currently holds the two stages that need **no AI and no spend**:
 | Duplicate-check marks | `s1/import-dup-marks.ts` | Imports the owner's round-1 and round-2 duplicate marks into `rt_marks` (dry run by default; `--write` appends) |
 | Duplicate-check rounds 1 and 2 | `dupcheck/` | The scripts that chose the pairs the owner marked, with a README on how to rerun them (read-only) |
 | Pilot sample | `s1/pilot-sample.ts` | 36 people, 12 per group (section 8a) |
+| S2 Segment | `s2/segment.ts` | Speaker and segment type per span, the narrated-reading flag, who the target person is (sections 6b, 7). **Paid** |
+| S3 Extract | `s3/extract.ts` | Details with origin codes, telling-level codes, SET_PIECE by code (sections 6a, 6c, 6e, 7). **Paid** |
+| S4 Align | `s4/align.ts` | Change codes for each pair of tellings, with the coverage rule (sections 5, 6d, 7). **Paid** |
 
-S2 to S7 (segment, extract, align, hand checks, analysis) are not built yet. The migration already
-holds the tables they need.
+S5 to S7 (hand checks, analysis) are not built yet. The migration already holds the tables they need.
 
 The pipeline follows the book-tally rules (`scripts/book-tally/README.md`, `SPEC.md`): append-only
 tables, run ids, deterministic and resumable scripts, every number traceable. Shared code is
@@ -22,10 +24,10 @@ paging helpers), not copied.
 
 ## Safety rules built in
 
-- **No model is called by anything here.** There is no Anthropic client code in S0 or S1. Model ids
-  are never written in code: `RT_MODEL_SEGMENT` (S2, S3) and `RT_MODEL_ALIGN` (S4) are read from the
-  environment by `lib/env.ts` and are required only when a stage is about to use them. A test fails
-  if a model id appears in any source file.
+- **S0 and S1 call no model.** S2 to S4 do, only after an explicit `--submit` with a dollar cap (see
+  "S2 to S4" below). Model ids are never written in code or prompts: `RT_MODEL_SEGMENT` (S2, S3) and
+  `RT_MODEL_ALIGN` (S4) are read from the environment and are required only when a stage is about to
+  use them. A test fails if a model id appears in any source file or prompt.
 - **Writes only to `rt_*` tables, only by INSERT.** `lib/supabase.ts` wraps the service-role client:
   every other table (and every `bt_*` table or view) is select-only; on `rt_*` only select and insert
   exist; `update` exists only for `rt_runs` bookkeeping columns; `upsert` and `delete` do not exist;
@@ -75,6 +77,8 @@ Tests (no network, no database):
 
 ```bash
 npm run test:retelling-study
+# optional: load the rows the S2 -> S3 -> S4 tests produce into a THROWAWAY Postgres that holds only the migration, so they
+# meet the REAL constraints (tests/rt-checks.ts is a mirror). See the header of tests/sql/run-row-shapes.sh.
 # optional, needs a local Postgres server binary dir; runs the migration, its rollback and a behaviour
 # test against a THROWAWAY cluster (never the real database). Postgres refuses to run as root:
 runuser -u postgres -- env PGBIN=/usr/lib/postgresql/16/bin PGRUN=/var/lib/postgresql/rt-pg-scratch \
@@ -201,14 +205,122 @@ answer, if round-1 rows would be inserted for a marker (same `marker_id`) who al
 tables do not exist. `--marker-role owner|second_checker` imports one role's marks only (marker codes do not depend on the
 filter; the round order is checked per marker, so the roles can be imported in either order), `--round 1|2` one round.
 
-## Pending for S2 (not built)
+## S2 to S4 (paid stages)
 
-**Narrated readings are excluded in S2.** The S2 output schema must include a boolean `narrated_reading`: true when
-someone other than the experiencer reads or narrates the experiencer's written account (PROTOCOL section 13, 2026-12-07,
-decision 3). Tellings with `narrated_reading` true **leave the study**, are **counted as their own step in the flow
-diagram**, and a person left with **fewer than 2 tellings drops out**. S1 cannot see this (it needs the
-segmentation of S2); the duplicate rule above therefore still counts a narrated reading as a telling when it decides
-whether two videos are the same recording.
+### Commands, per stage, for the pilot
+
+`R` is the same prefix as above. The pilot is the 36 people of `out/pilot_sample.json` and nothing else. The first time,
+give the SHA-256 that `s1/pilot-sample.ts` printed (`--pilot-sha`); the run **refuses** if the file's hash differs from it,
+or from the one an earlier pilot S2 run recorded. Set `RT_MODEL_SEGMENT` (S2, S3) and `RT_MODEL_ALIGN` (S4) first.
+
+```bash
+# 1. ESTIMATE. Counts the real input tokens of every request with the free countTokens endpoint (no spend), prints the
+#    expected cost, the first-attempt worst case, the cap, what is left of the $100 study budget and (pilot) the projected
+#    cost of the full cohort. Refuses if the expected cost is over the cap. Records an 'estimated' rt_runs row.
+$R/s2/segment.ts --pilot --pilot-sha <sha256> --estimate --budget-usd 5
+#    add --dry-run for characters/3.5 instead of countTokens, and no database write at all.
+
+# 2. SUBMIT: the only command that spends. The cap must equal the estimate's. One Message Batches batch.
+$R/s2/segment.ts --pilot --submit --budget-usd 5          # add --accept-worst-case if the estimate said it was needed
+
+# 3. RESUME: waits for the batch, stores every raw response FIRST, then parses and writes rows, then records actual usage and cost.
+$R/s2/segment.ts --pilot --resume                          # --no-wait: do not wait. Safe to repeat: it never stores twice.
+
+# S3 reads the COMPLETED S2 run of the same mode; S4 reads the completed S3 run (--upstream-run overrides). Same three steps:
+$R/s3/extract.ts --pilot --estimate --budget-usd 20      # then --submit --budget-usd 20, then --resume
+$R/s4/align.ts   --pilot --estimate --budget-usd 20      # then --submit --budget-usd 20, then --resume
+```
+
+`--full` is the whole S1 cohort (cap of 4 tellings per person; first-to-last pair added for 3 or more). `--long-run` is the
+exploratory set (everyone with 10 or more tellings after S1, all their tellings, all consecutive pairs, never pooled with
+the main analysis). Each mode is its own `rt_runs` row: `rt-s2-pilot-20261207`, `rt-s2-full-20261207`, `rt-s2-long-20261207`
+(and `s3`, `s4`). `rt_runs.params` records the prompt hash, `model_env`, effort, `max_tokens`, the snapshot run
+(`rt-s0-20261207`), the S1 run (`rt-s1-20261207`), the seeds, the pilot sample hash and the whole plan with its hash.
+A recorded plan is never changed: a different request set or cap under the same run id is refused (use a new `--run-id`).
+
+### Spending rules
+
+- **The study budget is $100 including the pilot.** The estimate refuses a cap larger than what is left after the money other
+  S2 to S4 runs have committed (actual cost when known, otherwise their estimate, for runs that were ever submitted).
+- **Estimate over cap: refused.** Expected cost = counted input tokens + an assumed output size (`OUTPUT_ASSUMPTION` in
+  `lib/config.ts`; output includes reasoning tokens), at **batch prices** (50% of `src/lib/ai/pricing.ts`). The **first-attempt
+  worst case** (every response at `max_tokens`) is also printed; if it is above the cap, `--submit` needs `--accept-worst-case`.
+- **No price row, no estimate.** Prices come only from `src/lib/ai/pricing.ts`. If the model has no row the estimate stops
+  (it never guesses or borrows another model's price). A prompt over 100,000 tokens also stops the estimate (the table has
+  no long-context tier).
+- **Submit** re-checks the cap, the study budget, every pending marker, that earlier batches are fully collected, and that the
+  rebuilt requests have the same fingerprint as the estimate (transcripts, prompt, model, settings). A durable
+  `pending:<time>:<n>:<hash>` marker is written before `batches.create`, so a lost response can be adopted (`--adopt-batch`)
+  or, after 30 minutes and a fresh batch listing, voided (`--void-pending <marker>`) and the run is never submitted twice.
+- **Retries** (errors, expiry, truncation at `max_tokens`, with `max_tokens` doubled) are at most two per request, are priced
+  on their own counted tokens, and must fit the cap together with what was already spent, unless `--confirm-retries`.
+- **Transcript hashes are verified against `rt_snapshot` before any text is sent** (every estimate, every submit, every
+  parse). A changed transcript stops the run with no API call.
+- Token counting uses the **free `countTokens` endpoint** (as in book-tally) except under `--dry-run`.
+
+### What each stage stores
+
+Every stage first stores the raw API response in `rt_raw_responses` (append-only, request metadata without text), then parses.
+Everything the model returns is checked against the stage's JSON schema (`prompts/*.schema.json`) in code, and **every quote
+is checked against the transcript** after the book-tally normalisation (case, punctuation, accents, apostrophes and whitespace
+ignored; whole words, in order, contiguous; at least 5 words). Nothing is dropped: a row that fails any check is **kept with
+`valid = false` and the reason in `error`**, and is never counted. A response that cannot be parsed at all is one invalid row.
+
+| Stage | Table | One row is | Notes |
+|---|---|---|---|
+| S2 | `rt_segments` | a span with speaker, `segment_type`, `event_id`, start and end quote with offsets | a narrated reading is **one invalid row, `error = narrated_reading`**; the S2 schema also has `target_person_confident` |
+| S3 | `rt_details` | a detail (`row_kind = detail`: segment, origin, text, quote) or a telling-level code (`MEANING`, `CERTAINTY`, `TEMPLATE_TERM`) | `SET_PIECE` rows are made by code (`seq` from 1,000,000, no model, no prompt hash), found only inside the experiencer's own segments |
+| S4 | `rt_alignments` | an alignment of one detail of telling A with one of telling B (or an unpaired one) with story part, covered flag, change code, subtype, both quotes | every listed detail the model leaves out becomes an invalid `detail_not_aligned` row |
+
+A detail's quote must lie inside the S2 segment the model named; origin must fit that segment's speaker (INTERVIEWER only in
+an interviewer segment); S3 keeps only details of NDE and BACKSTORY segments. S4 sees only **valid, quote-verified details
+the experiencer said** (VOLUNTEERED or SPECIFIC_Q): INTERVIEWER and UNCLEAR details are stored by S3 but never aligned.
+`similar_subtype` is read from telling B relative to telling A (`MORE_SPECIFIC` = B is more specific).
+
+**Narrated readings and drop-outs.** S3 plans from the completed S2 run: tellings flagged `narrated_reading`, tellings whose
+target person was not found confidently, tellings whose segmentation failed and tellings with no experiencer NDE segment leave
+the study, each as its own line of the flow table; a person left with **fewer than 2 tellings drops out** (PROTOCOL section 13,
+2026-12-07, decision 3). S4 repeats this for tellings with no alignable detail. (S1 cannot see narrated readings, so its duplicate rule
+still counts them as tellings; this is the "Pending for S2" item of the earlier README, now done.)
+
+### Prompts
+
+`prompts/segment-v1.md`, `extract-v1.md`, `align-v1.md` with a `.schema.json` each. The hash is the book-tally one
+(template bytes, a NUL, the schema with sorted keys) and is written to `rt_prompts` the first time a prompt is used. A prompt
+is never edited: a change is a `-v2` file; the code refuses to register a different hash under an existing name and version.
+The code definitions are the PROTOCOL tables (6b to 6e) word for word, minus markdown and the protocol's own
+cross-reference; a test compares them against PROTOCOL.md. The prompts contain no model id.
+
+### Model settings
+
+Calls go through the Message Batches API with the official `@anthropic-ai/sdk` (the helpers of book-tally `lib/batch.ts`).
+Reasoning effort is `medium` for all three stages (`STAGE_SETTINGS` in `lib/config.ts`; a choice, not in the protocol).
+The book-tally README (section 2) records that the 5.5 models reject any non-default sampling parameter, so **no
+temperature is sent** (a test fails if `temperature`, `top_p` or `top_k` appears in the code) and outputs are not
+bit-for-bit reproducible; reproducibility comes from the stored prompt (SHA-256), the model version the API reports, the run
+parameters and every raw response. Nothing in this folder has called an API, so that rule has **not** been re-checked against
+the live models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN`; the first paid call will show it.
+
+### Points the protocol leaves open (decided in code, listed for review)
+
+1. **Haiku and the price table.** `src/lib/ai/pricing.ts` has no row for a Haiku 5.5 model, so an S2 or S3 estimate with
+   one set in `RT_MODEL_SEGMENT` refuses until a row is added and checked against the live price page.
+2. **No long-context tier in the price table**, so any prompt over 100,000 tokens stops the estimate.
+3. **No narrated flag column.** `rt_segments` has none; the flag is stored as the invalid sentinel row above.
+4. **Event matching across tellings** is not a separate step. S2 gives each NDE span an `event_id` slug and S4 shows the
+   labels to the model; S4's coverage rule is applied by the model with the transcripts in front of it.
+5. **AFTER and OTHER details are not stored** (`rt_details.segment_type` allows only NDE and BACKSTORY).
+6. **The SIMILAR subtype direction** (`MORE_SPECIFIC` etc.) is not defined in the protocol; B relative to A is assumed.
+7. **Long-run first-to-last pair.** The change log says "all consecutive pairs"; no first-to-last pair is added. The long-run
+   runs have `scope` NULL (the column allows only pilot or full). Long-run people who are also in the main cohort are coded
+   twice (extra cost); the runs are separate.
+8. **Target person in a panel** is identified by what the transcript says only; no name is sent to the model.
+9. **Output-token sizes in the estimate are assumptions** until the pilot gives real ones; the pilot S2 run is the first
+   real measurement and the full-cohort projection uses it.
+10. **The "recorded" pilot hash** is the one in the `params` of an earlier pilot S2 run (no other place stores it).
+11. **TEMPLATE_TERM "first appears in a later telling"** is not computed here: each telling's terms are stored (with
+   the `term` text), so S7 can derive it from the per-telling rows.
+12. **First-attempt worst case** is shown and needs `--accept-worst-case` when above the cap (stricter than book-tally).
 
 ## Database objects
 
@@ -222,15 +334,6 @@ functions only; `bt_block_mutation` is not reused. Code vocabularies (segment ty
 telling-level codes, change codes and subtypes, mark kinds) are CHECK constraints, plus row-shape
 constraints (for example OMITTED has only the earlier detail, NOT_COVERED means "covered" is false,
 blind mark kinds cannot be flagged as having shown the AI answer).
-
-## Model settings (for S2 onward, not used yet)
-
-Calls will go through the Message Batches API. The book-tally README (section 2) records that the 5.5
-models reject any non-default sampling parameter, so **no temperature is sent** and outputs are not
-bit-for-bit reproducible; reproducibility comes from the stored prompt (SHA-256 in `rt_prompts`), the
-model version the API reports, the run parameters and every raw response. That rule must be re-checked
-against the models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN` before the first paid stage; nothing
-in this folder has called an API, so it has not been re-checked here.
 
 ## Known limits
 

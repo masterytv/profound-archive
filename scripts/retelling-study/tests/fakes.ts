@@ -11,8 +11,12 @@ type Result = { data: Row[] | null; error: Err; count?: number | null };
 const UNIQUE: Record<string, string[]> = {
   rt_runs: ['id'],
   rt_snapshot: ['run_id', 'video_id'],
+  rt_prompts: ['sha256'],
+  rt_raw_responses: ['run_id', 'custom_id', 'attempt'],
+  rt_segments: ['run_id', 'video_id', 'seq', 'attempt'],
+  rt_details: ['run_id', 'video_id', 'row_kind', 'seq', 'attempt'],
 };
-const NO_AUTO_ID = new Set(['rt_runs']);
+const NO_AUTO_ID = new Set(['rt_runs', 'rt_prompts']);
 
 export interface FakeDb {
   db: Db;
@@ -22,7 +26,12 @@ export interface FakeDb {
   missing: Set<string>;
 }
 
-export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
+export interface FakeOpts {
+  /** Called for every inserted row (before it is stored); a returned string makes the INSERT fail like a violated constraint. */
+  validate?: (table: string, row: Row, tables: Record<string, Row[]>) => string | null;
+}
+
+export function fakeDb(seed: Record<string, Row[]> = {}, opts: FakeOpts = {}): FakeDb {
   const tables: Record<string, Row[]> = Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v.map((r) => ({ ...r }))]));
   const ops: FakeDb['ops'] = [];
   const missing = new Set<string>();
@@ -34,6 +43,7 @@ export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     private head = false;
     private wantCount = false;
     private rows: Row[] = [];
+    private returning = false;
     private patch: Row = {};
     private filters: Array<(r: Row) => boolean> = [];
     private orderBy: { col: string; asc: boolean } | null = null;
@@ -41,6 +51,7 @@ export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     private to_ = Infinity;
     constructor(private table: string) {}
     select(cols = '*', o: { count?: string; head?: boolean } = {}) {
+      if (this.op !== 'select') this.returning = true;
       this.cols = cols; this.head = o.head === true; this.wantCount = o.count !== undefined;
       return this;
     }
@@ -56,7 +67,15 @@ export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     limit(n: number) { this.from_ = 0; this.to_ = n - 1; return this; }
     private project(r: Row): Row {
       if (this.cols === '*') return { ...r };
-      return Object.fromEntries(this.cols.split(',').map((c) => c.trim()).map((c) => [c, r[c]]));
+      // supports `alias:col->>key->sub` JSON-path selects like PostgREST (enough for the stage bookkeeping reads)
+      return Object.fromEntries(this.cols.split(',').map((c) => c.trim()).map((c) => {
+        const m = /^(\w+):(.+)$/.exec(c);
+        if (!m) return [c, r[c]];
+        const [col, ...path] = m[2].split(/->>|->/);
+        let v: unknown = r[col];
+        for (const k of path) v = v == null ? undefined : (v as Row)[k];
+        return [m[1], v === undefined ? null : v];
+      }));
     }
     private run(): Result {
       const t = this.table;
@@ -66,6 +85,8 @@ export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
         const added: Row[] = [];
         for (const raw of this.rows) {
           const row = { ...raw };
+          const bad = opts.validate?.(t, row, tables);
+          if (bad) return { data: null, error: { message: `new row for relation "${t}" violates check constraint: ${bad}` } };
           const u = UNIQUE[t];
           if (u && [...store, ...added].some((x) => u.every((c) => x[c] === row[c]))) return { data: null, error: { message: `duplicate key value violates unique constraint on ${t}` } };
           if (!NO_AUTO_ID.has(t) && row.id === undefined) { nextId[t] = (nextId[t] ?? store.reduce((m, r) => Math.max(m, Number(r.id ?? 0)), 0)) + 1; row.id = nextId[t]; }
@@ -73,13 +94,13 @@ export function fakeDb(seed: Record<string, Row[]> = {}): FakeDb {
         }
         store.push(...added);
         ops.push({ table: t, op: 'insert', n: added.length });
-        return { data: null, error: null };
+        return { data: this.returning ? added.map((r) => this.project(r)) : null, error: null };
       }
       let rows = store.filter((r) => this.filters.every((f) => f(r)));
       if (this.op === 'update') {
         rows.forEach((r) => Object.assign(r, this.patch));
         ops.push({ table: t, op: 'update', n: rows.length });
-        return { data: null, error: null };
+        return { data: this.returning ? rows.map((r) => this.project(r)) : null, error: null };
       }
       if (this.orderBy) {
         const { col, asc } = this.orderBy;

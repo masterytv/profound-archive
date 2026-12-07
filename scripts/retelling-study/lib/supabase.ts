@@ -102,14 +102,47 @@ export async function rtInsert<T extends Record<string, unknown>>(
 
 type RunPatch = Partial<Record<(typeof RT_RUN_BOOKKEEPING_COLUMNS)[number], unknown>>;
 
-/** Updates only the bookkeeping columns of one rt_runs row. */
-export async function rtUpdateRun(db: Db, runId: string, patch: RunPatch): Promise<void> {
+/**
+ * Appends rows and returns the inserted rows with the requested columns (default `id`), for callers that need the
+ * new ids (raw responses, segments, details). Same rules as rtInsert: rt_* tables only; video ids are NOT
+ * re-validated here (rt_segments / rt_details / rt_alignments have composite foreign keys to rt_snapshot).
+ * Each chunk is one INSERT statement, so a chunk is all-or-nothing.
+ */
+export async function rtInsertReturning<R extends Record<string, unknown> = { id: number }>(
+  db: Db,
+  table: string,
+  rows: Record<string, unknown>[],
+  select = 'id',
+  opts: { chunkSize?: number } = {},
+): Promise<R[]> {
+  assertRtTable(table);
+  if (rows.length === 0) return [];
+  const chunkSize = opts.chunkSize ?? 500;
+  const out: R[] = [];
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const { data, error } = await db.from(table).insert(rows.slice(i, i + chunkSize)).select(select);
+    if (error) throw new Error(`insert into ${table} failed: ${error.message}`);
+    out.push(...((data ?? []) as unknown as R[]));
+  }
+  if (out.length !== rows.length) throw new Error(`insert into ${table} returned ${out.length} of ${rows.length} rows`);
+  return out;
+}
+
+/**
+ * Updates only the bookkeeping columns of one rt_runs row. With `ifStatus` it is a compare-and-set (the row is
+ * changed only while its status still equals `ifStatus`), which guards every paid submission. Returns the number of
+ * rows changed (0 when the status had moved on).
+ */
+export async function rtUpdateRun(db: Db, runId: string, patch: RunPatch, opts: { ifStatus?: string } = {}): Promise<number> {
   const keys = Object.keys(patch);
   const bad = keys.filter((k) => !(RT_RUN_BOOKKEEPING_COLUMNS as readonly string[]).includes(k));
   if (bad.length) throw new Error(`rt_runs: only ${RT_RUN_BOOKKEEPING_COLUMNS.join(', ')} are updatable (got ${bad.join(', ')})`);
-  if (keys.length === 0) return;
-  const { error } = await db.from('rt_runs').update(patch).eq('id', runId);
+  if (keys.length === 0) return 0;
+  let q = db.from('rt_runs').update(patch).eq('id', runId);
+  if (opts.ifStatus !== undefined) q = q.eq('status', opts.ifStatus);
+  const { data, error } = await q.select('id');
   if (error) throw new Error(`update rt_runs ${runId} failed: ${error.message}`);
+  return (data ?? []).length;
 }
 
 /** True when the rt_* migration is applied (the table answers a read). Any other error is rethrown. */

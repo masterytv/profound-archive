@@ -1,0 +1,560 @@
+/**
+ * The paid-run machinery shared by S2, S3 and S4: estimate -> record -> submit -> collect -> process.
+ * Every stage supplies a StageDef (its keys, how to build a request, how to turn a stored response into rows);
+ * everything about money, batches, raw responses and resuming lives here, once.
+ *
+ *  - ESTIMATE  builds every request (transcript hashes verified against rt_snapshot first), counts input tokens,
+ *              prices them with the app's price table, applies the budget gate and records an 'estimated' rt_runs row.
+ *  - SUBMIT    only with an explicit cap equal to the estimate's; compare-and-set locks the run before the batch is
+ *              created (lib/batch-rt.ts); retries stay inside the cap unless --confirm-retries.
+ *  - COLLECT   polls the recorded batches, stores EVERY raw response in rt_raw_responses first (append-only), then
+ *              parses and writes rows (one INSERT per response, all or nothing), then records actual usage and cost.
+ * Transcripts flow DB -> API only; logs carry ids, counts and token totals, never text.
+ */
+import type Anthropic from '@anthropic-ai/sdk';
+import {
+  MAX_BYTES_PER_BATCH, MAX_REQUESTS_PER_BATCH, makeCustomId, parseCustomId, pollBatch, streamResults, buildParams,
+  type BatchRequest, type Effort, type RequestParams,
+} from '../../book-tally/lib/batch';
+import { classifyOutcome, maxTokensFor } from '../../book-tally/job2/rows';
+import { fingerprint } from '../../book-tally/job2/estimate';
+import { RT_MAX_ATTEMPTS, STUDY_BUDGET_USD, type PaidStage } from './config';
+import { sha256Hex } from './hash';
+import {
+  BudgetRefusal, assertRetryBudget, checkBudget, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
+  type BudgetCheck, type EstItem, type StageEstimate,
+} from './estimate';
+import { addUsageTotals, emptyTotals, formatUsd, type UsageTotals } from './model';
+import type { StagePrompt } from './rt-prompts';
+import { ensureStagePrompt } from './rt-prompts';
+import { readRunState, realBatchIds, resolvePending, submitGuarded, unresolvedMarkers } from './batch-rt';
+import { rtInsert, rtInsertReturning, rtUpdateRun, selectAllKeyset, type Db } from './supabase';
+
+export class EngineError extends Error {
+  constructor(message: string) { super(message); this.name = 'EngineError'; }
+}
+
+export interface EngineCtx {
+  db: Db;
+  makeClient: () => Anthropic;
+  log: (line: string) => void;
+  now: () => Date;
+  sleep: (ms: number) => Promise<void>;
+  pollMs: number;
+}
+
+export interface BuiltRequest {
+  /** Video id (S2, S3) or `<video_a>_<video_b>` (S4). Becomes part of the custom_id. */
+  key: string;
+  person_code: string;
+  attempt: number;
+  maxTokens: number;
+  params: RequestParams;
+  /** Fingerprint line: independent of attempt and of a raised max_tokens. */
+  line: string;
+  /** Transcript words in the request (reporting only). */
+  words: number;
+  expectedOutputTokens: number;
+}
+
+export interface Overrides { attempt: number; maxTokens: number }
+
+export interface StoredMessage {
+  model?: string | null;
+  stop_reason?: string | null;
+  content?: Array<{ type: string; text?: string }>;
+  usage?: Record<string, unknown> | null;
+}
+
+export interface StoreInput {
+  key: string;
+  attempt: number;
+  rawId: number;
+  modelVersion: string | null;
+  /** The stored message when the request produced one; null when it failed at request level. */
+  message: StoredMessage | null;
+  /** Reason when the response is unusable at request level (error, expired, truncated on the last attempt). */
+  failure: string | null;
+}
+
+export interface StageDef {
+  stage: PaidStage;
+  passTag: string;
+  runId: string;
+  model: string;
+  effort: Effort;
+  maxTokens: number;
+  prompt: StagePrompt;
+  keys: string[];
+  /** Yields one built request per key (all keys), verifying transcript hashes first. Overrides change attempt / max_tokens only. */
+  build(overrides?: ReadonlyMap<string, Overrides>): AsyncGenerator<BuiltRequest>;
+  /** Metadata for rt_raw_responses.request: ids and hashes only, never text. */
+  requestMeta(key: string, attempt: number): Record<string, unknown>;
+  /** Parses one stored response and appends its rows (at least one row per call). Returns rows inserted. */
+  store(input: StoreInput): Promise<number>;
+  /** raw_response_id -> number of rows already written for it. */
+  rowCountsByRaw(): Promise<Map<number, number>>;
+  /** Optional code-only step once every request is resolved; returns log lines. */
+  finalize?(): Promise<string[]>;
+}
+
+// ---- building requests ------------------------------------------------------------------------------------------
+
+export interface MakeRequestInput {
+  def: Pick<StageDef, 'model' | 'effort' | 'maxTokens' | 'prompt'>;
+  key: string;
+  person_code: string;
+  user: string;
+  words: number;
+  expectedOutputTokens: number;
+  overrides?: ReadonlyMap<string, Overrides>;
+}
+
+export function makeRequest(i: MakeRequestInput): BuiltRequest {
+  const o = i.overrides?.get(i.key);
+  const attempt = o?.attempt ?? 1;
+  const maxTokens = o?.maxTokens ?? i.def.maxTokens;
+  const params = buildParams({
+    model: i.def.model, system: i.def.prompt.system, user: i.user, maxTokens, effort: i.def.effort,
+    schema: i.def.prompt.schema, cacheSystem: false,
+  });
+  const line = [i.key, i.def.model, i.def.effort, i.def.maxTokens, i.def.prompt.sha256, sha256Hex(i.user)].join('|');
+  return { key: i.key, person_code: i.person_code, attempt, maxTokens, params, line, words: i.words, expectedOutputTokens: i.expectedOutputTokens };
+}
+
+export function customIdFor(def: Pick<StageDef, 'runId' | 'passTag'>, key: string, attempt: number): string {
+  return makeCustomId({ run: def.runId, key, pass: def.passTag, attempt });
+}
+
+// ---- run rows ------------------------------------------------------------------------------------------------------
+
+export interface RunRow {
+  id: string;
+  stage: string;
+  scope: string | null;
+  snapshot_run_id: string | null;
+  status: string;
+  model: string | null;
+  effort: string | null;
+  params: Record<string, any>;
+  estimate: Record<string, any> | null;
+  estimated_cost_usd: number | string | null;
+  budget_usd: number | string | null;
+  batch_ids: string[];
+  actual_cost_usd?: number | string | null;
+}
+
+export async function fetchRun(db: Db, id: string): Promise<RunRow | null> {
+  const { data, error } = await db.from('rt_runs').select('*').eq('id', id);
+  if (error) throw new Error(`read rt_runs failed: ${error.message}`);
+  const r = ((data ?? []) as unknown as RunRow[])[0];
+  return r ? { ...r, batch_ids: r.batch_ids ?? [] } : null;
+}
+
+// ---- estimate -------------------------------------------------------------------------------------------------------
+
+export interface EstimateOptions {
+  client: Anthropic | null;
+  dryRun: boolean;
+  budgetUsd: number | undefined;
+}
+
+export interface EstimateOutcome {
+  est: StageEstimate;
+  items: EstItem[];
+  fingerprint: string;
+  promptTokensByKey: Record<string, number>;
+  tokenMethod: string;
+  budget: BudgetCheck;
+}
+
+export async function estimateRun(ctx: EngineCtx, def: StageDef, o: EstimateOptions): Promise<EstimateOutcome> {
+  const useApi = o.client !== null && !o.dryRun;
+  const lines: string[] = [];
+  const items: EstItem[] = [];
+  let pending: BuiltRequest[] = [];
+  const drain = async () => {
+    const batch = pending;
+    pending = [];
+    const counted = await Promise.all(batch.map(async (r) => (useApi ? countPromptTokens(o.client!, r.params) : approxTokens(JSON.stringify(r.params.system).length + String(r.params.messages[0].content).length))));
+    batch.forEach((r, i) => items.push({ key: r.key, person_code: r.person_code, promptTokens: counted[i], outputTokens: r.expectedOutputTokens, maxTokens: r.maxTokens, words: r.words }));
+  };
+  for await (const r of def.build()) {
+    lines.push(r.line);
+    pending.push(r);
+    if (pending.length >= 8) await drain();
+  }
+  await drain();
+  if (items.length === 0) throw new EngineError('no requests could be built (nothing to estimate)');
+  const est = estimateItems(def.model, items, def.maxTokens);
+  if (est.oversize.length) {
+    throw new BudgetRefusal(
+      `${est.oversize.length} request(s) have a prompt over the long-context guard of the price table (src/lib/ai/pricing.ts has no long-context tier): ` +
+      `${est.oversize.slice(0, 10).join(', ')}${est.oversize.length > 10 ? ', ...' : ''}. Decide how to handle them before any spend.`,
+    );
+  }
+  const committed = await committedSpendUsd(ctx.db, def.runId);
+  const budget = checkBudget(est, o.budgetUsd, committed);
+  const tokenMethod = useApi ? `countTokens on all ${items.length} requests (free endpoint, no spend)` : `characters / 3.5 approximation, no API call (${o.dryRun ? '--dry-run' : 'no client'})`;
+  return {
+    est, items, fingerprint: fingerprint(lines), tokenMethod, budget,
+    promptTokensByKey: Object.fromEntries(items.map((i) => [i.key, i.promptTokens])),
+  };
+}
+
+export function estimateLines(def: Pick<StageDef, 'stage' | 'runId' | 'model' | 'effort' | 'maxTokens'>, e: EstimateOutcome): string[] {
+  const s = e.est;
+  const out = [
+    `ESTIMATE ${def.stage} run=${def.runId}`,
+    `  ${def.model} effort=${def.effort}: ${s.requests} requests, ${s.inputTokens.toLocaleString('en-US')} input tokens (mean ${Math.round(s.meanPromptTokens).toLocaleString('en-US')}/request), ` +
+      `${s.outputTokens.toLocaleString('en-US')} assumed output tokens incl. reasoning (${Math.round(s.outputTokens / Math.max(1, s.requests))}/request)`,
+    `  expected cost ${formatUsd(s.expectedUsd)} (batch prices, 50% discount, no cache); first-attempt worst case ${formatUsd(s.firstAttemptWorstUsd)} (every response at max_tokens=${s.maxTokens})`,
+    `  token count: ${e.tokenMethod}`,
+    `  cap ${formatUsd(e.budget.budgetUsd)}; study budget ${formatUsd(e.budget.studyBudgetUsd)}, ${formatUsd(e.budget.committedUsd)} committed by other runs, ${formatUsd(e.budget.remainingStudyUsd)} left`,
+  ];
+  if (e.budget.worstCaseAboveCap) out.push('  NOTE: the first-attempt worst case is above the cap; submitting then needs --accept-worst-case (or a lower --max-tokens).');
+  return out;
+}
+
+// ---- recording the estimate -----------------------------------------------------------------------------------------
+
+export interface RecordInput {
+  def: StageDef;
+  scope: 'pilot' | 'full' | null;
+  snapshotRunId: string;
+  params: Record<string, unknown>;
+  outcome: EstimateOutcome;
+  budgetUsd: number;
+  script: string;
+  gitSha: string | null;
+  extraEstimate?: Record<string, unknown>;
+}
+
+export async function recordEstimate(ctx: EngineCtx, r: RecordInput): Promise<'inserted' | 'same'> {
+  const e = r.outcome;
+  const estimate = {
+    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd,
+    requests: e.est.requests, input_tokens: e.est.inputTokens, assumed_output_tokens: e.est.outputTokens, max_tokens: e.est.maxTokens,
+    max_attempts: RT_MAX_ATTEMPTS, prompt_tokens_by_key: e.promptTokensByKey, output_assumption: 'assumed (lib/config.ts OUTPUT_ASSUMPTION); replace with pilot actuals',
+    ...(r.extraEstimate ?? {}),
+  };
+  const prev = await fetchRun(ctx.db, r.def.runId);
+  if (prev) {
+    if (prev.estimate?.fingerprint === e.fingerprint && Number(prev.budget_usd) === r.budgetUsd) return 'same';
+    throw new EngineError(`run ${r.def.runId} is already recorded with different requests or a different cap (status "${prev.status}"); a run row cannot be changed, use a new --run-id`);
+  }
+  await rtInsert(ctx.db, 'rt_runs', {
+    id: r.def.runId, stage: r.def.stage, scope: r.scope, snapshot_run_id: r.snapshotRunId, status: 'estimated',
+    model: r.def.model, effort: r.def.effort, params: r.params, estimate, estimated_cost_usd: e.est.expectedUsd, budget_usd: r.budgetUsd,
+    script: r.script, git_sha: r.gitSha,
+  }, { validateRefs: false });
+  return 'inserted';
+}
+
+// ---- state of a run ---------------------------------------------------------------------------------------------------
+
+export interface RawRef {
+  id: number;
+  custom_id: string;
+  attempt: number;
+  batch_id: string | null;
+  result_type: 'succeeded' | 'errored' | 'canceled' | 'expired';
+  stop_reason: string | null;
+  err_type: string | null;
+  err_status: string | number | null;
+  usage: Record<string, unknown> | null;
+  model_version: string | null;
+}
+
+export async function fetchRawRefs(db: Db, runId: string): Promise<RawRef[]> {
+  return selectAllKeyset<RawRef & Record<string, unknown>>(
+    db, 'rt_raw_responses',
+    'id, custom_id, attempt, batch_id, result_type, model_version, stop_reason:response->>stop_reason, err_type:response->error->error->>type, err_status:response->>status, usage:response->usage',
+    'id', (q) => q.eq('run_id', runId),
+  );
+}
+
+interface KeyState { last: RawRef; maxAttempt: number; truncated: number }
+
+function keyStates(refs: readonly RawRef[], runId: string): Map<string, KeyState> {
+  const by = new Map<string, KeyState>();
+  for (const r of refs) {
+    const p = parseCustomId(r.custom_id, runId);
+    let s = by.get(p.key);
+    if (!s) by.set(p.key, (s = { last: r, maxAttempt: p.attempt, truncated: 0 }));
+    if (p.attempt >= s.maxAttempt) { s.maxAttempt = p.attempt; s.last = r; }
+    if (r.result_type === 'succeeded' && r.stop_reason === 'max_tokens') s.truncated++;
+  }
+  return by;
+}
+
+function outcomeOf(r: RawRef, attempt: number) {
+  const status = r.err_status === null || r.err_status === undefined || r.err_status === '' ? null : Number(r.err_status);
+  return classifyOutcome({ resultType: r.result_type, stopReason: r.stop_reason, errorType: r.err_type, errorStatus: Number.isFinite(status) ? status : null, attempt }, RT_MAX_ATTEMPTS);
+}
+
+export function spentUsd(model: string, refs: readonly RawRef[]): number {
+  const t = emptyTotals();
+  for (const r of refs) if (r.usage) addUsageTotals(t, model, r.usage);
+  return t.costUsd;
+}
+
+// ---- submit -----------------------------------------------------------------------------------------------------------
+
+export interface SubmitOptions {
+  budgetUsd: number | undefined;
+  acceptWorstCase: boolean;
+  confirmRetries: boolean;
+  adoptBatch?: string;
+}
+
+const SUBMITTABLE = ['estimated', 'submitting', 'submitted', 'collecting'];
+
+export interface BatchProgress { batchId: string; ended: boolean; total: number; stored: number }
+
+/**
+ * For every recorded batch: has it ended, how many requests does it hold, how many of its results are already in
+ * rt_raw_responses. A batch is fully stored only when it has ended and stored === total.
+ */
+export async function batchProgress(client: Anthropic, batchIds: readonly string[], refs: readonly RawRef[]): Promise<BatchProgress[]> {
+  const out: BatchProgress[] = [];
+  for (const batchId of batchIds) {
+    const b = await client.messages.batches.retrieve(batchId);
+    const c = b.request_counts;
+    out.push({
+      batchId, ended: b.processing_status === 'ended', total: c.succeeded + c.errored + c.expired + c.canceled + c.processing,
+      stored: refs.filter((r) => r.batch_id === batchId).length,
+    });
+  }
+  return out;
+}
+
+/** Settles any submission whose creation response was lost, before anything else (never auto-voids). */
+export async function settlePending(ctx: EngineCtx, def: Pick<StageDef, 'runId'>, adoptBatchId?: string): Promise<void> {
+  const state = await readRunState(ctx.db, def.runId);
+  if (!adoptBatchId && unresolvedMarkers(state.batch_ids).length === 0) return;
+  const res = await resolvePending({ db: ctx.db, client: ctx.makeClient(), runId: def.runId, adoptBatchId, poll: { intervalMs: ctx.pollMs, sleep: ctx.sleep } });
+  for (const r of res) if (r.result === 'adopted') ctx.log(`  ${def.runId}: pending submission adopted batch ${r.batchId}`);
+  const notFound = res.filter((r) => r.result !== 'adopted');
+  if (notFound.length) {
+    throw new EngineError(
+      `run ${def.runId}: no batch found for pending marker ${notFound.map((r) => r.marker.raw).join(', ')}. Do NOT resubmit yet. ` +
+      `Check the Anthropic console for a batch created around ${notFound[0].marker.iso} with ${notFound[0].marker.nRequests} requests; if one exists re-run with --adopt-batch <id>. ` +
+      'If you are sure none was created and the marker is at least 30 minutes old, use --void-pending <marker>.',
+    );
+  }
+}
+
+export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number; retries: number }> {
+  if (o.budgetUsd === undefined) throw new BudgetRefusal('Refusing to spend: --submit needs --budget-usd <cap> equal to the cap of the estimate');
+  if (!SUBMITTABLE.includes(run.status)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has status "${run.status}"`);
+  if (!run.estimate?.fingerprint) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has no stored estimate; run --estimate first`);
+  if (Number(run.budget_usd) !== o.budgetUsd) throw new BudgetRefusal(`Refusing to spend: --budget-usd ${o.budgetUsd} differs from the cap recorded with the estimate (${run.budget_usd}); re-run --estimate with the new cap`);
+  const committed = await committedSpendUsd(ctx.db, run.id);
+  if (committed + o.budgetUsd > STUDY_BUDGET_USD + 1e-9) {
+    throw new BudgetRefusal(`Refusing to spend: cap ${formatUsd(o.budgetUsd)} plus ${formatUsd(committed)} committed by other runs is over the ${formatUsd(STUDY_BUDGET_USD)} study budget`);
+  }
+  if (Number(run.estimate.first_attempt_worst_usd) > o.budgetUsd + 1e-9 && !o.acceptWorstCase) {
+    throw new BudgetRefusal(`Refusing to spend: the first-attempt worst case ${formatUsd(Number(run.estimate.first_attempt_worst_usd))} is above the cap; pass --accept-worst-case to accept that, or re-estimate with a lower --max-tokens`);
+  }
+  await settlePending(ctx, def, o.adoptBatch);
+  const fresh = (await fetchRun(ctx.db, run.id))!;
+  const refs = await fetchRawRefs(ctx.db, run.id);
+  const progress = await batchProgress(ctx.makeClient(), realBatchIds(fresh.batch_ids), refs);
+  const uncollected = progress.filter((p) => !p.ended || p.stored !== p.total).map((p) => p.batchId);
+  if (uncollected.length) throw new EngineError(`batch ${uncollected.join(', ')} of run ${run.id} has not been fully collected yet; run --resume first (nothing was sent)`);
+
+  const states = keyStates(refs, run.id);
+  const only = new Map<string, Overrides>();
+  for (const key of def.keys) {
+    const s = states.get(key);
+    if (!s) { only.set(key, { attempt: 1, maxTokens: def.maxTokens }); continue; }
+    if (outcomeOf(s.last, s.maxAttempt).action === 'retry') only.set(key, { attempt: s.maxAttempt + 1, maxTokens: maxTokensFor(def.maxTokens, s.truncated) });
+  }
+  if (only.size === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
+
+  // Rebuild every request: the fingerprint must equal the estimate's (transcripts, prompt, model, settings unchanged).
+  const lines: string[] = [];
+  const reqs: BatchRequest[] = [];
+  let bytes = 0;
+  const limit = Math.floor(MAX_BYTES_PER_BATCH * 0.85);
+  const chunks: BatchRequest[][] = [[]];
+  for await (const r of def.build(only)) {
+    lines.push(r.line);
+    if (!only.has(r.key)) continue;
+    const req: BatchRequest = { custom_id: customIdFor(def, r.key, r.attempt), params: r.params as BatchRequest['params'] };
+    const size = Buffer.byteLength(JSON.stringify(r.params.system ?? '')) + Buffer.byteLength(String(r.params.messages[0].content)) + 2000;
+    let cur = chunks[chunks.length - 1];
+    if (cur.length > 0 && (cur.length >= MAX_REQUESTS_PER_BATCH || bytes + size > limit)) { chunks.push((cur = [])); bytes = 0; }
+    cur.push(req);
+    bytes += size;
+    reqs.push(req);
+  }
+  if (fingerprint(lines) !== run.estimate.fingerprint) {
+    throw new BudgetRefusal(`Refusing to spend: the requests changed since the estimate for ${run.id} (fingerprint mismatch: transcripts, prompt, model or settings differ); re-run --estimate`);
+  }
+  const retries = [...only.entries()].filter(([, v]) => v.attempt > 1).map(([key, v]) => ({ key, maxTokens: v.maxTokens }));
+  if (retries.length) {
+    assertRetryBudget({
+      capUsd: o.budgetUsd, spentUsd: spentUsd(def.model, refs),
+      queuedWorstUsd: queuedRetriesWorstUsd(def.model, retries, run.estimate.prompt_tokens_by_key ?? {}),
+      confirmedRetries: o.confirmRetries,
+    });
+  }
+  await ensureStagePrompt(ctx.db, def.prompt);
+  ctx.log(`  ${run.id}: submitting ${reqs.length} requests (${retries.length} retries) in ${chunks.length} batch(es)`);
+  const client = ctx.makeClient();
+  let status = fresh.status;
+  for (const chunk of chunks) {
+    const r = await submitGuarded({ db: ctx.db, client, runId: run.id, expectedStatus: status, requests: chunk, now: ctx.now, sleep: ctx.sleep });
+    status = 'submitted';
+    ctx.log(`  ${run.id}: batch ${r.batchId} created with ${chunk.length} requests`);
+  }
+  return { batches: chunks.length, requests: reqs.length, retries: retries.length };
+}
+
+// ---- collect + process ----------------------------------------------------------------------------------------------
+
+export interface CollectOptions {
+  /** Do not wait for a batch that has not ended yet. */
+  noWait: boolean;
+  adoptBatch?: string;
+}
+
+export interface CollectResult {
+  status: string;
+  stored: number;
+  rowsWritten: number;
+  unresolved: number;
+  retriesPending: number;
+  totals: UsageTotals;
+  waiting: string[];
+}
+
+async function setRunStatus(ctx: EngineCtx, runId: string, from: string[], to: string): Promise<void> {
+  const cur = await readRunState(ctx.db, runId);
+  if (cur.status === to) return;
+  if (!from.includes(cur.status)) return;
+  await rtUpdateRun(ctx.db, runId, { status: to }, { ifStatus: cur.status });
+}
+
+export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: CollectOptions): Promise<CollectResult> {
+  if (run.status === 'canceled') throw new EngineError(`run ${run.id} is canceled`);
+  if (run.status === 'completed') {
+    ctx.log(`  ${run.id}: already completed; nothing to collect`);
+    return { status: 'completed', stored: 0, rowsWritten: 0, unresolved: 0, retriesPending: 0, totals: emptyTotals(), waiting: [] };
+  }
+  if (run.status === 'estimated' && realBatchIds(run.batch_ids).length === 0) throw new EngineError(`run ${run.id} was never submitted (status "estimated"); nothing to collect`);
+  await settlePending(ctx, def, o.adoptBatch);
+  const fresh = (await fetchRun(ctx.db, run.id))!;
+  const client = ctx.makeClient();
+  const mem = new Map<string, StoredMessage | null>();
+  let stored = 0;
+  const waiting: string[] = [];
+  const existing = await fetchRawRefs(ctx.db, run.id);
+  const have = new Set(existing.map((r) => r.custom_id));
+  const progress = await batchProgress(client, realBatchIds(fresh.batch_ids), existing);
+
+  for (const pr of progress) {
+    const batchId = pr.batchId;
+    if (pr.ended && pr.stored === pr.total) continue;
+    await setRunStatus(ctx, run.id, ['submitted'], 'collecting');
+    if (o.noWait && !pr.ended) { waiting.push(batchId); continue; }
+    const b = await pollBatch(client, batchId, {
+      intervalMs: ctx.pollMs, sleep: ctx.sleep,
+      onTick: (x) => ctx.log(`  ${run.id}: batch ${batchId} ${x.processing_status} (done ${x.request_counts.succeeded + x.request_counts.errored + x.request_counts.expired + x.request_counts.canceled}, processing ${x.request_counts.processing})`),
+    });
+    let rows: Array<Record<string, unknown>> = [];
+    const flush = async () => {
+      if (rows.length) { await rtInsert(ctx.db, 'rt_raw_responses', rows, { validateRefs: false, chunkSize: 25 }); stored += rows.length; rows = []; }
+    };
+    for await (const r of streamResults(client, batchId)) {
+      if (have.has(r.customId)) continue;
+      const parts = parseCustomId(r.customId, run.id);
+      const message = r.message as unknown as (Anthropic.Messages.Message | undefined);
+      const response = message ? { ...message } : { error: r.error ?? null };
+      const usage = (message?.usage ?? null) as { input_tokens?: number | null; output_tokens?: number | null } | null;
+      mem.set(r.customId, message ? (message as unknown as StoredMessage) : null);
+      rows.push({
+        run_id: run.id, custom_id: r.customId, attempt: parts.attempt, batch_id: batchId, model: run.model,
+        model_version: message?.model ?? null,
+        result_type: message ? 'succeeded' : r.kind === 'errored' ? 'errored' : r.kind === 'canceled' ? 'canceled' : 'expired',
+        request: { stage: def.stage, ...def.requestMeta(parts.key, parts.attempt), batch_id: batchId, requested_model: run.model, effort: def.effort, prompt_sha256: def.prompt.sha256 },
+        response, input_tokens: usage?.input_tokens ?? null, output_tokens: usage?.output_tokens ?? null,
+      });
+      have.add(r.customId);
+      if (rows.length >= 25) await flush();
+    }
+    await flush();
+    ctx.log(`  ${run.id}: batch ${batchId} ended; ${b.request_counts.succeeded} succeeded, ${b.request_counts.errored} errored, ${b.request_counts.expired} expired`);
+  }
+
+  // Parse and store rows for every raw response that has none yet (raw responses are already safe in rt_raw_responses).
+  const rowsWritten = await processResults(ctx, def, run, mem);
+
+  const refs = await fetchRawRefs(ctx.db, run.id);
+  const states = keyStates(refs, run.id);
+  const counts = await def.rowCountsByRaw();
+  let unresolved = 0;
+  let retriesPending = 0;
+  for (const key of def.keys) {
+    const s = states.get(key);
+    if (!s) { unresolved++; continue; }
+    const out = outcomeOf(s.last, s.maxAttempt);
+    if (out.action === 'retry') { unresolved++; retriesPending++; continue; }
+    if ((counts.get(s.last.id) ?? 0) === 0) unresolved++;
+  }
+  const totals = emptyTotals();
+  for (const r of refs) if (r.usage) addUsageTotals(totals, def.model, r.usage);
+  let status = (await readRunState(ctx.db, run.id)).status;
+  if (unresolved === 0 && waiting.length === 0) {
+    const notes = def.finalize ? await def.finalize() : [];
+    for (const n of notes) ctx.log(`  ${run.id}: ${n}`);
+    const versions = [...new Set(refs.map((r) => r.model_version).filter((v): v is string => !!v))];
+    await rtUpdateRun(ctx.db, run.id, {
+      status: 'completed', finished_at: ctx.now().toISOString(), actual_cost_usd: totals.costUsd,
+      actual_usage: { ...totals, unresolved_requests: 0 }, ...(versions.length ? { model_version: versions.join(',') } : {}),
+    });
+    status = 'completed';
+  } else if (waiting.length === 0) {
+    await rtUpdateRun(ctx.db, run.id, { actual_usage: { ...totals, unresolved_requests: unresolved }, actual_cost_usd: totals.costUsd });
+  }
+  return { status, stored, rowsWritten, unresolved, retriesPending, totals, waiting };
+}
+
+async function fetchResponses(db: Db, ids: readonly number[]): Promise<Map<number, StoredMessage>> {
+  const out = new Map<number, StoredMessage>();
+  for (let i = 0; i < ids.length; i += 20) {
+    const { data, error } = await db.from('rt_raw_responses').select('id, response').in('id', ids.slice(i, i + 20));
+    if (error) throw new Error(`read rt_raw_responses failed: ${error.message}`);
+    for (const r of (data ?? []) as unknown as Array<{ id: number; response: StoredMessage }>) out.set(r.id, r.response);
+  }
+  return out;
+}
+
+async function processResults(ctx: EngineCtx, def: StageDef, run: RunRow, mem: Map<string, StoredMessage | null>): Promise<number> {
+  const refs = await fetchRawRefs(ctx.db, run.id);
+  const counts = await def.rowCountsByRaw();
+  const todo: Array<{ ref: RawRef; key: string; attempt: number }> = [];
+  for (const r of refs) {
+    const p = parseCustomId(r.custom_id, run.id);
+    if (outcomeOf(r, p.attempt).action === 'retry') continue;
+    const have = counts.get(r.id) ?? 0;
+    if (have > 0) continue;
+    todo.push({ ref: r, key: p.key, attempt: p.attempt });
+  }
+  if (todo.length === 0) return 0;
+  const need = todo.filter((t) => !mem.has(t.ref.custom_id)).map((t) => t.ref.id);
+  const fromDb = need.length ? await fetchResponses(ctx.db, need) : new Map<number, StoredMessage>();
+  let written = 0;
+  for (const t of todo) {
+    const out = outcomeOf(t.ref, t.attempt);
+    const message = mem.has(t.ref.custom_id) ? mem.get(t.ref.custom_id)! : (fromDb.get(t.ref.id) ?? null);
+    const failure = out.action === 'invalid' ? out.error : message === null || message.content === undefined ? `request_${t.ref.result_type}` : null;
+    written += await def.store({ key: t.key, attempt: t.attempt, rawId: t.ref.id, modelVersion: t.ref.model_version, message: failure ? null : message, failure });
+  }
+  ctx.log(`  ${run.id}: stored ${written} rows from ${todo.length} responses`);
+  return written;
+}
+
+export { rtInsertReturning };

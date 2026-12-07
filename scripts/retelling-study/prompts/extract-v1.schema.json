@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "properties": {
+    "details": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "segment_seq": { "type": "integer" },
+          "origin": { "type": "string", "enum": ["VOLUNTEERED", "SPECIFIC_Q", "INTERVIEWER", "UNCLEAR"] },
+          "detail_text": { "type": "string" },
+          "quote": { "type": "string" }
+        },
+        "required": ["segment_seq", "origin", "detail_text", "quote"],
+        "additionalProperties": false
+      }
+    },
+    "telling_codes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "string", "enum": ["MEANING", "CERTAINTY", "TEMPLATE_TERM"] },
+          "term": { "type": ["string", "null"] },
+          "text": { "type": "string" },
+          "quote": { "type": "string" }
+        },
+        "required": ["code", "term", "text", "quote"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["details", "telling_codes"],
+  "additionalProperties": false
+}
