@@ -9,7 +9,8 @@
  *    CAVEAT (PROTOCOL section 13): this matches the calibration for the COVERAGE figures only. The longest-run
  *    figures shown on the owner's marking page (runs of at most 35 and at least 57 words) were measured on the
  *    timestamped CAPTION words, not on transcript text; re-measured on transcript text with this tokenizer the
- *    smallest longest run among pairs the owner marked same (narrated readings apart) is 60 words.
+ *    smallest longest run among pairs the owner marked same (narrated readings apart) is 60 words in round 2 (across both
+ *    rounds the smallest is 59, and 45 for a round-1 pair).
  *  - tokensOf(): the book-tally normaliser (Unicode letters kept, apostrophes deleted). Used by the English check
  *    and SET_PIECE, which are not part of the duplicate rule.
  */

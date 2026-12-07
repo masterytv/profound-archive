@@ -4,7 +4,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { CliError } from '../lib/cli';
 import {
-  ALLOWED_ANSWERS, findConflicts, main, markerCodes, parseJsonLine, parseMarksFile, planImport, ROUND1_NOTE_PREFIX, ROUNDS, toRow,
+  ALLOWED_ANSWERS, assertNoMarkerUids, findConflicts, main, markerCodes, markerKey, parseJsonLine, parseMarksFile, planImport, ROUND1_NOTE_PREFIX, ROUNDS, toRow, type MarkRow,
 } from '../s1/import-dup-marks';
 import { fakeDb, insertedInto, writeCount, type FakeDb } from './fakes';
 import type { Db } from '../lib/supabase';
@@ -214,13 +214,30 @@ describe('marker role codes (the platform user id is not stored)', () => {
   it('owner with one uid is "owner"; second checkers are numbered by first mark whatever the input order', () => {
     const marks = [m('u_z', 'second_checker', '2026-12-07T12:00:00Z'), m('u_o', 'owner', '2026-12-07T09:00:00Z'), m('u_a', 'second_checker', '2026-12-07T10:00:00Z'), m('u_z', 'second_checker', '2026-12-07T13:00:00Z')];   // a later mark by u_z does not change its rank
     const a = markerCodes(marks), b = markerCodes([...marks].reverse());
-    expect([...a.entries()].sort()).toEqual([['u_a', 'second_checker_1'], ['u_o', 'owner'], ['u_z', 'second_checker_2']]);
+    expect([...a.entries()].sort()).toEqual([[markerKey('owner', 'u_o'), 'owner'], [markerKey('second_checker', 'u_a'), 'second_checker_1'], [markerKey('second_checker', 'u_z'), 'second_checker_2']].sort());
     expect([...b.entries()].sort()).toEqual([...a.entries()].sort());
   });
   it('a single second checker is second_checker_1; two owner uids are numbered owner_1, owner_2; ties by uid', () => {
     expect([...markerCodes([m('u_s', 'second_checker', '2026-12-07T10:00:00Z')]).values()]).toEqual(['second_checker_1']);
     const two = markerCodes([m('u_b', 'owner', '2026-12-07T10:00:00Z'), m('u_a', 'owner', '2026-12-07T10:00:00Z'), m('u_c', 'owner', '2026-12-07T09:00:00Z')]);
-    expect([...two.entries()].sort()).toEqual([['u_a', 'owner_2'], ['u_b', 'owner_3'], ['u_c', 'owner_1']]);
+    expect([...two.entries()].sort()).toEqual([[markerKey('owner', 'u_a'), 'owner_2'], [markerKey('owner', 'u_b'), 'owner_3'], [markerKey('owner', 'u_c'), 'owner_1']].sort());
+  });
+  it('one uid under both roles keeps distinct codes (output map and lookup are keyed by role and uid)', () => {
+    const codes = markerCodes([m('u_x', 'owner', '2026-12-07T09:00:00Z'), m('u_x', 'second_checker', '2026-12-07T10:00:00Z')]);
+    expect(codes.get(markerKey('owner', 'u_x'))).toBe('owner');
+    expect(codes.get(markerKey('second_checker', 'u_x'))).toBe('second_checker_1');
+    expect(codes.size).toBe(2);
+    const both = [line({ answer: 'same_recording', target: 'vidA|vidB', n: 1, uid: 'u_x', role: 'owner' }), line({ answer: 'different_recording', target: 'vidA|vidB', n: 1, uid: 'u_x', role: 'second_checker', updated: '2026-12-07T20:00:00Z' })].join('\n') + '\n';
+    const plan = planImport(new Map([[2, both]]));
+    expect(plan.rows.map((r) => `${r.marker_role}:${r.marker_id}:${r.answer}`).sort()).toEqual(['owner:owner:same_recording', 'second_checker:second_checker_1:different_recording']);
+    expect(JSON.stringify(plan.rows)).not.toContain('u_x');
+  });
+  it('refuses when a marker uid would end up in a stored row (here: inside a note)', () => {
+    const leak = line({ answer: 'same_recording', target: 'vidA|vidB', n: 1, uid: 'u_secret42', note: 'ask u_secret42 about it' });
+    expect(() => planImport(new Map([[2, leak]]))).toThrow(/marker platform user id appears in a row/);
+    expect(() => planImport(new Map([[2, line({ answer: 'same_recording', target: 'vidA|vidB', n: 1, uid: 'u_secret42' })]]))).not.toThrow();
+    expect(() => assertNoMarkerUids([{ marker_id: 'owner', note: 'x u_q y' } as unknown as MarkRow], [{ marker_uid: 'u_q' }])).toThrow(CliError);
+    expect(() => assertNoMarkerUids([{ marker_id: 'owner' } as unknown as MarkRow], [{ marker_uid: 'u_q' }])).not.toThrow();
   });
 
   const SC = 'u_second';
@@ -240,7 +257,7 @@ describe('marker role codes (the platform user id is not stored)', () => {
     const ow = planImport(new Map([[1, R1], [2, R2S]]), { markerRole: 'owner' });
     expect(ow.rows).toHaveLength(6);
   });
-  it('the script: --marker-role imports one role at a time (owner first: a round-1 owner import after a round-2 import is refused); bad role is rejected', async () => {
+  it('the script: --marker-role imports one role at a time; bad role is rejected', async () => {
     const t = setup({ 1: R1, 2: R2S });
     await t.run(['--write', '--marker-role', 'owner']);
     await t.run(['--write', '--marker-role', 'second_checker']);
@@ -250,9 +267,28 @@ describe('marker role codes (the platform user id is not stored)', () => {
     await t.run(['--write']);
     expect(text(t.logs)).toMatch(/: 8 \(skipped\); to insert: 0/);
     await expect(t.run(['--marker-role', 'admin'])).rejects.toThrow(/bad --marker-role/);
+    // the round-order guard is per marker: another marker's round-2 rows do not block the owner's round 1
     const u = setup({ 1: R1, 2: R2S });
     await u.run(['--write', '--marker-role', 'second_checker']);
-    await expect(u.run(['--write', '--marker-role', 'owner'])).rejects.toThrow(/inserting round 1 now would make round 1 the latest/);
+    await u.run(['--write', '--marker-role', 'owner']);
+    expect(u.f.tables.rt_marks).toHaveLength(8);
+  });
+  it('round-order guard is scoped to the same marker_id: a second checker with round 1 and round 2 imported after the owner', async () => {
+    const SC1 = line({ answer: 'same_recording', target: 'vidA|vidB', n: 1, uid: SC, role: 'second_checker', updated: '2026-12-07T20:00:00Z' });
+    const files = { 1: R1 + SC1 + '\n', 2: R2S };
+    const t = setup(files);
+    await t.run(['--write', '--marker-role', 'owner']);                 // owner rounds 1 and 2 first
+    expect(t.f.tables.rt_marks).toHaveLength(6);
+    await t.run(['--write', '--marker-role', 'second_checker']);         // second checker: round 1 then round 2, owner's round-2 rows exist but are another marker's
+    const sc = t.f.tables.rt_marks.filter((r) => r.marker_id === 'second_checker_1');
+    expect(sc.map((r) => r.sample_id)).toEqual(['dupcheck-r1', 'dupcheck-r2', 'dupcheck-r2']);
+    // the same marker's round 2 already present, then its round 1: refused
+    const u = setup(files);
+    await u.run(['--write', '--round', '2', '--marker-role', 'second_checker']);
+    await expect(u.run(['--write', '--round', '1', '--marker-role', 'second_checker'])).rejects.toThrow(/round-2 marks of the same marker already exist/);
+    const f = fakeDb({ rt_marks: [{ id: 1, marker_id: 'owner', target_id: 'vidA|vidB', sample_id: 'dupcheck-r2', mark_kind: 'dup_threshold', answer: 'same_recording' }] });
+    const c = await findConflicts(f.db, planImport(new Map([[1, R1 + SC1 + '\n'], [2, R2S]]), { rounds: [1], markerRole: 'second_checker' }).rows);
+    expect(c.round2BeforeRound1).toBe(false);
   });
   it('the numbering is the same when only round 2 is imported', async () => {
     const t = setup({ 1: R1, 2: R2S });

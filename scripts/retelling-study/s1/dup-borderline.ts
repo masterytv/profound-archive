@@ -7,11 +7,13 @@
  *   coverage_below       longest run >= 50, coverage just under 0.27 (highest first)
  *   coverage_at_or_above longest run >= 50, coverage just at or over 0.27 (lowest first)
  *   run_below            coverage >= 0.27, longest run just under 50 (longest first)
- *                        LIMIT: this group only sees pairs that pass the pre-filter at DUP_BORDERLINE_RUN_FLOOR
- *                        (30 words; lib/dedup.ts needs 30 - 8 + 1 = 23 consecutive shared 8-grams). The pre-filter
- *                        is lossless only for runs of 30 words or more, so pairs whose longest run is under
- *                        about 36 words are mostly not listed: narrated readings with runs of 22-24 words never
- *                        appear here (they cannot be confirmed or ruled out from this file).
+ *                        LIMITS: the pre-filter floor DUP_BORDERLINE_RUN_FLOOR (30 words; lib/dedup.ts needs
+ *                        30 - 8 + 1 = 23 consecutive shared 8-grams) keeps every pair whose longest run is 30
+ *                        words or more (difflib's longest block is the longest common substring), so no pair with
+ *                        a run of 30-49 is lost by it. Pairs with a longest run under 30 pass only by chance, so
+ *                        narrated readings (runs of 22-24 words) practically never appear here. And the group
+ *                        shows only the DUP_BORDERLINE_PER_GROUP (10) longest runs under 50, so pairs with runs
+ *                        of 30 or more can also be cut by that cap.
  *   run_at_or_above      coverage >= 0.27, longest run just at or over 50 (shortest first)
  * to scripts/retelling-study/out/dup_borderline_pairs.csv (gitignored). A pair appears once, in the first group
  * that takes it.

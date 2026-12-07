@@ -143,10 +143,10 @@ export function parseMarksFile(text: string, round: Round): { marks: ParsedMark[
     });
   });
   if (problems.length) throw new CliError(`cannot import:\n  ${problems.join('\n  ')}`);
-  // One answer per (marker, target) within a round: if the export holds several, the most recently recorded wins.
+  // One answer per (marker = role + uid, target) within a round: if the export holds several, the most recently recorded wins.
   const latest = new Map<string, ParsedMark>();
   for (const m of marks) {
-    const k = `${m.marker_uid}\u0000${m.target}`;
+    const k = `${markerKey(m.marker_role, m.marker_uid)}\u0000${m.target}`;
     const prev = latest.get(k);
     if (!prev || m.updated_at >= prev.updated_at) latest.set(k, m);
   }
@@ -156,25 +156,29 @@ export function parseMarksFile(text: string, round: Round): { marks: ParsedMark[
 
 export type MarkerRole = ParsedMark['marker_role'];
 
+/** Key of a marker in the code map: role and uid together (one uid under both roles is two markers). */
+export function markerKey(role: MarkerRole, uid: string): string { return `${role}\u0000${uid}`; }
+
 /**
  * Role codes for the markers, so that the platform user ids (u_...) are not stored. Per role, the distinct uids are
  * ordered by their first mark (presented_at, then updated_at, then uid). 'owner' with one uid is just 'owner';
  * second checkers are always numbered ('second_checker_1', ...); a role with two or more uids is numbered
- * ('owner_1', 'owner_2'). Returns uid -> code. Pure; independent of the order of `marks`.
+ * ('owner_1', 'owner_2'). Returns markerKey(role, uid) -> code, so one uid that appears under both roles keeps two
+ * distinct codes. Pure; independent of the order of `marks`.
  */
 export function markerCodes(marks: ReadonlyArray<Pick<ParsedMark, 'marker_uid' | 'marker_role' | 'presented_at' | 'updated_at'>>): Map<string, string> {
-  const first = new Map<string, { role: MarkerRole; at: string; upd: string }>();
+  const first = new Map<string, { role: MarkerRole; uid: string; at: string; upd: string }>();
   for (const m of marks) {
-    const k = `${m.marker_role}\u0000${m.marker_uid}`;
+    const k = markerKey(m.marker_role, m.marker_uid);
     const f = first.get(k);
-    if (!f || m.presented_at < f.at || (m.presented_at === f.at && m.updated_at < f.upd)) first.set(k, { role: m.marker_role, at: m.presented_at, upd: m.updated_at });
+    if (!f || m.presented_at < f.at || (m.presented_at === f.at && m.updated_at < f.upd)) first.set(k, { role: m.marker_role, uid: m.marker_uid, at: m.presented_at, upd: m.updated_at });
   }
   const out = new Map<string, string>();
   for (const role of ['owner', 'second_checker'] as const) {
     const uids = [...first.entries()].filter(([, v]) => v.role === role)
-      .map(([k, v]) => ({ uid: k.slice(role.length + 1), at: v.at, upd: v.upd }))
+      .map(([, v]) => ({ uid: v.uid, at: v.at, upd: v.upd }))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.upd < b.upd ? -1 : a.upd > b.upd ? 1 : a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0));
-    uids.forEach((u, i) => out.set(u.uid, role === 'owner' && uids.length === 1 ? 'owner' : `${role}_${i + 1}`));
+    uids.forEach((u, i) => out.set(markerKey(role, u.uid), role === 'owner' && uids.length === 1 ? 'owner' : `${role}_${i + 1}`));
   }
   return out;
 }
@@ -194,13 +198,22 @@ export function toRow(m: ParsedMark, markerId: string): MarkRow | null {
   };
 }
 
+/** Final check on the rows: none may contain a marker's platform user id anywhere (JSON of the whole row). Throws without naming the id. */
+export function assertNoMarkerUids(rows: readonly MarkRow[], marks: ReadonlyArray<Pick<ParsedMark, 'marker_uid'>>): void {
+  const json = JSON.stringify(rows);
+  const uids = new Set(marks.map((m) => m.marker_uid).filter((u) => u !== ''));
+  for (const uid of uids) {
+    if (json.includes(uid)) throw new CliError('refusing to import: a marker platform user id appears in a row to be stored (marker_id, fields or note); nothing was written');
+  }
+}
+
 export interface ImportPlan {
   rows: MarkRow[];
   skipped: ParsedMark[];
   superseded: number;
   /** targets marked in both rounds (round 2 must be inserted after round 1 so it is the latest) */
   inBothRounds: string[];
-  /** uid -> role code, numbered over ALL marks of the files given (before any role filter) */
+  /** markerKey(role, uid) -> role code, numbered over ALL marks of the files given (before any role filter) */
   codes: Map<string, string>;
   /** round-2 cannot_tell marks (skipped) whose pair the same marker answered in round 1: that round-1 row would stay the latest */
   staleRound1: ParsedMark[];
@@ -223,7 +236,7 @@ export function planImport(files: ReadonlyMap<Round, string>, opts: { rounds?: r
     parsedByRound.set(round, parsed.marks);
   }
   const codes = markerCodes([...parsedByRound.values()].flat());
-  const code = (m: ParsedMark) => codes.get(m.marker_uid)!;
+  const code = (m: ParsedMark) => codes.get(markerKey(m.marker_role, m.marker_uid))!;
   const keep = (m: ParsedMark) => opts.markerRole === undefined || m.marker_role === opts.markerRole;
   const rows: MarkRow[] = [];
   const skipped: ParsedMark[] = [];
@@ -236,6 +249,7 @@ export function planImport(files: ReadonlyMap<Round, string>, opts: { rounds?: r
       if (row) rows.push(row); else skipped.push(m);
     }
   }
+  assertNoMarkerUids(rows, [...parsedByRound.values()].flat());
   const both = [...(targets.get(1) ?? [])].filter((t) => targets.get(2)?.has(t)).sort();
   const round1Answered = new Set((parsedByRound.get(1) ?? []).filter((m) => keep(m) && (ALLOWED_ANSWERS as readonly string[]).includes(m.answer)).map((m) => `${code(m)}\u0000${m.target}`));
   const staleRound1 = skipped.filter((m) => m.round === 2 && round1Answered.has(`${code(m)}\u0000${m.target}`));
@@ -249,7 +263,7 @@ export interface Conflicts {
   different: Array<{ sample_id: string; target_id: string; have: string; want: string }>;
   /** rows that would be inserted: the plan minus the identical ones */
   toInsert: MarkRow[];
-  /** round-1 rows remain to be inserted while round-2 rows already exist */
+  /** round-1 rows remain to be inserted for a marker (marker_id) that already has round-2 rows */
   round2BeforeRound1: boolean;
 }
 
@@ -275,8 +289,10 @@ export async function findConflicts(db: Db, rows: readonly MarkRow[]): Promise<C
     else if (a.size === 1 && a.has(r.answer)) identical.push(r);
     else different.push({ sample_id: r.sample_id, target_id: r.target_id, have: [...a].sort().join('/'), want: r.answer });
   }
-  const importsRound1 = toInsert.some((r) => r.sample_id === ROUNDS[1].sampleId);
-  return { identical, different, toInsert, round2BeforeRound1: importsRound1 && have.some((h) => h.sample_id === ROUNDS[2].sampleId) };
+  // Per marker: round-1 rows of marker X are refused only when X already has round-2 rows (another marker's round 2 does not matter).
+  const round1Markers = new Set(toInsert.filter((r) => r.sample_id === ROUNDS[1].sampleId).map((r) => r.marker_id));
+  const round2Markers = new Set(have.filter((h) => h.sample_id === ROUNDS[2].sampleId).map((h) => h.marker_id));
+  return { identical, different, toInsert, round2BeforeRound1: [...round1Markers].some((m) => round2Markers.has(m)) };
 }
 
 export interface Deps { db?: Db; log?: (line: string) => void; env?: Env; dir?: string }
@@ -343,7 +359,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     refuse = true;
   }
   if (c.round2BeforeRound1) {
-    const msg = 'round-2 marks already exist, so inserting round 1 now would make round 1 the latest row for pairs marked in both rounds';
+    const msg = 'round-2 marks of the same marker already exist, so inserting round 1 now would make round 1 the latest row for pairs marked in both rounds';
     if (write) throw new CliError(`refusing to import: ${msg}`);
     log(`CONFLICT: ${msg}. --write would refuse.`);
     refuse = true;
