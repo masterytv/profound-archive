@@ -95,7 +95,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     const ra = meta.get(p.a)!, rb = meta.get(p.b)!;
     return { ...p, upload_a: ra.upload_date, upload_b: rb.upload_date, words_a: ra.word_count, words_b: rb.word_count };
   });
-  const highOut = writeOut('dup_high_containment_pairs.csv', highContainmentCsv(high), deps.outDir ?? OUT_DIR);
+  const highOut = writeOut('dup_borderline_high_containment_pairs.csv', highContainmentCsv(high), deps.outDir ?? OUT_DIR);
   log(`${high.length} same-person pairs have Jaccard < ${DUP_JACCARD_THRESHOLD} but containment >= 0.5 (kept by the frozen rule); listed in ${highOut.file}`);
   const { below, atOrAbove } = pickBorderline(all);
   if (below.length < DUP_BORDERLINE_PER_SIDE || atOrAbove.length < DUP_BORDERLINE_PER_SIDE) log(`WARNING: only ${below.length} pairs below and ${atOrAbove.length} at or above the threshold exist`);
