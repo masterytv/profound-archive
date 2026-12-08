@@ -116,6 +116,23 @@ describe('schemas', () => {
     expect(validateSchema(schema, { ...ok[name], surprise: 1 }).length).toBeGreaterThan(0);
     expect(validateSchema(schema, 'text')).not.toEqual([]);
   });
+  it('no schema puts an enum beside a type list (the API rejects it: 400 "Enum value does not match declared type", 2026-12-08)', () => {
+    const offenders: string[] = [];
+    const walk = (n: unknown, at: string): void => {
+      if (Array.isArray(n)) { n.forEach((v, i) => walk(v, `${at}/${i}`)); return; }
+      if (n === null || typeof n !== 'object') return;
+      const o = n as Record<string, unknown>;
+      if (Array.isArray(o.enum) && Array.isArray(o.type)) offenders.push(at);
+      for (const [k, v] of Object.entries(o)) walk(v, `${at}/${k}`);
+    };
+    for (const name of ['segment', 'extract', 'align'] as const) walk(loadStagePrompt(name).schema, name);
+    expect(offenders).toEqual([]);
+    const sub = { similar_subtype: null };
+    const item = (loadStagePrompt('align').schema as any).properties.alignments.items.properties.similar_subtype;
+    expect(validateSchema(item, sub.similar_subtype)).toEqual([]);
+    expect(validateSchema(item, 'MORE_SPECIFIC')).toEqual([]);
+    expect(validateSchema(item, 'BIGGER')).not.toEqual([]);
+  });
   it('enums match the protocol codes', () => {
     const seg = JSON.stringify(loadStagePrompt('segment').schema);
     for (const c of ['NDE', 'BACKSTORY', 'AFTER', 'OTHER', 'EXPERIENCER', 'INTERVIEWER']) expect(seg).toContain(`"${c}"`);

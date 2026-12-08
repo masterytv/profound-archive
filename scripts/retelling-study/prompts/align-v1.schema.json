@@ -51,10 +51,6 @@
             ]
           },
           "similar_subtype": {
-            "type": [
-              "string",
-              "null"
-            ],
             "enum": [
               "MORE_SPECIFIC",
               "LESS_SPECIFIC",
