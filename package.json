@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "test:book-tally": "vitest run --config scripts/book-tally/vitest.config.ts",
     "test:retelling-study": "vitest run --config scripts/retelling-study/vitest.config.ts",
+    "typecheck:retelling-study": "tsc --noEmit -p scripts/retelling-study/tsconfig.json",
     "warm": "ts-node --project scripts/tsconfig.json scripts/warm-questions.ts",
     "warm:prod": "ts-node --project scripts/tsconfig.json scripts/warm-questions.ts --url=https://projectprofound.org"
   },

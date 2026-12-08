@@ -146,6 +146,8 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), pollMs: pollSeconds * 1000,
   };
   log(`${hooks.stage} ${action} (${mode}), run ${runId}`);
+  // a run under a non-default id must be named again on every later command (submit, resume): the hints below say so
+  const idFlag = ((!recall && runId !== defaultRunId(hooks.stage, mode)) || (recall && runId !== `rt-s4-recall-${STUDY_DATE_TAG}`)) ? ` --run-id ${runId}` : '';
 
   if (v['repair-truncated'] === true) {
     if (hooks.stage !== 'S2') throw new CliError('--repair-truncated belongs to the S2 script (s2/segment.ts) and is a one-time repair of the S2 pilot');
@@ -190,7 +192,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
       script: hooks.script, gitSha: gitSha(),
     });
     log(res === 'inserted' ? `recorded rt_runs ${runId} (status 'estimated')` : `rt_runs ${runId} already records exactly these requests and this cap; nothing written`);
-    log(`To submit: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${budgetUsd}${planned.def.runId !== defaultRunId(hooks.stage, mode) ? ` --run-id ${runId}` : ''}`);
+    log(`To submit: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${budgetUsd}${recall ? ' --recall-check' : ''}${idFlag}`);
     return;
   }
 
@@ -214,7 +216,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   }
   if (action === 'submit') {
     const r = await submitRun(ctx, def, run, { budgetUsd, adoptBatch: str(v['adopt-batch']) });
-    log(`submitted ${r.requests} requests (${r.retries} retries) in ${r.batches} batch(es). Collect with: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --resume`);
+    log(`submitted ${r.requests} requests (${r.retries} retries) in ${r.batches} batch(es). Collect with: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode}${recall ? ' --recall-check' : ''} --resume${idFlag}`);
     return;
   }
   // resume
@@ -224,7 +226,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
   if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
   if (res.allowanceExhausted.length > 0) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (error retry_allowance_exhausted): they are excluded and counted in the flow. If many are excluded, STOP and report to the owner before anything else`);
-  if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap; there is no flag to go beyond it)`);
+  if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd}${recall ? ' --recall-check' : ''}${idFlag} (retries stay within the cap; there is no flag to go beyond it)`);
 }
 
 /** `--repair-truncated`: estimate or submit the one-time repair of a run's truncated requests (lib/engine.ts estimateRepair / submitRepair). */

@@ -1,7 +1,7 @@
 /**
  * S3 stage definition: plan (the usable tellings of S2), request building, response storage, SET_PIECE by code.
  */
-import { OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, STAGE_SETTINGS, type OutputModel, type StudyMode } from '../lib/config';
+import { OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, STAGE_SETTINGS, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
 import { assertReuseCompatible, groupByRun, ownVideos, s2Reuse, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, readPilotShaRecord, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, fetchRun, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -44,17 +44,128 @@ export async function readS2SegmentsFor(db: Db, src: { s2_run_id: string; reuse?
   return out;
 }
 
-/** Valid, verified segments of the final attempt, with span offsets, in seq order. */
-export function segInfos(rows: ReadonlyArray<StoredSegment>): SegInfo[] {
-  if (rows.length === 0) return [];
+/**
+ * S2 error strings that concern ONLY the end quote (s2/logic.ts parseSegmentation: `end_quote_${reason}` with reason empty / too_short /
+ * not_found, and `end_quote_before_start`). S2 assigns these BEFORE `start_quote_out_of_order`, so such a row can still carry a start offset
+ * that S2 found only by its anywhere-in-the-transcript fallback (before its cursor). A row with one of these errors therefore starts a span
+ * only when its start offset is at or after the S2 cursor (see segInfos); the error string alone does not prove the start was in order.
+ */
+export const END_QUOTE_ONLY_ERRORS: ReadonlySet<string> = new Set(['end_quote_empty', 'end_quote_too_short', 'end_quote_not_found', 'end_quote_before_start']);
+
+/** What the tiled rule did with the rows of one telling (counts of cases; for measuring on real data and for tests). */
+export interface TiledStats {
+  /** Spans produced. */
+  spans: number;
+  /** End-error rows left out because their start offset lies before the S2 cursor (S2's out-of-order fallback found it). */
+  behindCursor: number;
+  /** End-error rows left out because their start is not after the previous kept start (a repeated phrase matched earlier). */
+  notAfterPrevious: number;
+  /** End-error rows dropped because a LATER valid row starts at or before them (the valid row passed every S2 check and wins). */
+  collisionDropped: number;
+  /** Speaker-change rule: spans cut at their own verified end quote. */
+  cutAtVerifiedEnd: number;
+  /** Speaker-change rule: spans whose end quote is unverified, cut at the start of the first other-speaker row that starts no span. */
+  cutAtRowStart: number;
+  /** Speaker-change rule: spans that should have been cut but kept the tiled boundary (end unverified and no usable offset). */
+  keptTiledBoundary: number;
+}
+
+const hasStart = (r: StoredSegment): boolean => !!r.speaker && !!r.segment_type && r.start_norm_offset !== null;
+const isCompleteValid = (r: StoredSegment): boolean => r.valid && hasStart(r) && r.end_norm_offset !== null && r.end_quote !== null;
+
+/**
+ * The tiled rule (see segInfos). Pure; also returns what it did.
+ *
+ * 1. Replay S2's cursor (s2/logic.ts parseSegmentation). S2 walks the segments in order with `cursor = 0`; a start quote is searched at or
+ *    after the cursor, and ONLY a row with valid = true (every check passed) moves the cursor, to the end of its end quote
+ *    (`quoteEnd(ev)` = `segmentSpanEnd`). A start found only before the cursor is the out-of-order fallback: S2 then stores the offset anyway
+ *    but with an error, and `end_quote_*` is assigned before `start_quote_out_of_order`, so an end-error row may hide an out-of-order start.
+ *    Conversely a start found at or after the cursor is in order. So: a valid row starts a span; an end-error row starts a span only when
+ *    its start offset >= the cursor at its seq.
+ * 2. Collision: an end-error row does not move the cursor, so a LATER valid row N can start at or before it (N's phrase occurs between the
+ *    cursor and the end-error row's start). The valid row passed every S2 check, so N wins and the end-error rows at or after N's start are dropped.
+ *    Among end-error rows with no valid row involved, a row whose start is not after the previous kept start is dropped.
+ * 3. Span i = [start_i, start_{i+1}); the last ends at `normalizedLength`.
+ * 4. Speaker change: a row that starts no span but has a speaker different from the preceding kept span's speaker (non-null speaker, seq
+ *    after that span and before the next kept span) means the tiled boundary would put the other speaker's words inside this span. Then the
+ *    span ends at its own verified end (segmentSpanEnd of its end quote, never beyond the tiled boundary) and the text from there to the
+ *    next kept start is in no span. If the span's end quote is unverified it ends at the start offset of the first such row, when that offset is
+ *    known and lies inside (span start, tiled boundary]; otherwise it keeps the tiled boundary.
+ */
+export function tiledSpans(rows: ReadonlyArray<StoredSegment>, normalizedLength: number): { spans: SegInfo[]; stats: TiledStats } {
+  const stats: TiledStats = { spans: 0, behindCursor: 0, notAfterPrevious: 0, collisionDropped: 0, cutAtVerifiedEnd: 0, cutAtRowStart: 0, keptTiledBoundary: 0 };
+  if (rows.length === 0) return { spans: [], stats };
   const attempt = Math.max(...rows.map((r) => r.attempt));
-  return rows
-    .filter((r) => r.attempt === attempt && r.valid && r.speaker && r.segment_type && r.start_norm_offset !== null && r.end_norm_offset !== null && r.end_quote !== null)
-    .map((r) => ({
-      id: r.id, seq: r.seq, speaker: r.speaker!, segment_type: r.segment_type!, event_id: r.event_id,
-      start: r.start_norm_offset!, endExcl: segmentSpanEnd(r.end_quote!, r.end_norm_offset!), start_quote: r.start_quote ?? '',
-    }))
-    .sort((a, b) => a.seq - b.seq);
+  const cur = rows.filter((r) => r.attempt === attempt).sort((a, b) => a.seq - b.seq);
+  const kept: StoredSegment[] = [];
+  let cursor = 0;
+  for (const r of cur) {
+    if (isCompleteValid(r)) {
+      const n = r.start_norm_offset!;
+      while (kept.length > 0 && !kept[kept.length - 1].valid && kept[kept.length - 1].start_norm_offset! >= n) { kept.pop(); stats.collisionDropped++; }
+      if (kept.length > 0 && kept[kept.length - 1].start_norm_offset! >= n) { stats.notAfterPrevious++; continue; }       // cannot happen with S2 output (n >= cursor > earlier valid starts); defensive
+      kept.push(r);
+      cursor = segmentSpanEnd(r.end_quote!, r.end_norm_offset!);
+    } else if (hasStart(r) && r.error !== null && END_QUOTE_ONLY_ERRORS.has(r.error)) {
+      const n = r.start_norm_offset!;
+      if (n < cursor) { stats.behindCursor++; continue; }
+      if (kept.length > 0 && n <= kept[kept.length - 1].start_norm_offset!) { stats.notAfterPrevious++; continue; }
+      kept.push(r);
+    }
+  }
+  const keptIds = new Set(kept.map((r) => r.id));
+  const spans = kept.map((r, i): SegInfo => {
+    const start = r.start_norm_offset!;
+    const next = i + 1 < kept.length ? kept[i + 1] : null;
+    const tiledEnd = next ? next.start_norm_offset! : normalizedLength;
+    if (tiledEnd < start) throw new Error(`segment ${r.id} starts at ${start} after the end of the normalised transcript (${normalizedLength}); the transcript differs from the one S2 read`);
+    let end = tiledEnd;
+    const others = cur.filter((o) => o.speaker !== null && !keptIds.has(o.id) && o.seq > r.seq && (next === null || o.seq < next.seq) && o.speaker !== r.speaker);
+    if (others.length > 0) {
+      if (r.valid) { end = Math.min(segmentSpanEnd(r.end_quote!, r.end_norm_offset!), tiledEnd); stats.cutAtVerifiedEnd++; }
+      else {
+        const at = others.find((o) => o.start_norm_offset !== null && o.start_norm_offset > start && o.start_norm_offset <= tiledEnd);
+        if (at) { end = at.start_norm_offset!; stats.cutAtRowStart++; } else stats.keptTiledBoundary++;
+      }
+    }
+    return { id: r.id, seq: r.seq, speaker: r.speaker!, segment_type: r.segment_type!, event_id: r.event_id, start, endExcl: end, start_quote: r.start_quote ?? '' };
+  });
+  stats.spans = spans.length;
+  return { spans, stats };
+}
+
+/**
+ * S2 segment rows of one video as text spans, in seq order, under the span rule the run recorded (lib/config.ts SPAN_RULES).
+ * Only the rows of the final (highest) attempt are used. `normalizedLength` is the length of the NORMALISED transcript
+ * (prepareTranscript(text).normalized.length), the offsets' coordinate system; the tiled rule needs it for the last span (legacy ignores it).
+ *
+ *  'valid-quotes-v1' (legacy): rows with valid = true; span = [start, end of the end quote).
+ *  'tiled-v1': span = [start, start of the next span) for rows that start a span (valid rows, and end-quote-error rows whose start is in
+ *     order); rows that start no span join the preceding span, except that an other-speaker row ends the preceding span at its own verified
+ *     end. Full definition at tiledSpans.
+ */
+export function segInfos(rows: ReadonlyArray<StoredSegment>, rule: SpanRule, normalizedLength?: number): SegInfo[] {
+  if (rows.length === 0) return [];
+  if (rule === SPAN_RULE_LEGACY) {
+    const attempt = Math.max(...rows.map((r) => r.attempt));
+    return rows
+      .filter((r) => r.attempt === attempt && r.valid && r.speaker && r.segment_type && r.start_norm_offset !== null && r.end_norm_offset !== null && r.end_quote !== null)
+      .map((r) => ({
+        id: r.id, seq: r.seq, speaker: r.speaker!, segment_type: r.segment_type!, event_id: r.event_id,
+        start: r.start_norm_offset!, endExcl: segmentSpanEnd(r.end_quote!, r.end_norm_offset!), start_quote: r.start_quote ?? '',
+      }))
+      .sort((a, b) => a.seq - b.seq);
+  }
+  if (rule !== SPAN_RULE_TILED) throw new Error(`unknown span rule "${String(rule)}"`);
+  if (normalizedLength === undefined || !Number.isInteger(normalizedLength) || normalizedLength < 0) {
+    throw new Error(`span rule ${SPAN_RULE_TILED} needs the length of the normalised transcript (for the last span)`);
+  }
+  return tiledSpans(rows, normalizedLength).spans;
+}
+
+/** segInfos for a telling's text: the normalised length is computed only for the rule that needs it. */
+export function spansOfTelling(rows: ReadonlyArray<StoredSegment>, rule: SpanRule, text: string): SegInfo[] {
+  return segInfos(rows, rule, rule === SPAN_RULE_TILED ? prepareTranscript(text).normalized.length : undefined);
 }
 
 export function segmentListing(segs: ReadonlyArray<SegInfo>): string {
@@ -72,6 +183,8 @@ export interface S3StageInput {
   effort: (typeof STAGE_SETTINGS)['S3']['effort'];
   /** Output model the requests are sized with; a new plan records it in params.output_model, a stored run is rebuilt with it. */
   outputModel?: OutputModel;
+  /** Span rule the segments are turned into spans with; a new plan records it in params.span_rule, a stored run is rebuilt with it. */
+  spanRule: SpanRule;
   maxTokens: number;
   prompt: StagePrompt;
   snapshotRunId: string;
@@ -101,7 +214,7 @@ export function makeS3Stage(i: S3StageInput): StageDef {
         for (const key of page) {
           const text = got.get(key);
           if (text === undefined) throw new Error(`transcript not returned for ${key}`);
-          const segs = segInfos(segsByVideo.get(key) ?? []);
+          const segs = spansOfTelling(segsByVideo.get(key) ?? [], i.spanRule, text);
           if (segs.length === 0) throw new Error(`no valid S2 segments for ${key} in run ${i.plan.s2_run_id}`);
           const comparedChars = segs.filter((s) => s.segment_type === 'NDE' || s.segment_type === 'BACKSTORY').reduce((n, s) => n + (s.endExcl - s.start), 0);
           const units = Math.ceil(comparedChars / 6 / a.wordsPerUnit);
@@ -128,9 +241,10 @@ export function makeS3Stage(i: S3StageInput): StageDef {
         let text: string | undefined;
         for await (const ts of fetchVerifiedTranscripts(i.db, [row], { pageSize: 1 })) for (const t of ts) text = t.text;
         if (text === undefined) throw new Error(`transcript not returned for ${input.key}`);
-        const segs = segInfos((await readS2SegmentsFor(i.db, i.plan, [input.key])).get(input.key) ?? []);
+        const nt = prepareTranscript(text);
+        const segs = segInfos((await readS2SegmentsFor(i.db, i.plan, [input.key])).get(input.key) ?? [], i.spanRule, nt.normalized.length);
         const body = input.message.content?.find((b) => b.type === 'text')?.text ?? '';
-        parse = parseExtraction(body, input.message.stop_reason, prepareTranscript(text), segs, i.prompt.schema);
+        parse = parseExtraction(body, input.message.stop_reason, nt, segs, i.prompt.schema);
       }
       const rows = detailRows(c, parse);
       await rtInsert(i.db, 'rt_details', rows, { validateRefs: false, chunkSize: 100_000 });
@@ -148,10 +262,13 @@ export function makeS3Stage(i: S3StageInput): StageDef {
         const texts = new Map<string, string>();
         for (const page of chunk(p.videos, 20)) for await (const ts of fetchVerifiedTranscripts(i.db, page.map(rowOf), { pageSize: 20 })) for (const t of ts) texts.set(t.videoId, t.text);
         const segsBy = await readS2SegmentsFor(i.db, i.plan, p.videos);
-        const tellings: SetPieceTelling[] = p.videos.map((v) => ({
-          video_id: v, nt: prepareTranscript(texts.get(v) ?? ''),
-          experiencerSpans: segInfos(segsBy.get(v) ?? []).filter((s) => s.speaker === 'EXPERIENCER').map((s) => ({ id: s.id, start: s.start, endExcl: s.endExcl })),
-        }));
+        const tellings: SetPieceTelling[] = p.videos.map((v) => {
+          const nt = prepareTranscript(texts.get(v) ?? '');
+          return {
+            video_id: v, nt,
+            experiencerSpans: segInfos(segsBy.get(v) ?? [], i.spanRule, nt.normalized.length).filter((s) => s.speaker === 'EXPERIENCER').map((s) => ({ id: s.id, start: s.start, endExcl: s.endExcl })),
+          };
+        });
         const rows = setPieceDetailRows({ run_id: i.runId, snapshot_run_id: i.snapshotRunId }, setPieceRows(tellings));
         if (rows.length) { await rtInsert(i.db, 'rt_details', rows, { validateRefs: false, chunkSize: 100_000 }); people++; rowsOut += rows.length; }
       }
@@ -166,6 +283,8 @@ export interface PlanS3Options {
   runId?: string;
   s2RunId?: string;
   maxTokens?: number;
+  /** Span rule of the new run (default SPAN_RULE_DEFAULT = tiled-v1); recorded in params.span_rule. */
+  spanRule?: SpanRule;
   /** Committed pilot record; when given (the CLI always gives it) the S2 run must have used exactly that sample. */
   pilotShaFile?: string;
   /** Long run: the completed full-mode S3 run whose rows are reused (default rt-s3-full-20261207). */
@@ -196,6 +315,8 @@ export async function requireUpstream(ctx: EngineCtx, id: string, stage: 'S2' | 
 
 export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planned> {
   const runId = o.runId ?? defaultRunId('S3', o.mode);
+  const spanRule = o.spanRule ?? SPAN_RULE_DEFAULT;
+  spanRuleOfRun({ span_rule: spanRule });                       // refuses an unknown value
   const s2 = await requireUpstream(ctx, o.s2RunId ?? defaultRunId('S2', o.mode), 'S2', o.mode);
   if (o.mode === 'pilot') {
     if (!o.pilotShaFile) throw new Error('pilot mode needs the committed pilot-sample.sha256 record (pilotShaFile); the S2 run must descend from exactly that sample');
@@ -221,6 +342,9 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
     if (fullPlan.s2_run_id !== s2Plan.reuse.s2_run_id) throw new Error(`full S3 run ${full.id} read S2 run ${fullPlan.s2_run_id}, not ${s2Plan.reuse.s2_run_id} that the long-run S2 reuses`);
     if (String(full.params.snapshot_run_id) !== snapshotRunId) throw new Error(`full S3 run ${full.id} used snapshot ${String(full.params.snapshot_run_id)}, not ${snapshotRunId}`);
     assertReuseCompatible(full, prompt, model);
+    // The reused details were checked against the spans of the FULL run's rule; mixing rules inside one run would make its quotes incomparable.
+    const fullRule = spanRuleOfRun(full.params);
+    if (fullRule !== spanRule) throw new Error(`long-run reuse refused: full run ${full.id} used span rule ${fullRule}, the long run would use ${spanRule}; reuse needs the identical span rule`);
     // Reuse only what the full S3 run actually extracted (its plan, after its own exclusions and person drops). A telling it did
     // not extract (for example its person had too few usable tellings there) is extracted again by this run.
     const kept = new Set(ex.people.flatMap((p) => p.videos));
@@ -234,11 +358,12 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   const plan: S3Plan = { s2_run_id: s2.id, people: ex.people, ...(reuse ? { reuse } : {}) };
   const rows = await readSnapshot(ctx.db, snapshotRunId);
   const outputModel = { ...OUTPUT_ASSUMPTION.S3 };
-  const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel });
+  const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel, spanRule });
   const params = stageParams({
     stage: 'S3', mode: o.mode, prompt, maxTokens, effort, snapshotRunId, s1RunId: String(s2.params.s1_run_id), plan,
     extra: {
       output_model: recordedOutputModel(outputModel, S3_OUTPUT_MODEL_ID),
+      span_rule: spanRule,
       upstream_run_id: s2.id, upstream_plan_sha256: s2.params.plan_sha256,
       ...(s2.params.pilot_sample_sha256 ? { pilot_sample_sha256: s2.params.pilot_sample_sha256 } : {}),
       exclusions: {
@@ -264,5 +389,6 @@ export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> 
     db: ctx.db, runId: run.id, model: run.model, effort: run.effort as 'medium', maxTokens: Number(run.params.max_tokens), prompt,
     snapshotRunId, snapshotRows: rows, plan: run.params.plan as S3Plan,
     outputModel: outputModelOfRun(run.params, S3_LEGACY_OUTPUT_MODEL),
+    spanRule: spanRuleOfRun(run.params),                 // none recorded = the legacy rule (rt-s3-pilot-20261207)
   });
 }

@@ -541,3 +541,68 @@ After the S3 pilot (answers averaged 11,100 output tokens, 95th percentile 22,90
 64,000 (`STAGE_SETTINGS.S4.maxTokens`) before any S4 run was recorded. The primary S4 run and the recall check record their output model in
 `params.output_model` (id `s4-rows-v1`), and `s4FromRun` rebuilds a stored run with it (none recorded = `S4_LEGACY_OUTPUT_MODEL`). S4 keeps
 its content retry (a same-event answer whose evidence quote is not verified), so its estimate still prices the retry allowance at the cap.
+
+### S2 spans: tiled rule (owner decision 2026-12-08)
+
+**Why.** S2 segments are meant to tile the transcript (the segment-v1 prompt says: cover it from beginning to end with consecutive segments,
+without overlap), but the old rule turned only fully valid rows into spans, each from its start quote to the end of its END quote. In the S2
+pilot about 595 of 6,400 final-attempt rows are invalid (mostly `end_quote_too_short`) and small gaps remain between an end quote and the next
+start quote: valid spans covered a mean of 84.2% of each telling's transcript (median 91.3%, lowest 2.9%); pooled over all 98 tellings, 21.1% of
+transcript characters lay in no span. S3 then rejected details as `quote_outside_segment` / `quote_not_in_experiencer_segment`, and S4 rejected
+same-event evidence quotes that are the experiencer's own words in uncovered text.
+
+**The rule, `tiled-v1`** (`tiledSpans` / `segInfos` in `s3/stage.ts`; the final attempt's rows of one video, in seq order; needs the length of the
+normalised transcript for the last span):
+
+1. **Which rows start a span.** A row with `valid = true` (a valid row), and a row whose error is only an END-quote problem
+   (`END_QUOTE_ONLY_ERRORS`: `end_quote_empty`, `end_quote_too_short`, `end_quote_not_found`, `end_quote_before_start`) and that has a speaker,
+   a segment_type and a start offset **at or after S2's cursor**. The cursor is replayed exactly as `parseSegmentation` keeps it: it starts at 0
+   and moves only on a valid row, to the end of its end quote. S2 assigns `end_quote_*` before `start_quote_out_of_order`, so an end-error row can
+   carry a start offset that S2 found only through its out-of-order fallback (before the cursor); such a row starts no span (`behindCursor`).
+2. **Rows that start no span.** A row with a start-quote problem (`start_quote_not_found`, `start_quote_too_short`, `start_quote_out_of_order`),
+   `bad_event_id` or any other error, or an end-error row left out by item 1 or 4: its text stays in the preceding span, except by item 5.
+   Text before the first span start belongs to no span.
+3. **Spans.** Span *i* = `[start_i, start_{i+1})`; the last ends at the end of the normalised transcript. The end quote is **not** the boundary: it
+   stays in `rt_segments` as a recorded check. A span keeps its row's id, seq, speaker, segment_type, event_id and start quote, so S3's detail
+   checks, the NDE/BACKSTORY size used for the output estimate, the SET_PIECE experiencer spans and S4's experiencer spans work unchanged.
+4. **Collisions.** An end-error row does not move the cursor, so a later valid row N can start at or before it. N passed every S2 check and wins:
+   the end-error rows at or after N's start are dropped (`collisionDropped`). Between end-error rows alone, a row whose start is not after the
+   previous kept start is dropped (`notAfterPrevious`). This is possible in real S2 output, and a test pins it.
+5. **Speaker change.** If a row that starts no span has a speaker (not null) different from the preceding kept span's speaker, the span would
+   contain another speaker's words. It then ends at its own verified end (`segmentSpanEnd` of its end quote, never beyond the tiled boundary;
+   `cutAtVerifiedEnd`) and the text from there to the next span start is in no span. If the span's end quote is unverified (an end-error row), it ends
+   at the start offset of the first such other-speaker row when that offset is known and lies inside (span start, tiled boundary]
+   (`cutAtRowStart`); otherwise it keeps the tiled boundary (`keptTiledBoundary`). `tiledSpans` returns these counts so they can be measured on real data.
+6. Narrated readings and truncated or segmentation-failed tellings are excluded exactly as before (`classifyTelling` is untouched).
+
+Measured on the 98 S4-pilot tellings (`s3/span-coverage.ts`, read-only; S2 run `rt-s2-pilot-20261207`): covered share of each transcript
+under `valid-quotes-v1` mean 84.2%, median 91.3%, lowest 2.9%, pooled 21.1% of characters in no span; under `tiled-v1` mean 99.1%, median 100.0%,
+lowest 48.5%, pooled 1.0% in no span. Branch counts under `tiled-v1`: 5,926 spans; the speaker-change rule cut 31 spans at their own verified end
+(`cutAtVerifiedEnd`) and 0 at a row start (`cutAtRowStart`); in 10 cases the span's own end quote was unverified and the other-speaker row had no
+start offset, so the span kept the tiled boundary (`keptTiledBoundary`) and that other speaker's text stays inside it; 2 end-error rows were
+behind the cursor and 2 were dropped in a collision with a valid row.
+
+**Reproducibility.** The rule is recorded per run in `rt_runs.params.span_rule`, like `params.output_model`. Every new S3 plan, S4 plan and
+S4 recall plan records its rule. S3 records `tiled-v1` by default. S4 does not choose its own: it takes the rule of its upstream S3 run (the
+recall check, of its primary S4 run) and throws if a rule passed explicitly differs. `s3FromRun` / `s4FromRun` rebuild a stored run with
+`spanRuleOfRun(run.params)` (`lib/config.ts`): a run that records none is the legacy rule `valid-quotes-v1` (rt-s3-pilot-20261207,
+rt-s4-pilot-20261207 and anything else planned before this change), an unknown value throws. The plan, its hash and the S2 rows are unchanged, so
+those runs still rebuild identically. A long-run S3 plan refuses to reuse a full S3 run recorded under another span rule. Because a non-default S4
+`--run-id` without `--upstream-run` would read the default (old, legacy) S3 run, S4 and the recall check refuse that combination.
+
+**Re-running the pilot on the tiled rule.** No S2 re-run (the start quotes are already stored). The old S3 and S4 pilot runs stay
+(append-only). The new runs use new run ids; the study-wide budget gate (`committedSpendUsd`) sums every other `rt_runs` row, so the old runs'
+spend still counts against the $100. S3 reads the same completed S2 pilot run (the repaired answers are rows of that run id), so its pilot
+sample sha check is the same; S4 inherits the sha from the new S3 run. A non-default run id has to be repeated on every later command
+(the printed `To submit` and `Collect with` lines now include `--run-id`).
+
+```bash
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
+# S3 pilot on the tiled rule (reads S2 run rt-s2-pilot-20261207, the default upstream of the pilot)
+$R/s3/extract.ts --pilot --run-id rt-s3-pilot-20261207-t --estimate --dry-run --budget-usd <CAP>     # offline check: no API call, no DB write
+$R/s3/extract.ts --pilot --run-id rt-s3-pilot-20261207-t --estimate --budget-usd <CAP>               # counts tokens (free endpoint), records the estimate
+# after that run is submitted and completed: S4 pilot reading it
+$R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-t --upstream-run rt-s3-pilot-20261207-t --estimate --budget-usd <CAP>
+# optional recall check of the new S4 run (its own run id)
+$R/s4/align.ts --pilot --recall-check --run-id rt-s4-recall-20261207-t --upstream-run rt-s4-pilot-20261207-t --estimate --budget-usd <CAP>
+```

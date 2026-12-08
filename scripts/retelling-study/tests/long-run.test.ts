@@ -33,7 +33,7 @@ const text = (v: string) => `Hello my name is somebody and this is telling ${v} 
 const VIDEOS = ['a1', 'a2', 'a3', 'a4', 'a5'];
 const person = (videos: string[]) => ({ person_code: 'P0001', group: '6+' as const, videos });
 
-function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3PromptSha?: string } = {}) {
+function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3PromptSha?: string; fullSpanRule?: string | null } = {}) {
   const snap: SnapshotRow[] = VIDEOS.map((video_id) => ({
     video_id, person_key: `profile:${video_id}`, person_code: 'P0001', transcript_column: 'subtitles_punctuated', transcript_sha256: sha256Hex(text(video_id)), word_count: wordCount(text(video_id)),
     upload_date: `2020-01-0${VIDEOS.indexOf(video_id) + 1}T00:00:00Z`, created_at_source: '2020-01-01T00:00:00Z', title: null, channel_name: null, description: null, cutoff_ts: '2026-12-07T00:00:00Z',
@@ -60,6 +60,7 @@ function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3Pr
       run('rt-s3-full-20261207', 'S3', {
         ...stageParams({ stage: 'S3', mode: 'full', prompt: s3p, maxTokens: 24000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: fullS3Plan }),
         ...(opts.fullS3PromptSha ? { prompt: { name: 'extract', version: 'v1', sha256: opts.fullS3PromptSha } } : {}),
+        ...(opts.fullSpanRule === null ? {} : { span_rule: opts.fullSpanRule ?? 'tiled-v1' }),       // a full run planned under the default span rule (the long run reuses its rows only under the same rule)
       }, opts.fullS3Model ?? MODEL),
     ],
     rt_snapshot: snap.map((r) => ({ run_id: SNAP, ...r })),
@@ -92,6 +93,16 @@ describe('S2: long-run reuse needs the identical prompt sha256 and model id', ()
   });
 });
 
+describe('long-run S3 reuse needs the identical span rule', () => {
+  it('refuses a full S3 run recorded without a span rule (legacy) or with another one; accepts the same rule', async () => {
+    await expect(planS3(fixture({ fullSpanRule: null }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/long-run reuse refused: full run rt-s3-full-20261207 used span rule valid-quotes-v1, the long run would use tiled-v1/);
+    await expect(planS3(fixture({ fullSpanRule: 'tiled-v1' }).ctx, { mode: 'long_run', env: ENV, spanRule: 'valid-quotes-v1' })).rejects.toThrow(/used span rule tiled-v1, the long run would use valid-quotes-v1/);
+    const legacy = await planS3(fixture({ fullSpanRule: null }).ctx, { mode: 'long_run', env: ENV, spanRule: 'valid-quotes-v1' });
+    expect(legacy.params.span_rule).toBe('valid-quotes-v1');
+    await expect(planS3(fixture({ fullSpanRule: 'bogus' }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/span_rule is unknown/);
+  });
+});
+
 describe('S1: long-run S3 reuses only the tellings the full S3 run actually extracted', () => {
   it('a telling the full S2 run coded but the full S3 plan does not hold is extracted again (its segments are still read from the full S2 run)', async () => {
     const { ctx, f } = fixture({ fullS3Videos: ['a1', 'a2'] });           // the full S3 run extracted a1 and a2 only
@@ -101,6 +112,7 @@ describe('S1: long-run S3 reuses only the tellings the full S3 run actually extr
     expect(p.def.keys).toEqual(['a3', 'a4', 'a5']);                          // a3, a4 are extracted by the long run too
     // S3 records the output model its requests were sized with (owner decision 2026-12-08)
     expect(p.params.output_model).toEqual({ id: 's3-length-v1', ...OUTPUT_ASSUMPTION.S3 });
+    expect(p.params.span_rule).toBe('tiled-v1');
     // building the requests of a3 / a4 must find their S2 segments in the FULL S2 run, a5's in the long S2 run
     const built: string[] = [];
     for await (const r of p.def.build()) built.push(r.key);

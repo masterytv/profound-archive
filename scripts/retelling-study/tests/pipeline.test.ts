@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
 import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_SEED, STAGE_SETTINGS } from '../lib/config';
+import { committedSpendUsd, runCommitmentUsd } from '../lib/estimate';
 import { collectRun, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx } from '../lib/engine';
 import { sha256Hex, wordCount } from '../lib/hash';
 import { loadStagePrompt } from '../lib/rt-prompts';
@@ -137,6 +138,7 @@ describe('S2 -> S3 -> S4', () => {
     expect((p3.params.exclusions as Record<string, any>).dropped_people).toEqual(['P0002']);
     expect(p3.notes).toContain('  excluded, narrated reading: 2');
     expect(p3.def.keys).toEqual(['a1', 'a2', 'c1', 'c2', 'c3']);
+    expect(p3.params.span_rule).toBe('tiled-v1');                              // owner decision 2026-12-08: new plans record the tiled span rule
     const out3 = await estimateRun(ctx, p3.def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
     await recordEstimate(ctx, { def: p3.def, scope: 'pilot', snapshotRunId: SNAP, params: p3.params, outcome: out3, budgetUsd: cap, script: 't', gitSha: null });
     await submitRun(ctx, p3.def, (await fetchRun(f.db, p3.def.runId))!, { budgetUsd: cap });
@@ -163,6 +165,7 @@ describe('S2 -> S3 -> S4', () => {
     expect(p4.params.pairs).toEqual({ consecutive: 3, first_last: 1 });
     expect(p4.params.max_tokens).toBe(64_000);                                   // owner decision 2026-12-08
     expect(p4.params.output_model).toEqual({ id: 's4-rows-v1', ...OUTPUT_ASSUMPTION.S4 });
+    expect(p4.params.span_rule).toBe('tiled-v1');
     const out4 = await estimateRun(ctx, p4.def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
     // the interviewer detail is not sent to S4: 3 alignable details per side
     expect(client.countCalls).toBeGreaterThan(0);
@@ -217,6 +220,7 @@ describe('S2 -> S3 -> S4', () => {
     expect(rc.def.keys).toHaveLength(3);
     expect(rc.params).toMatchObject({ order_seed: RECALL_ORDER_SEED, recall_check: { primary_run_id: p4.def.runId, primary_model: MODEL, model_env: 'RT_MODEL_RECALL', check_role: 'recall_check', seed: RECALL_SEED, sample_size: 3 } });
     expect(rc.def.prompt.sha256).toBe(p4.def.prompt.sha256);                      // the primary run's own prompt
+    expect(rc.params.span_rule).toBe('tiled-v1');                                 // the recall check records the span rule (its primary's)
     const recOut = await estimateRun(ctx, rc.def, { client: client.asClient(), dryRun: false, budgetUsd: 2 });      // its own estimate and cap
     await recordEstimate(ctx, { def: rc.def, scope: 'pilot', snapshotRunId: SNAP, params: rc.params, outcome: recOut, budgetUsd: 2, script: 't', gitSha: null });
     await submitRun(ctx, rc.def, (await fetchRun(f.db, rc.def.runId))!, { budgetUsd: 2 });
@@ -232,6 +236,43 @@ describe('S2 -> S3 -> S4', () => {
     const before = f.tables.rt_alignments.length;
     await collectRun(ctx, rcDef, (await fetchRun(f.db, rc.def.runId))!, { noWait: false });
     expect(f.tables.rt_alignments).toHaveLength(before);
+
+    // ---- re-run on the tiled rule under NEW run ids (owner decision 2026-12-08): the old runs stay, and their spend still counts
+    const NEW3 = 'rt-s3-pilot-20261207-t', NEW4 = 'rt-s4-pilot-20261207-t';
+    const q3 = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: NEW3 });
+    expect(q3.def.runId).toBe(NEW3);
+    expect(q3.params).toMatchObject({ span_rule: 'tiled-v1', upstream_run_id: 'rt-s2-pilot-20261207', pilot_sample_sha256: PSHA });
+    expect(q3.params.plan_sha256).toBe(p3.params.plan_sha256);                    // same plan: only the span rule differs
+    const oldRun3 = (await fetchRun(f.db, p3.def.runId))!;
+    expect(oldRun3.params.span_rule).toBe('tiled-v1');                            // (this fixture's S3 was planned today, so it records the rule too)
+    const cap3 = 5;
+    const q3Out = await estimateRun(ctx, q3.def, { client: client.asClient(), dryRun: false, budgetUsd: cap3 });
+    await recordEstimate(ctx, { def: q3.def, scope: 'pilot', snapshotRunId: SNAP, params: q3.params, outcome: q3Out, budgetUsd: cap3, script: 't', gitSha: null });
+    // the new run's gates see the money of every other recorded run (old S2, S3, S4 and recall included)
+    const others = (await Promise.all(['rt-s2-pilot-20261207', p3.def.runId, p4.def.runId, rc.def.runId].map(async (id) => { const r = (await fetchRun(f.db, id))!; return runCommitmentUsd({ ...r, actual_cost_usd: r.actual_cost_usd ?? null }); }))).reduce((a, b) => a + b, 0);
+    expect(others).toBeGreaterThan(0);
+    expect(await committedSpendUsd(f.db, NEW3)).toBeGreaterThanOrEqual(others - 1e-9);
+    // S4 on the new S3 run: the upstream S3 run must be completed first (S4 of the old run keeps reading the old S3 run)
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: NEW4, s3RunId: NEW3 })).rejects.toThrow(/status "estimated", not "completed"/);
+
+    // B2: a non-default run id without a named upstream would silently read the DEFAULT (old) S3 / primary S4 run: refused
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: NEW4 })).rejects.toThrow(/not the default run id .* Pass --upstream-run <S3 run id>/);
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3, pilotShaFile: SHAFILE, runId: 'rt-s4-recall-20261207-t' })).rejects.toThrow(/not the default run id .* Pass --upstream-run <primary S4 run id>/);
+    // B2: S4 takes the span rule of its upstream S3 run; an explicit rule that differs is refused (S3 run planned today records tiled-v1 ...)
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId, spanRule: 'valid-quotes-v1' })).rejects.toThrow(/differs from upstream S3 run rt-s3-pilot-20261207 \(tiled-v1\)/);
+    await expect(planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3, pilotShaFile: SHAFILE, spanRule: 'valid-quotes-v1' })).rejects.toThrow(/differs from primary run rt-s4-pilot-20261207 \(tiled-v1\)/);
+    // ... and one recorded WITHOUT span_rule (the real rt-s3-pilot-20261207 / rt-s4-pilot-20261207) gives a legacy S4 / recall plan, never the new default
+    const stripRule = (id: string) => { const r = f.tables.rt_runs.find((x) => x.id === id)!; const { span_rule: _drop, ...rest } = r.params as Record<string, unknown>; r.params = rest; return r; };
+    const oldS3 = f.tables.rt_runs.find((x) => x.id === p3.def.runId)!.params;
+    stripRule(p3.def.runId);
+    const legacy4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId });
+    expect(legacy4.params.span_rule).toBe('valid-quotes-v1');
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId, spanRule: 'tiled-v1' })).rejects.toThrow(/differs from upstream S3 run .* \(valid-quotes-v1\)/);
+    f.tables.rt_runs.find((x) => x.id === p3.def.runId)!.params = oldS3;
+    const oldS4 = f.tables.rt_runs.find((x) => x.id === p4.def.runId)!.params;
+    stripRule(p4.def.runId);
+    expect((await planS4Recall(ctx, { mode: 'pilot', env: { ...ENV, RT_MODEL_RECALL: HAIKU }, sampleSize: 3, pilotShaFile: SHAFILE })).params.span_rule).toBe('valid-quotes-v1');
+    f.tables.rt_runs.find((x) => x.id === p4.def.runId)!.params = oldS4;
     // test-only: dump the tables so the row shapes can be loaded into a THROWAWAY local Postgres (see README, never the real database)
     if (process.env.RT_DUMP_FAKE_DB) writeFileSync(process.env.RT_DUMP_FAKE_DB, JSON.stringify(f.tables));
   });

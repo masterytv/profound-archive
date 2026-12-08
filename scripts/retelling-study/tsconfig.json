@@ -1,0 +1,20 @@
+{
+  // Typecheck of the Retelling Study code and tests only (the repo-level scripts/tsconfig.json includes index-data.ts alone).
+  // Run: npm run typecheck:retelling-study
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["es2021"],
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": { "@/*": ["../../src/*"] }
+  },
+  "include": ["lib/**/*.ts", "s0/**/*.ts", "s1/**/*.ts", "s2/**/*.ts", "s3/**/*.ts", "s4/**/*.ts", "dupcheck/**/*.ts", "tests/**/*.ts", "vitest.config.ts"],
+  "exclude": ["node_modules", "out"]
+}

@@ -241,6 +241,34 @@ export function outputModelOfRun(params: Record<string, any> | null | undefined,
   return { thinking: rec.thinking as number, perUnit: rec.perUnit as number, wordsPerUnit: rec.wordsPerUnit };
 }
 
+/**
+ * The rule that turns S2 segment rows into text spans (S3 detail checks, S3 segment_type comparison size, S4 experiencer spans).
+ * Recorded per run in `params.span_rule`, exactly like `params.output_model`: a stored run is rebuilt with the rule it recorded.
+ *
+ *  - SPAN_RULE_LEGACY 'valid-quotes-v1': only S2 rows that are `valid` (both quotes verified) count; a span runs from the start
+ *    quote to the END of the end quote. Invalid rows and the gaps between end quote and next start quote belong to no span.
+ *    A run that records no span_rule IS this rule (rt-s3-pilot-20261207, rt-s4-pilot-20261207 and their estimates).
+ *  - SPAN_RULE_TILED 'tiled-v1' (owner decision 2026-12-08, PROTOCOL section 13): a span runs from its verified start quote to the START of
+ *    the next span; the end quote is a recorded check, not the boundary. See s3/stage.ts `segInfos`.
+ * Never change the meaning of an id: a changed rule is a new id.
+ */
+export const SPAN_RULES = ['valid-quotes-v1', 'tiled-v1'] as const;
+export type SpanRule = (typeof SPAN_RULES)[number];
+export const SPAN_RULE_LEGACY: SpanRule = 'valid-quotes-v1';
+export const SPAN_RULE_TILED: SpanRule = 'tiled-v1';
+/** The rule every NEW S3 and S4 plan (primary and recall check) uses and records. */
+export const SPAN_RULE_DEFAULT: SpanRule = SPAN_RULE_TILED;
+
+/** The span rule a stored run was planned with: its recorded `params.span_rule`, or the legacy rule when it records none. Throws on an unknown value. */
+export function spanRuleOfRun(params: Record<string, any> | null | undefined): SpanRule {
+  const rec = params?.span_rule;
+  if (rec === undefined || rec === null) return SPAN_RULE_LEGACY;
+  if (typeof rec !== 'string' || !(SPAN_RULES as readonly string[]).includes(rec)) {
+    throw new Error(`run params.span_rule is unknown: ${JSON.stringify(rec)} (known: ${SPAN_RULES.join(', ')})`);
+  }
+  return rec as SpanRule;
+}
+
 /** Conservative characters-per-token for --dry-run (offline) estimates; English text runs about 4. */
 export const CHARS_PER_TOKEN = 3.5;
 

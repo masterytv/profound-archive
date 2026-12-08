@@ -570,9 +570,9 @@
     "semantic_hash": ""
   },
   "package.json": {
-    "mtime": 1796669147.8122027,
-    "seen": 1796669373.990428,
-    "ast_hash": "ecb942ba23321b44d73fed4b903827f9",
+    "mtime": 1796757299.214769,
+    "seen": 1796757413.861703,
+    "ast_hash": "0853049e95e5525fc5907811f5605492",
     "semantic_hash": ""
   },
   "postcss.config.mjs": {
@@ -6810,9 +6810,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/config.ts": {
-    "mtime": 1796754741.7845352,
-    "seen": 1796754779.5934458,
-    "ast_hash": "eb89eab00f7c54408e7d9476b5b9a3bc",
+    "mtime": 1796756732.6674545,
+    "seen": 1796756920.9838333,
+    "ast_hash": "ed8f22560fa8bf7ce401819b333e21d5",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/csv.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796755067.6848648,
-    "seen": 1796755090.4418457,
-    "ast_hash": "615e46a673efee3827ab74963e679842",
+    "mtime": 1796757582.9130538,
+    "seen": 1796757599.7794003,
+    "ast_hash": "c79d1e72fe07fbbe4cafd652158d7f96",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7020,9 +7020,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/README.md": {
-    "mtime": 1796754868.0108063,
-    "seen": 1796754897.869892,
-    "ast_hash": "faddc7f803387ee1603099e11d960026",
+    "mtime": 1796757582.9126637,
+    "seen": 1796757599.779753,
+    "ast_hash": "a2a32c9a67c9adc29a81d654503da62e",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/personmap.ts": {
@@ -7182,9 +7182,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/stage-cli.ts": {
-    "mtime": 1796737055.9471805,
-    "seen": 1796737238.7311862,
-    "ast_hash": "e92e7758f4700764699356676b2aca08",
+    "mtime": 1796756886.1326942,
+    "seen": 1796756920.9843645,
+    "ast_hash": "82f5046953b01a48f47dd2bdc8173263",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/stage-common.ts": {
@@ -7242,9 +7242,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s3/stage.ts": {
-    "mtime": 1796749805.1835597,
-    "seen": 1796749841.9290736,
-    "ast_hash": "ebaa31a2ff8749dce52c4dda453b4bc3",
+    "mtime": 1796757280.1668894,
+    "seen": 1796757413.8663344,
+    "ast_hash": "b65674818dbb238f7c3391a8150625c0",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/align.ts": {
@@ -7260,9 +7260,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/stage.ts": {
-    "mtime": 1796754741.7852042,
-    "seen": 1796754779.594626,
-    "ast_hash": "577913b2803ef77703e599281ba93740",
+    "mtime": 1796757299.1949408,
+    "seen": 1796757413.8664384,
+    "ast_hash": "91316aad57f2da623fb385ecac352b35",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/engine.test.ts": {
@@ -7284,9 +7284,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/pipeline.test.ts": {
-    "mtime": 1796754761.3367827,
-    "seen": 1796754779.5950892,
-    "ast_hash": "cf076e08c1cfbf6a75874597f8672404",
+    "mtime": 1796757369.135508,
+    "seen": 1796757413.8667693,
+    "ast_hash": "d7db3ddd0102d130fff1210db465fa6f",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/prompts.test.ts": {
@@ -7392,9 +7392,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/long-run.test.ts": {
-    "mtime": 1796749818.0051422,
-    "seen": 1796749841.9294577,
-    "ast_hash": "366fe30bd12a9e817472af90ee0e88d9",
+    "mtime": 1796756790.5870264,
+    "seen": 1796756920.985229,
+    "ast_hash": "25294dece495d0e7cccb8e960b3e0d58",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/canonical-json.test.ts": {
@@ -7413,6 +7413,24 @@
     "mtime": 1796736273.403735,
     "seen": 1796736482.2274225,
     "ast_hash": "a5c11f5225f399948e8fec310e63539f",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/span-rule.test.ts": {
+    "mtime": 1796757352.768441,
+    "seen": 1796757413.8670845,
+    "ast_hash": "64438d8e5797ade3c65bf0373f407612",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tsconfig.json": {
+    "mtime": 1796757299.1994107,
+    "seen": 1796757413.8672166,
+    "ast_hash": "616945fa684af17b20d4369cefd70984",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/s3/span-coverage.ts": {
+    "mtime": 1796757563.7502198,
+    "seen": 1796757599.7614799,
+    "ast_hash": "905b1d989b0f482696754e53cabc74ed",
     "semantic_hash": ""
   },
   "package-lock.json": {
