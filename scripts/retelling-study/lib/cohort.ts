@@ -18,7 +18,7 @@
  */
 import { readFileSync } from 'fs';
 import {
-  CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, LONG_RUN_MIN_TELLINGS, MAX_TOKENS_CAP, PILOT_GROUPS, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, RT_MAX_UNBILLED_ATTEMPTS,
+  CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, LONG_RUN_MIN_TELLINGS, MAX_TOKENS_CAP, PILOT_GROUPS, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, RT_MAX_UNBILLED_ATTEMPTS, TRUNCATED_AT_CAP_ERROR,
   UNBILLED_ATTEMPTS_EXHAUSTED, type PilotGroup, type StudyMode,
 } from './config';
 import { compareStr, sameJson, sha256Hex } from './hash';
@@ -223,7 +223,7 @@ export type ExclusionReason =
   | 'not_retried_cap'
   /** The API gave no answer in RT_MAX_UNBILLED_ATTEMPTS tries (expired, canceled, errored without usage): nothing was billed. */
   | 'no_api_answer'
-  /** S2: cut off at max_tokens although the request had the output cap (64,000), including a repair attempt cut off again: excluded, not retried. */
+  /** S2 or S3: cut off at max_tokens although the request had the output cap (64,000), including an S2 repair attempt cut off again: excluded, not retried. */
   | 'truncated_at_cap';
 
 /** Flow-line labels of the exclusion reasons that are not self-explanatory from their name. */
@@ -239,6 +239,7 @@ export function failedForGoodReason(errors: ReadonlyArray<string | null | undefi
   if (errors.includes(RETRY_ALLOWANCE_EXHAUSTED)) return 'not_retried_allowance';
   if (errors.includes(RETRY_REFUSED_BY_CAP)) return 'not_retried_cap';
   if (errors.includes(UNBILLED_ATTEMPTS_EXHAUSTED)) return 'no_api_answer';
+  if (errors.includes(TRUNCATED_AT_CAP_ERROR)) return 'truncated_at_cap';
   return null;
 }
 

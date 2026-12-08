@@ -253,10 +253,11 @@ describe('long-run reuse of the full run', () => {
 });
 
 describe('requests that failed without a model answer have their own exclusion reasons (S2, S3, S4)', () => {
-  it('failedForGoodReason maps the three final failures; anything else is not one of them', () => {
+  it('failedForGoodReason maps the four final failures; anything else is not one of them', () => {
     expect(failedForGoodReason(['retry_allowance_exhausted'])).toBe('not_retried_allowance');
     expect(failedForGoodReason([null, 'retry_refused_by_cap'])).toBe('not_retried_cap');
     expect(failedForGoodReason(['unbilled_attempts_exhausted'])).toBe('no_api_answer');
+    expect(failedForGoodReason(['truncated_at_output_cap_64000'])).toBe('truncated_at_cap');   // an S3 telling cut off at the cap
     expect(failedForGoodReason(['json_parse_error', null, undefined])).toBeNull();
     expect(EXCLUSION_LABELS.no_api_answer).toBe('API gave no answer after 5 tries');
   });
@@ -264,5 +265,6 @@ describe('requests that failed without a model answer have their own exclusion r
     expect(notRetriedReason([{ attempt: 5, error: 'unbilled_attempts_exhausted' }])).toBe('no_api_answer');
     expect(notRetriedReason([{ attempt: 1, error: 'unbilled_attempts_exhausted' }, { attempt: 2, error: null }])).toBeNull();
     expect(notRetriedReason([])).toBeNull();
+    expect(notRetriedReason([{ attempt: 1, error: 'truncated_at_output_cap_64000' }])).toBe('truncated_at_cap');
   });
 });

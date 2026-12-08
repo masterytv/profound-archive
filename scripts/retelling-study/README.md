@@ -540,4 +540,4 @@ the expected cost it prints is likely an under-estimate (the cap is checked agai
 After the S3 pilot (answers averaged 11,100 output tokens, 95th percentile 22,900, longest 33,100), S4's floor was raised from 16,000 to
 64,000 (`STAGE_SETTINGS.S4.maxTokens`) before any S4 run was recorded. The primary S4 run and the recall check record their output model in
 `params.output_model` (id `s4-rows-v1`), and `s4FromRun` rebuilds a stored run with it (none recorded = `S4_LEGACY_OUTPUT_MODEL`). S4 keeps
-its content retries (unverified same-event evidence, invalid answers), so its estimate still prices the retry allowance at the cap.
+its content retry (a same-event answer whose evidence quote is not verified), so its estimate still prices the retry allowance at the cap.
