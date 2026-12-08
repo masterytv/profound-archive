@@ -5,13 +5,14 @@
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { MAX_TOKENS_CAP, OUTPUT_ASSUMPTION, REPAIR_MAX_TOKENS, RETRY_ORDER_SEED, STAGE_SETTINGS, TRUNCATED_AT_CAP_ERROR } from '../lib/config';
+import { MAX_TOKENS_CAP, OUTPUT_ASSUMPTION, REPAIR_MAX_TOKENS, RETRY_ORDER_SEED, S2_LEGACY_OUTPUT_MODEL, STAGE_SETTINGS, TRUNCATED_AT_CAP_ERROR, recordedOutputModel, s2OutputModelOfRun, type OutputModel } from '../lib/config';
 import {
-  collectRun, estimateRepair, estimateRun, fetchRun, isRepairCustomId, outcomeOf, planRetries, recordEstimate, recordRepairEstimate, repairRunIdOf,
-  selectRepairTargets, submitRepair, submitRun, type EngineCtx, type KeyState, type RawRef,
+  cancelRepair, collectRun, estimateRepair, estimateRun, fetchRun, isRepairCustomId, outcomeOf, planRetries, reconcileRepairRecord, recordEstimate, recordRepairEstimate,
+  repairRunIdOf, selectRepairTargets, submitRepair, submitRun, type EngineCtx, type KeyState, type RawRef,
 } from '../lib/engine';
-import { BudgetRefusal, estimateRepairItems } from '../lib/estimate';
-import { applyExclusions, type ExclusionReason } from '../lib/cohort';
+import { BudgetRefusal, estimateItems, estimateRepairItems, runCommitmentUsd } from '../lib/estimate';
+import { applyExclusions, EXCLUSION_LABELS, type ExclusionReason } from '../lib/cohort';
+import { stageParams } from '../lib/stage-common';
 import { compareStr, seedRank, sha256Hex, wordCount } from '../lib/hash';
 import { priceFor, requestCostUsd } from '../lib/model';
 import { loadStagePrompt } from '../lib/rt-prompts';
@@ -19,7 +20,7 @@ import type { SnapshotRow } from '../lib/snapshot';
 import { runStage, type StageHooks } from '../lib/stage-cli';
 import { realBatchIds } from '../lib/batch-rt';
 import { parseCustomId } from '../../book-tally/lib/batch';
-import { makeS2Stage } from '../s2/stage';
+import { makeS2Stage, s2FromRun } from '../s2/stage';
 import { classifyTelling } from '../s2/logic';
 import { readS2Segments } from '../s3/stage';
 import { world, fakeDb, type FakeDb, type Row } from './fakes';
@@ -94,11 +95,11 @@ function setup(texts: Record<string, string>) {
   const ctxFor = (client: FakeAnthropic): EngineCtx => ({
     db: f.db, makeClient: () => client.asClient(), log: (l) => logs.push(l), now: () => new Date('2026-12-08T12:00:00Z'), sleep: async () => undefined, pollMs: 1,
   });
-  const defFor = (runId: string, maxTokens: number) => makeS2Stage({
-    db: f.db, runId, model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: snap,
+  const defFor = (runId: string, maxTokens: number, outputModel?: OutputModel) => makeS2Stage({
+    db: f.db, runId, model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: snap, outputModel,
     plan: { people: [{ person_code: 'P0001', group: '2', videos: Object.keys(texts) }] },
   });
-  return { f, logs, ctxFor, defFor, texts };
+  return { f, logs, ctxFor, defFor, texts, snap };
 }
 
 const keysOf = (n: number) => Array.from({ length: n }, (_, i) => `v${String(i + 1).padStart(2, '0')}`);
@@ -110,17 +111,21 @@ const worstOf = (n: number, input = 5000) => n * requestCostUsd(price(), { input
  * The pilot, in miniature: 12 tellings, the first attempt of v01 and v02 finishes, the other 10 are cut off at 16,000. The retry allowance is
  * 10% of 12, rounded up = 2: two of the 10 are left waiting for a retry, 8 are marked retry_allowance_exhausted. Nothing is resubmitted.
  */
-async function pilotInMiniature(opts: { repair?: (customId: string) => Result } = {}) {
+async function pilotInMiniature(opts: { repair?: (customId: string) => Result; tight?: boolean; billFirst?: number } = {}) {
   const keys = keysOf(12);
   const s = setup(Object.fromEntries(keys.map((k) => [k, TEXT])));
   const runId = 'rt-s2-rp';
   const client = new FakeAnthropic((id) => {
     if (isRepairCustomId(id)) return opts.repair ? opts.repair(id) : good();
-    return /_v0[12]_s2_1$/.test(id) ? good() : truncated(16_000);
+    // opts.billFirst: the first answers are billed with this many input tokens (a run that has spent its cap's headroom)
+    if (/_v0[12]_s2_1$/.test(id)) return opts.billFirst ? { type: 'succeeded', message: msg(goodAnswer, 'end_turn', { input_tokens: opts.billFirst }) } : good();
+    return truncated(16_000);
   });
   const ctx = s.ctxFor(client);
   const def = s.defFor(runId, PILOT_FLOOR);
-  const cap = 20;
+  // tight: the run's cap is exactly its worst case rounded up to the cent (so the run has no headroom beyond its own worst case)
+  const probe = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: 50 });
+  const cap = opts.tight ? Math.ceil(probe.est.totalWorstUsd * 100) / 100 : 20;
   const outcome = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
   await recordEstimate(ctx, { def, scope: 'pilot', snapshotRunId: SNAP, params: { snapshot_run_id: SNAP }, outcome, budgetUsd: cap, script: 't', gitSha: null });
   await submitRun(ctx, def, (await fetchRun(s.f.db, runId))!, { budgetUsd: cap });
@@ -341,7 +346,7 @@ describe('submit of the repair goes through the same gates', () => {
     // bookkeeping: the run is submitted again; the repair record holds the batch id and is submitted
     expect((await run(w.s, w.runId)).status).toBe('submitted');
     const rec = await fetchRun(w.s.f.db, repairRunIdOf(w.runId));
-    expect(rec).toMatchObject({ status: 'submitted', batch_ids: ['msgbatch_2'] });
+    expect(rec).toMatchObject({ status: 'submitted', batch_ids: [expect.stringMatching(/^pending:/), 'msgbatch_2'] });
     expect(realBatchIds((await run(w.s, w.runId)).batch_ids)).toEqual(['msgbatch_1', 'msgbatch_2']);          // the repair batch is recorded on the run, so --resume collects it
     // ... and the 40-good-answers-style rows of the first attempts are untouched: no UPDATE of anything but rt_runs
     expect(w.s.f.ops.filter((o) => o.op === 'update' && o.table !== 'rt_runs')).toEqual([]);
@@ -538,7 +543,7 @@ describe('the command line of the repair', () => {
   it('is narrow: S2 and --pilot only, --estimate or --submit only, no --max-tokens, no override flag exists', async () => {
     const w = await pilotInMiniature();
     await expect(cli(['--full', '--run-id', 'rt-s2-rp', '--repair-truncated', '--estimate', '--budget-usd', '20'], w)).rejects.toThrow(/use --pilot/);
-    await expect(cli([...base, '--repair-truncated', '--resume'], w)).rejects.toThrow(/--estimate or --submit only/);
+    await expect(cli([...base, '--repair-truncated', '--resume'], w)).rejects.toThrow(/--estimate, --submit or --cancel only/);
     await expect(cli([...base, '--repair-truncated', '--estimate', '--max-tokens', '32000', '--budget-usd', '20'], w)).rejects.toThrow(/always uses max_tokens 64,000/);
     await expect(cli([...base, '--repair-truncated', '--estimate', '--budget-usd', '20'], w, 'S3')).rejects.toThrow(/belongs to the S2 script/);
     await expect(cli([...base, '--repair-truncated', '--estimate', '--force', '--budget-usd', '20'], w)).rejects.toThrow();
@@ -552,5 +557,263 @@ describe('BudgetRefusal is what the gates throw', () => {
   it('the repair gates throw BudgetRefusal (no money moved), not a generic error', async () => {
     const w = await pilotInMiniature();
     await expect(submitRepair(w.s.ctxFor(w.client), w.def, await run(w.s, w.runId), { budgetUsd: 20 })).rejects.toBeInstanceOf(BudgetRefusal);
+  });
+});
+
+// ---- review round: output model of a stored run, content-retry pricing, repair-retry gate, settle, crash marker, cancel ------------------------
+
+describe('B1: a stored run is rebuilt with the output model it was estimated under', () => {
+  it('s2OutputModelOfRun: no recorded model = the legacy length-based one; a recorded one round-trips; a malformed one is refused', () => {
+    expect(s2OutputModelOfRun({})).toEqual({ thinking: 1500, perUnit: 70, wordsPerUnit: 150 });
+    expect(s2OutputModelOfRun(undefined)).toEqual({ ...S2_LEGACY_OUTPUT_MODEL });
+    const flat = recordedOutputModel(OUTPUT_ASSUMPTION.S2);
+    expect(flat).toMatchObject({ id: 'flat-pilot-mean-v1', thinking: 7083, perUnit: 0 });
+    expect(s2OutputModelOfRun({ output_model: flat })).toEqual({ thinking: 7083, perUnit: 0, wordsPerUnit: 150 });
+    expect(() => s2OutputModelOfRun({ output_model: { thinking: 'x' } })).toThrow(/malformed/);
+    expect(Object.isFrozen(S2_LEGACY_OUTPUT_MODEL)).toBe(true);
+  });
+
+  async function legacyPilot() {
+    // v02 is over 13,800 words: under the legacy model 2 x (1500 + ceil(words/150) x 70) is above 16,000, so the pilot sized it above its floor
+    const filler = Array.from({ length: 14_100 }, (_, i) => `w${i % 97}`).join(' ');
+    const texts = { v01: TEXT, v02: `${TEXT} ${filler}`, v03: TEXT, v04: TEXT };
+    const longMax = 2 * (S2_LEGACY_OUTPUT_MODEL.thinking + Math.ceil(wordCount(texts.v02) / S2_LEGACY_OUTPUT_MODEL.wordsPerUnit) * S2_LEGACY_OUTPUT_MODEL.perUnit);
+    expect(longMax).toBeGreaterThan(PILOT_FLOOR);
+    const s = setup(texts);
+    const runId = 'rt-s2-lg';
+    const client = new FakeAnthropic((id) => {
+      if (isRepairCustomId(id)) return good();
+      if (/_v01_s2_1$/.test(id)) return good();
+      return /_v02_s2_1$/.test(id) ? truncated(longMax) : truncated(16_000);          // each at the max_tokens it was sent with
+    });
+    const ctx = s.ctxFor(client);
+    const legacy = { ...S2_LEGACY_OUTPUT_MODEL };
+    const def = s.defFor(runId, PILOT_FLOOR, legacy);
+    const outcome = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: 20 });
+    // the estimate recorded for the real pilot: no output_model in params
+    const plan = { people: [{ person_code: 'P0001', group: '2' as const, videos: Object.keys(texts) }] };
+    const params = stageParams({ stage: 'S2', mode: 'pilot', prompt: loadStagePrompt('segment'), maxTokens: PILOT_FLOOR, effort: STAGE_SETTINGS.S2.effort, snapshotRunId: SNAP, s1RunId: 'rt-s1-20261207', plan });
+    expect(params.output_model).toBeUndefined();
+    await recordEstimate(ctx, { def, scope: 'pilot', snapshotRunId: SNAP, params, outcome, budgetUsd: 20, script: 't', gitSha: null });
+    await submitRun(ctx, def, await run(s, runId), { budgetUsd: 20 });
+    await collectRun(ctx, def, await run(s, runId), { noWait: false });
+    return { s, client, ctx, runId, outcome, longMax };
+  }
+
+  it('the legacy pilot really sized a long telling above its floor, so the new flat model would change its fingerprint', async () => {
+    const w = await legacyPilot();
+    expect(w.outcome.items.find((i) => i.key === 'v02')!.maxTokens).toBe(w.longMax);
+    expect(w.longMax).toBeGreaterThan(16_000);
+    expect(w.outcome.est.maxTokensTotal).toBe(3 * 16_000 + w.longMax);
+    // rebuilt with the CURRENT default model: a different fingerprint (the bug the reviewer found)
+    const wrong = w.s.defFor(w.runId, PILOT_FLOOR);
+    await expect(estimateRepair(w.ctx, wrong, await run(w.s, w.runId), { client: w.client.asClient(), dryRun: false, budgetUsd: 20 })).rejects.toThrow(/fingerprint mismatch/);
+  });
+  it('repair estimate and submit rebuilt from the stored run (s2FromRun, no recorded output model) match the pilot fingerprints; the attempt above 16K is selected by its billed output', async () => {
+    const w = await legacyPilot();
+    const def = await s2FromRun(w.ctx, await run(w.s, w.runId), {});
+    const e = await estimateRepair(w.ctx, def, await run(w.s, w.runId), { client: w.client.asClient(), dryRun: false, budgetUsd: 20 });
+    expect([...e.selection.targets].sort()).toEqual(['v02', 'v03', 'v04']);               // v02's max_tokens was above 16K: still selected
+    expect(e.selection.overrides.get('v02')).toMatchObject({ attempt: 2, maxTokens: 64_000, repair: true });
+    expect(e.items.every((i) => i.maxTokens === 64_000)).toBe(true);
+    await recordRepairEstimate(w.ctx, { def, run: await run(w.s, w.runId), outcome: e, budgetUsd: 20, script: 't', gitSha: null });
+    await expect(submitRun(w.ctx, def, await run(w.s, w.runId), { budgetUsd: 20 })).resolves.toEqual({ batches: 0, requests: 0, retries: 0 });   // ordinary submit: fingerprint ok, nothing to send
+    const sent = await submitRepair(w.ctx, def, await run(w.s, w.runId), { budgetUsd: 20 });
+    expect(sent).toEqual({ batches: 1, requests: 3 });
+    expect(w.client.created[1].requests.map((q) => q.params.max_tokens)).toEqual([64_000, 64_000, 64_000]);
+    expect(await collectRun(w.ctx, def, await run(w.s, w.runId), { noWait: false })).toMatchObject({ status: 'completed', unresolved: 0 });
+  });
+  it('a NEW estimate records the output model it was sized with, and a run that records it is rebuilt with it', async () => {
+    const s = setup({ v01: TEXT, v02: TEXT });
+    const flat = recordedOutputModel(OUTPUT_ASSUMPTION.S2);
+    const client = new FakeAnthropic();
+    const ctx = s.ctxFor(client);
+    const def = s.defFor('rt-s2-nm', STAGE_SETTINGS.S2.maxTokens, flat);
+    const outcome = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: 20 });
+    const plan = { people: [{ person_code: 'P0001', group: '2' as const, videos: ['v01', 'v02'] }] };
+    const params = stageParams({ stage: 'S2', mode: 'pilot', prompt: loadStagePrompt('segment'), maxTokens: STAGE_SETTINGS.S2.maxTokens, effort: STAGE_SETTINGS.S2.effort, snapshotRunId: SNAP, s1RunId: 'rt-s1-20261207', plan, extra: { output_model: flat } });
+    await recordEstimate(ctx, { def, scope: 'pilot', snapshotRunId: SNAP, params, outcome, budgetUsd: 20, script: 't', gitSha: null });
+    const rebuilt = await s2FromRun(ctx, await run(s, 'rt-s2-nm'), {});
+    const again = await estimateRun(ctx, rebuilt, { client: client.asClient(), dryRun: false, budgetUsd: 20 });
+    expect(again.fingerprint).toBe(outcome.fingerprint);
+  });
+});
+
+describe('S1: content-retry stages keep pricing retries at the cap', () => {
+  it('estimateRun passes contentRetries for a stage with retryableAnswers (S4), not for one without (S2)', async () => {
+    const s = setup({ v01: TEXT, v02: TEXT });
+    const client = new FakeAnthropic();
+    const def = s.defFor('rt-s2-cr', STAGE_SETTINGS.S2.maxTokens);
+    const plain = await estimateRun(s.ctxFor(client), def, { client: client.asClient(), dryRun: false, budgetUsd: 20 });
+    const withContent = await estimateRun(s.ctxFor(client), { ...def, retryableAnswers: async () => [] }, { client: client.asClient(), dryRun: false, budgetUsd: 20 });
+    const one = requestCostUsd(price(), { inputTokens: 5000, outputTokens: 64_000 });
+    expect(plain.est.retryAllowanceWorstUsd).toBe(0);
+    expect(withContent.est.retryAllowanceWorstUsd).toBeCloseTo(2 * one, 12);       // allowance 1 request, 2 retries, each at the cap
+    expect(withContent.est.firstAttemptWorstUsd).toBeCloseTo(plain.est.firstAttemptWorstUsd, 12);
+  });
+  it('estimateItems at the cap: priced for content retries, free for truncation-only stages', () => {
+    const it1 = { key: 'a', person_code: 'P', promptTokens: 5000, outputTokens: 100, maxTokens: MAX_TOKENS_CAP, words: 1 };
+    expect(estimateItems(MODEL, [it1], MAX_TOKENS_CAP, MAX_TOKENS_CAP, true).retryAllowanceWorstUsd).toBeGreaterThan(0);
+    expect(estimateItems(MODEL, [it1], MAX_TOKENS_CAP, MAX_TOKENS_CAP, false).retryAllowanceWorstUsd).toBe(0);
+  });
+});
+
+describe('S2: a free retry of an expired repair attempt is gated by the repair record, and the record closes', () => {
+  /** A pilot whose run has no headroom: cap = its worst case to the cent, and its first answers were billed far more input than counted. */
+  async function noHeadroom(failAt: { key: string }) {
+    const perMillion = requestCostUsd(price(), { inputTokens: 1_000_000, outputTokens: 0 });
+    // first answers billed with enough input to take the run well past its own cap
+    const w = await pilotInMiniature({ tight: true, billFirst: Math.ceil((8 / perMillion) * 1_000_000), repair: (id) => { const p = parseCustomId(id, 'rt-s2-rp'); return p.key === failAt.key && p.attempt === 2 ? ({ type: 'expired' } as Result) : good(); } });
+    return w;
+  }
+  const runSpent = (w: Awaited<ReturnType<typeof pilotInMiniature>>) => w.s.f.tables.rt_raw_responses.reduce((n, r) => n + requestCostUsd(price(), { inputTokens: Number((r.response as any)?.usage?.input_tokens ?? 0), outputTokens: Number((r.response as any)?.usage?.output_tokens ?? 0) }), 0);
+
+  it('sends the free retry as a repair attempt at 64,000 although the pilot run itself is over its cap; the repair record holds its marker and batch', async () => {
+    const w = await noHeadroom({ key: 'v03' });
+    const retryWorst = requestCostUsd(price(), { inputTokens: 5000, outputTokens: 64_000 });
+    expect(runSpent(w) + retryWorst).toBeGreaterThan(w.cap);                                // precondition: the run's own cap has no room for it (the old gate refused here)
+    expect(runSpent(w) + 20).toBeLessThan(100);
+    const ctx = w.s.ctxFor(w.client);
+    const e = await estimateRepair(ctx, w.def, await run(w.s, w.runId), { client: w.client.asClient(), dryRun: false, budgetUsd: 20 });
+    await recordRepairEstimate(ctx, { def: w.def, run: await run(w.s, w.runId), outcome: e, budgetUsd: 20, script: 't', gitSha: null });
+    await submitRepair(ctx, w.def, await run(w.s, w.runId), { budgetUsd: 20 });
+    const r1 = await collectRun(ctx, w.def, await run(w.s, w.runId), { noWait: false });
+    expect(r1).toMatchObject({ status: 'collecting', unresolved: 1, retriesPending: 1 });
+    const sent = await submitRun(ctx, w.def, await run(w.s, w.runId), { budgetUsd: w.cap });
+    expect(sent).toEqual({ batches: 1, requests: 1, retries: 1 });
+    expect(parseCustomId(w.client.created[2].requests[0].custom_id, w.runId)).toMatchObject({ key: 'v03', pass: 's2r', attempt: 3 });
+    const rec = (await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!;
+    expect(rec.status).toBe('submitted');
+    expect(rec.batch_ids).toEqual([expect.stringMatching(/^pending:/), 'msgbatch_2', expect.stringMatching(/^pending:/), 'msgbatch_3']);
+    expect(await collectRun(ctx, w.def, await run(w.s, w.runId), { noWait: false })).toMatchObject({ status: 'completed', unresolved: 0 });
+    expect((await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!.status).toBe('completed');
+  });
+  it('is refused by the REPAIR record\'s cap when that has no room (and the key fails as retry_refused_by_cap); the record still closes, because the key has a row', async () => {
+    const w = await noHeadroom({ key: 'v03' });
+    const ctx = w.s.ctxFor(w.client);
+    const e = await estimateRepair(ctx, w.def, await run(w.s, w.runId), { client: w.client.asClient(), dryRun: false, budgetUsd: 20 });
+    await recordRepairEstimate(ctx, { def: w.def, run: await run(w.s, w.runId), outcome: e, budgetUsd: 20, script: 't', gitSha: null });
+    await submitRepair(ctx, w.def, await run(w.s, w.runId), { budgetUsd: 20 });
+    await collectRun(ctx, w.def, await run(w.s, w.runId), { noWait: false });
+    // the repair has spent a little; give its record a cap with no room for another 64,000-token request (an in-memory edit of the record)
+    w.s.f.tables.rt_runs.find((x) => x.id === repairRunIdOf(w.runId))!.budget_usd = 0.01;
+    const sent = await submitRun(ctx, w.def, await run(w.s, w.runId), { budgetUsd: w.cap });
+    expect(sent).toEqual({ batches: 0, requests: 0, retries: 0 });
+    expect(w.s.logs.join('\n')).toMatch(/1 retry\(ies\) refused by the cap/);
+    expect(w.client.created).toHaveLength(2);
+    expect(w.s.f.tables.rt_segments.filter((x) => x.video_id === 'v03' && x.attempt === 2)).toMatchObject([{ valid: false, error: 'retry_refused_by_cap' }]);
+    // the key has a row but its last response is still an unbilled failure ("retry" by outcome): the record must close all the same
+    const done = await collectRun(ctx, w.def, await run(w.s, w.runId), { noWait: false });
+    expect(done).toMatchObject({ status: 'completed', unresolved: 0 });
+    expect((await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!.status).toBe('completed');
+  });
+});
+
+describe('S3: the repair record is marked before the batch exists, and --resume reconciles it', () => {
+  async function estimatedForCrash() {
+    const w = await pilotInMiniature();
+    const ctx = w.s.ctxFor(w.client);
+    const e = await estimateRepair(ctx, w.def, await run(w.s, w.runId), { client: w.client.asClient(), dryRun: false, budgetUsd: 20 });
+    await recordRepairEstimate(ctx, { def: w.def, run: await run(w.s, w.runId), outcome: e, budgetUsd: 20, script: 't', gitSha: null });
+    return { ...w, ctx };
+  }
+  /** Makes the update that records the batch id on the repair record fail, like a crash right after batches.create. */
+  function crashAfterCreate(w: Awaited<ReturnType<typeof estimatedForCrash>>) {
+    const state = { armed: true };
+    const realFrom = w.s.f.db.from.bind(w.s.f.db);
+    (w.s.f.db as any).from = (table: string) => {
+      const q = realFrom(table) as any;
+      if (table !== 'rt_runs') return q;
+      const update = q.update.bind(q);
+      q.update = (patch: Record<string, any>) => {
+        if (state.armed && patch.status === 'submitted' && Array.isArray(patch.batch_ids) && patch.batch_ids.length === 2 && String(patch.batch_ids[0]).startsWith('pending:') && String(patch.batch_ids.at(-1)).startsWith('msgbatch_')) throw new Error('simulated crash');
+        return update(patch);
+      };
+      return q;
+    };
+    return state;
+  }
+
+  it('a crash between batches.create and the record update still counts the repair\'s cap as committed; a second submit is refused; --resume reconciles and collects', async () => {
+    const w = await estimatedForCrash();
+    const crash = crashAfterCreate(w);
+    const before = runCommitmentUsd((await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))! as never);
+    expect(before).toBe(0);                                                                   // estimated, no batch: commits nothing
+    await expect(submitRepair(w.ctx, w.def, await run(w.s, w.runId), { budgetUsd: 20 })).rejects.toThrow(/simulated crash/);
+    expect(w.client.created).toHaveLength(2);                                                 // the batch exists
+    const rec = (await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!;
+    expect(rec.status).toBe('submitting');
+    expect(rec.batch_ids).toEqual([expect.stringMatching(/^pending:/)]);                      // no batch id recorded on it ...
+    expect(runCommitmentUsd(rec as never)).toBe(20);                                          // ... yet its cap counts against the study budget
+    crash.armed = false;                                                                      // the process is back up
+    // no second repair, and no other submit mistakes the record's marker for another submission in flight
+    await expect(submitRepair(w.ctx, w.def, await run(w.s, w.runId), { budgetUsd: 20 })).rejects.toThrow(/already submitted or in flight|uncollected|not been fully collected/);
+    expect(w.client.created).toHaveLength(2);
+    const res = await collectRun(w.ctx, w.def, await run(w.s, w.runId), { noWait: false });
+    expect(res).toMatchObject({ status: 'completed', unresolved: 0, repairPending: 0 });
+    expect(w.s.logs.join('\n')).toMatch(/repair record rt-s2-rp-repair reconciled \(status "submitted"\)/);
+    const done = (await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!;
+    expect(done.status).toBe('completed');
+    expect(done.batch_ids).toEqual([expect.stringMatching(/^pending:/), 'msgbatch_2']);
+  });
+  it('a record marker with no counterpart on the run, older than the lock window, means no batch was created: it is voided and the record is submittable again; a young one is left alone', async () => {
+    const w = await estimatedForCrash();
+    const row = w.s.f.tables.rt_runs.find((x) => x.id === repairRunIdOf(w.runId))!;
+    row.status = 'submitting';
+    row.batch_ids = ['pending:2026-12-08T11:59:00.000Z:10:abcdef123456'];                      // 1 minute before ctx.now (12:00)
+    expect(await reconcileRepairRecord(w.ctx, w.runId)).toBe(false);
+    expect((await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!.status).toBe('submitting');
+    row.batch_ids = ['pending:2026-12-08T11:00:00.000Z:10:abcdef123456'];                      // an hour before
+    expect(await reconcileRepairRecord(w.ctx, w.runId)).toBe(true);
+    const rec = (await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!;
+    expect(rec.status).toBe('estimated');
+    expect(rec.batch_ids).toEqual(['pending:2026-12-08T11:00:00.000Z:10:abcdef123456', expect.stringMatching(/^void:/)]);
+    expect(await submitRepair(w.ctx, w.def, await run(w.s, w.runId), { budgetUsd: 20 })).toEqual({ batches: 1, requests: 10 });
+  });
+});
+
+describe('nits: pilot scope only, --cancel, the label from the constant', () => {
+  it('the repair is refused for a run that is not pilot-scope', async () => {
+    const w = await pilotInMiniature();
+    w.s.f.tables.rt_runs.find((x) => x.id === w.runId)!.scope = 'full';
+    await expect(estimateRepair(w.s.ctxFor(w.client), w.def, await run(w.s, w.runId), { client: w.client.asClient(), dryRun: false, budgetUsd: 20 })).rejects.toThrow(/not a pilot-scope run/);
+    await expect(submitRepair(w.s.ctxFor(w.client), w.def, await run(w.s, w.runId), { budgetUsd: 20 })).rejects.toThrow(/not a pilot-scope run/);
+    await expect(cancelRepair(w.s.ctxFor(w.client), await run(w.s, w.runId))).rejects.toThrow(/not a pilot-scope run/);
+  });
+  it('EXCLUSION_LABELS.truncated_at_cap is derived from MAX_TOKENS_CAP', () => {
+    expect(EXCLUSION_LABELS.truncated_at_cap).toBe(`cut off at the ${MAX_TOKENS_CAP.toLocaleString('en-US')}-token output cap (truncated_at_cap)`);
+  });
+  async function cli(argv: string[], w: Awaited<ReturnType<typeof pilotInMiniature>>) {
+    const out: string[] = [];
+    const hooks: StageHooks = { stage: 'S2', script: 's2/segment.ts', summary: 't', plan: async () => { throw new Error('no'); }, fromRun: async () => w.def };
+    await runStage(hooks, argv, { db: w.s.f.db, makeClient: () => w.client.asClient(), log: (l) => out.push(l), env: { RT_MODEL_SEGMENT: MODEL }, now: () => new Date('2026-12-08T12:00:00Z'), sleep: async () => undefined });
+    return out.join('\n');
+  }
+  const base = ['--pilot', '--run-id', 'rt-s2-rp'];
+
+  it('--repair-truncated --cancel abandons a recorded, unsubmitted repair: the claim is released, nothing is committed, the record is final', async () => {
+    const w = await pilotInMiniature();
+    await cli([...base, '--repair-truncated', '--estimate', '--budget-usd', '20'], w);
+    // claimed: an ordinary submit sends nothing
+    expect(await submitRun(w.s.ctxFor(w.client), w.def, await run(w.s, w.runId), { budgetUsd: 20 })).toMatchObject({ requests: 0 });
+    const out = await cli([...base, '--repair-truncated', '--cancel'], w);
+    expect(out).toMatch(/canceled rt-s2-rp-repair: no batch was ever created/);
+    const rec = (await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!;
+    expect(rec.status).toBe('canceled');
+    expect(runCommitmentUsd(rec as never)).toBe(0);
+    expect(await cli([...base, '--repair-truncated', '--cancel'], w)).toMatch(/already canceled/);
+    // released: the 2 waiting requests are retried the ordinary way again
+    expect(await submitRun(w.s.ctxFor(w.client), w.def, await run(w.s, w.runId), { budgetUsd: 20 })).toMatchObject({ requests: 2, retries: 2 });
+    // final: no new estimate and no submit under this run id
+    await expect(cli([...base, '--repair-truncated', '--submit', '--budget-usd', '20'], w)).rejects.toThrow(/already submitted or finished/);
+  });
+  it('--cancel is refused once the repair holds a batch (or a pending marker), and without --repair-truncated, and with nothing recorded', async () => {
+    const w = await pilotInMiniature();
+    await expect(cli([...base, '--repair-truncated', '--cancel'], w)).rejects.toThrow(/nothing to cancel/);
+    await cli([...base, '--repair-truncated', '--estimate', '--budget-usd', '20'], w);
+    await cli([...base, '--repair-truncated', '--submit', '--budget-usd', '20'], w);
+    await expect(cli([...base, '--repair-truncated', '--cancel'], w)).rejects.toThrow(/only an unsubmitted repair can be canceled/);
+    await expect(cli([...base, '--cancel'], w)).rejects.toThrow(/only with --repair-truncated|goes only with --repair-truncated/);
+    expect((await fetchRun(w.s.f.db, repairRunIdOf(w.runId)))!.status).toBe('submitted');
   });
 });

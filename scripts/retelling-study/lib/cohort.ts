@@ -18,7 +18,7 @@
  */
 import { readFileSync } from 'fs';
 import {
-  CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, LONG_RUN_MIN_TELLINGS, PILOT_GROUPS, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, RT_MAX_UNBILLED_ATTEMPTS,
+  CAP_SEED, DEFAULT_S0_RUN_ID, DEFAULT_S1_RUN_ID, LONG_RUN_MIN_TELLINGS, MAX_TOKENS_CAP, PILOT_GROUPS, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, RT_MAX_UNBILLED_ATTEMPTS,
   UNBILLED_ATTEMPTS_EXHAUSTED, type PilotGroup, type StudyMode,
 } from './config';
 import { compareStr, sameJson, sha256Hex } from './hash';
@@ -231,7 +231,7 @@ export const EXCLUSION_LABELS: Partial<Record<ExclusionReason, string>> = {
   not_retried_allowance: 'not retried: retry allowance used',
   not_retried_cap: 'not retried: retry refused by the cap',
   no_api_answer: `API gave no answer after ${RT_MAX_UNBILLED_ATTEMPTS} tries`,
-  truncated_at_cap: 'cut off at the 64,000-token output cap (truncated_at_cap)',
+  truncated_at_cap: `cut off at the ${MAX_TOKENS_CAP.toLocaleString('en-US')}-token output cap (truncated_at_cap)`,
 };
 
 /** The exclusion reason of a request that failed for good WITHOUT a model answer (final attempt only), or null. */

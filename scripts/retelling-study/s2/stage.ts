@@ -1,7 +1,7 @@
 /**
  * S2 stage definition: plan (who is coded), request building, response storage (PROTOCOL section 7).
  */
-import { OUTPUT_ASSUMPTION, STAGE_SETTINGS, type StudyMode } from '../lib/config';
+import { OUTPUT_ASSUMPTION, recordedOutputModel, s2OutputModelOfRun, STAGE_SETTINGS, type OutputModel, type StudyMode } from '../lib/config';
 import { buildStudyCohort, type StudyPerson } from '../lib/cohort';
 import { makeRequest, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { wordCount } from '../lib/hash';
@@ -33,6 +33,11 @@ export interface S2StageInput {
   snapshotRunId: string;
   snapshotRows: ReadonlyArray<SnapshotRow>;
   plan: S2Plan;
+  /**
+   * The output model the requests are sized with (max_tokens, hence the fingerprint). A new plan uses the current OUTPUT_ASSUMPTION.S2 and records
+   * it in params.output_model; a stored run is rebuilt with the model it recorded (none recorded = the legacy length-based model).
+   */
+  outputModel?: OutputModel;
 }
 
 export function makeS2Stage(i: S2StageInput): StageDef {
@@ -46,7 +51,7 @@ export function makeS2Stage(i: S2StageInput): StageDef {
     if (!r) throw new Error(`video ${v} of the plan is not in the snapshot`);
     return r;
   };
-  const a = OUTPUT_ASSUMPTION.S2;
+  const a = i.outputModel ?? OUTPUT_ASSUMPTION.S2;
   const def: StageDef = {
     stage: 'S2', passTag: STAGE_SETTINGS.S2.tag, runId: i.runId, model: i.model, effort: i.effort, maxTokens: i.maxTokens, prompt: i.prompt, keys,
     async *build(overrides?: ReadonlyMap<string, Overrides>): AsyncGenerator<BuiltRequest> {
@@ -144,12 +149,14 @@ export async function planS2(ctx: EngineCtx, o: PlanS2Options): Promise<S2Planne
   }
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S2.maxTokens;
   const effort = STAGE_SETTINGS.S2.effort;
-  const def = makeS2Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId: cohort.snapshotRunId, snapshotRows: cohort.snapshotRows, plan });
+  const outputModel = { ...OUTPUT_ASSUMPTION.S2 };
+  const def = makeS2Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId: cohort.snapshotRunId, snapshotRows: cohort.snapshotRows, plan, outputModel });
   const params = stageParams({
     stage: 'S2', mode: o.mode, prompt, maxTokens, effort, snapshotRunId: cohort.snapshotRunId, s1RunId: cohort.s1.id, plan,
     extra: {
       seeds: { cap_seed: cohort.capSeed, ...(cohort.pilot ? { pilot_seed: cohort.pilot.seed } : {}) },
       ...(cohort.pilot ? { pilot_sample_sha256: cohort.pilot.sha256 } : {}),
+      output_model: recordedOutputModel(outputModel),
       thresholds: cohort.s1.params.thresholds ?? null,
       narrated_reading: 'S2 flags it; such tellings leave the study and a person left with < 2 tellings drops out (applied when S3 is planned)',
     },
@@ -172,5 +179,7 @@ export async function s2FromRun(ctx: EngineCtx, run: RunRow, env: Env): Promise<
   return makeS2Stage({
     db: ctx.db, runId: run.id, model: run.model, effort: run.effort as 'medium', maxTokens: Number(run.params.max_tokens), prompt,
     snapshotRunId, snapshotRows: rows, plan: run.params.plan as S2Plan,
+    // the requests are rebuilt with the output model the run was estimated under (a run that records none is the legacy length-based model)
+    outputModel: s2OutputModelOfRun(run.params),
   });
 }

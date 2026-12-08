@@ -451,8 +451,12 @@ reasoning); 74 were cut off at 16,000. The retry allowance (10%, 12 requests) wa
 2. **The estimate.** `OUTPUT_ASSUMPTION.S2` is now a flat 7,083 output tokens per request (`thinking: 7083, perUnit: 0`), the pilot's mean of the
    finished answers. That mean leaves out the 74 answers that needed more than 16,000, so the **expected** cost is an under-estimate; the
    worst case (every response at 64,000 + its input, batch prices) is what the cap is checked against. Because a request already at the cap is
-   never retried, `estimateItems` no longer adds retries for it (S2's retry allowance then adds $0; before, it would have been counted at 64,000
-   twice per allowed request). S3 and S4 are affected only for a request that is at the cap.
+   never retried for truncation, `estimateItems` adds no retry for it in a stage WITHOUT content retries (S2, S3: the allowance then adds $0 at
+   the cap). A stage with content retries (S4: `retryableAnswers`, an answer whose evidence does not verify is asked again) still prices every
+   retry at its `max_tokens`, even at the cap (`estimateItems(..., contentRetries)`, the default and the conservative one).
+   **The output model is recorded with the run** (`params.output_model`, id `flat-pilot-mean-v1` for new S2 estimates): a request's `max_tokens`, and so
+   the fingerprint, depends on it, so a stored run is always rebuilt with the model it was estimated under (`s2FromRun`); a run that records none
+   (the S2 pilot) is the legacy length-based model (`S2_LEGACY_OUTPUT_MODEL`, never to be edited). The pilot sized some tellings above 16,000 under it.
 3. **The repair (`--repair-truncated`, S2 `--pilot` only, once).** Re-submits, as NEW attempts of the same run id, only the requests whose
    **latest** attempt ended `stop_reason = max_tokens` with a `max_tokens` below 64,000 (a cut-off response used exactly its max_tokens, so billed
    output below 64,000 means a smaller max_tokens), each at 64,000, **once**. Never anything else: not a finished answer, not a request cut off
@@ -469,6 +473,13 @@ reasoning); 74 were cut off at 16,000. The retry allowance (10%, 12 requests) wa
      it, cap + others within $100, no other submit in flight, pending markers settled, every earlier batch collected, same fingerprints, and the
      requests to repair NOW equal to the recorded ones (so a second repair is impossible: after the first one they carry a repair attempt). Same
      `submitGuarded` pending marker, same raw-response-before-parse storage, same seeded order of everything else.
+   - **Crash safety.** Before every repair batch is created the record gets its own `pending:` marker and status `submitting`, so a crash right after
+     `batches.create` still counts the repair's cap as committed. `--resume` (and any submit) reconciles it from the run's own markers (same request
+     count and hash): the batch id is copied after the record's marker; a marker with no counterpart on the run and older than 15 minutes means
+     nothing was created and is voided. The free retry of an expired repair attempt is gated against the REPAIR record's cap and its own spend, not the
+     run's. The record closes when every claimed request's last response is final or already has a row.
+   - **Cancel.** `--repair-truncated --cancel` sets the record to `canceled` (final) only while it holds no batch and no pending marker; it releases the claim
+     on the waiting requests (they are retried the ordinary way again) and commits nothing. The repair is for a pilot-scope run only.
    - **Recognising a repair attempt.** Its `custom_id` pass is `s2r` (`<run>_<video>_s2r_<attempt>`), and its stored `request` has
      `repair_truncated: true`. Raw responses are append-only; earlier attempt rows are never touched.
    - **After the repair.** The run is read by the latest attempt per telling: a good repair replaces `retry_allowance_exhausted`; a repair cut off
@@ -482,6 +493,7 @@ $R/s2/segment.ts --pilot --repair-truncated --estimate --dry-run --budget-usd <C
 $R/s2/segment.ts --pilot --repair-truncated --estimate --budget-usd <CAP>             # free countTokens; records rt-s2-pilot-20261207-repair
 $R/s2/segment.ts --pilot --repair-truncated --submit   --budget-usd <CAP>             # SPENDS MONEY (the cap must equal the estimate's)
 $R/s2/segment.ts --pilot --resume                                                      # collects, stores raw first, then rows; settles the repair record
+$R/s2/segment.ts --pilot --repair-truncated --cancel                                   # abandons a recorded repair that was never submitted
 ```
 
 ## Database objects

@@ -187,6 +187,34 @@ export const OUTPUT_ASSUMPTION = {
   S4: { thinking: 3000, perUnit: 110, wordsPerUnit: 1 },
 };
 
+/** One stage's output-size model: expected output tokens = thinking + ceil(words / wordsPerUnit) x perUnit. */
+export interface OutputModel { thinking: number; perUnit: number; wordsPerUnit: number }
+
+/**
+ * The output model S2 runs were estimated with BEFORE 2026-12-08 (length-based). The request lines of a run (max_tokens sized from the expected
+ * output, hence the fingerprint) depend on the model, so a run must be rebuilt with the model it was estimated under: runs record it in
+ * `params.output_model`, and a run recorded without one (the S2 pilot rt-s2-pilot-20261207) IS this model. Never change these numbers.
+ */
+export const S2_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 1500, perUnit: 70, wordsPerUnit: 150 });
+export const S2_LEGACY_OUTPUT_MODEL_ID = 'length-based-v0';
+export const S2_FLAT_OUTPUT_MODEL_ID = 'flat-pilot-mean-v1';
+
+/** `params.output_model` of a new S2 estimate: the id and the numbers of the model its requests were sized with. */
+export function recordedOutputModel(model: OutputModel, id = S2_FLAT_OUTPUT_MODEL_ID): { id: string } & OutputModel {
+  return { id, thinking: model.thinking, perUnit: model.perUnit, wordsPerUnit: model.wordsPerUnit };
+}
+
+/** The S2 output model a stored run was estimated with: its recorded one, or the legacy model when it records none. */
+export function s2OutputModelOfRun(params: Record<string, any> | null | undefined): OutputModel {
+  const rec = params?.output_model as Partial<OutputModel> | undefined;
+  if (rec === undefined || rec === null) return { ...S2_LEGACY_OUTPUT_MODEL };
+  const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (!ok(rec.thinking) || !ok(rec.perUnit) || !(typeof rec.wordsPerUnit === 'number' && rec.wordsPerUnit > 0)) {
+    throw new Error(`run params.output_model is malformed: ${JSON.stringify(rec)}`);
+  }
+  return { thinking: rec.thinking as number, perUnit: rec.perUnit as number, wordsPerUnit: rec.wordsPerUnit };
+}
+
 /** Conservative characters-per-token for --dry-run (offline) estimates; English text runs about 4. */
 export const CHARS_PER_TOKEN = 3.5;
 

@@ -2,10 +2,10 @@
  * The whole paid-stage machinery (estimate -> submit -> resume) for S2 against an in-memory database whose inserts are
  * checked by a mirror of the migration's constraints, and a fake Anthropic client. No network, no real API, no real database.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { OUTPUT_ASSUMPTION, RETRY_ORDER_SEED, STAGE_SETTINGS } from '../lib/config';
+import { RETRY_ORDER_SEED, S2_LEGACY_OUTPUT_MODEL, STAGE_SETTINGS } from '../lib/config';
 import {
   collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx, type RunRow,
 } from '../lib/engine';
@@ -25,14 +25,11 @@ const SNAP = 'rt-s0-20261207';
 /** The floor these generic engine tests run S2 with: the stage floor is now 64,000 (the cap), which leaves no room to show a doubling. */
 const TEST_FLOOR = 16_000;
 /**
- * These tests exercise the engine (sizing, retries, gates), not the S2 numbers. They run with the length-dependent output model that S2 used before the
- * pilot (the real one is now a flat 7,083 tokens per request, see lib/config.ts and tests/s2-repair.test.ts), so that the per-request sizing and the
- * "expected above the cap" flag can still be shown with short synthetic texts. Restored after the file.
+ * These tests exercise the engine (sizing, retries, gates), not the S2 numbers. They size S2 requests with the length-dependent output model that
+ * S2 used before the pilot, injected into makeS2Stage (the real default is now a flat 7,083 tokens per request, see lib/config.ts and
+ * tests/s2-repair.test.ts), so that the per-request sizing and the "expected above the cap" flag can still be shown with short synthetic texts.
  */
-const LEGACY_S2_OUTPUT = { thinking: 1500, perUnit: 70, wordsPerUnit: 150 };
-const REAL_S2_OUTPUT = { ...OUTPUT_ASSUMPTION.S2 };
-beforeAll(() => { Object.assign(OUTPUT_ASSUMPTION.S2, LEGACY_S2_OUTPUT); });
-afterAll(() => { Object.assign(OUTPUT_ASSUMPTION.S2, REAL_S2_OUTPUT); });
+const LEGACY_S2_OUTPUT = { ...S2_LEGACY_OUTPUT_MODEL };
 const TEXT =
   'So the accident happened on a rainy night in March and I was taken to the hospital by ambulance. ' +
   'The doctors said my heart stopped on the table. ' +
@@ -105,7 +102,7 @@ function setup(opts: { texts?: Record<string, string>; fail?: { table: string; t
     db: f.db, makeClient: () => client.asClient(), log: (l) => logs.push(l), now: () => new Date('2026-12-07T12:00:00Z'), sleep: async () => undefined, pollMs: 1,
   });
   const defFor = (runId: string, maxTokens = TEST_FLOOR) => makeS2Stage({
-    db: f.db, runId, model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: snap,
+    db: f.db, runId, model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: snap, outputModel: LEGACY_S2_OUTPUT,
     plan: { people: [{ person_code: 'P0001', group: '2', videos: Object.keys(texts) }] },
   });
   return { f, logs, ctxFor, defFor, snap };
@@ -131,7 +128,7 @@ describe('estimate', () => {
     expect(client.created).toHaveLength(0);
     expect(outcome.tokenMethod).toMatch(/countTokens on all 2 requests \(free endpoint, no spend\)/);
     const words = wordCount(TEXT);
-    const out = Math.ceil(OUTPUT_ASSUMPTION.S2.thinking + Math.ceil(words / OUTPUT_ASSUMPTION.S2.wordsPerUnit) * OUTPUT_ASSUMPTION.S2.perUnit);
+    const out = Math.ceil(LEGACY_S2_OUTPUT.thinking + Math.ceil(words / LEGACY_S2_OUTPUT.wordsPerUnit) * LEGACY_S2_OUTPUT.perUnit);
     expect(outcome.est).toMatchObject({ requests: 2, inputTokens: 10_000, outputTokens: 2 * out });
     expect(outcome.est.expectedUsd).toBeCloseTo(2 * requestCostUsd(priceFor(MODEL), { inputTokens: 5000, outputTokens: out }), 12);
     expect(outcome.est.firstAttemptWorstUsd).toBeCloseTo(2 * requestCostUsd(priceFor(MODEL), { inputTokens: 5000, outputTokens: TEST_FLOOR }), 12);
@@ -622,7 +619,7 @@ describe('budget gates (review B1, S1, S2)', () => {
     const ctx = s.ctxFor(client);
     const def = s.defFor('rt-s2-b5', 1000);                                   // a small floor so the sizing shows
     const out = await estimateRun(ctx, def, { client: client.asClient(), dryRun: false, budgetUsd: 50 });
-    const a = OUTPUT_ASSUMPTION.S2;
+    const a = LEGACY_S2_OUTPUT;
     const expected = (w: number) => Math.ceil(a.thinking + Math.ceil(w / a.wordsPerUnit) * a.perUnit);
     const byKey = Object.fromEntries(out.items.map((i) => [i.key, i]));
     expect(byKey.v1.maxTokens).toBe(1000 > expected(wordCount(TEXT)) * 2 ? 1000 : expected(wordCount(TEXT)) * 2);
@@ -655,7 +652,7 @@ describe('S2 request content and long-run reuse (PROTOCOL 13, 2026-12-07 decisio
   it('a long-run S2 plan requests only the extra tellings; the reused ones are not built, estimated or sent', async () => {
     const s = setup({ texts: { v1: TEXT, v2: TEXT, v3: TEXT } });
     const plan = { people: [{ person_code: 'P0001', group: '6+' as const, videos: ['v1', 'v2', 'v3'] }], reuse: { s2_run_id: 'rt-s2-full-20261207', videos: ['v1', 'v2'] } };
-    const def = makeS2Stage({ db: s.f.db, runId: 'rt-s2-long-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: STAGE_SETTINGS.S2.maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: s.snap, plan });
+    const def = makeS2Stage({ db: s.f.db, runId: 'rt-s2-long-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: STAGE_SETTINGS.S2.maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: s.snap, plan, outputModel: LEGACY_S2_OUTPUT });
     expect(def.keys).toEqual(['v3']);
     const client = new FakeAnthropic();
     const out = await estimateRun(s.ctxFor(client), def, { client: client.asClient(), dryRun: false, budgetUsd: 5 });

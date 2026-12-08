@@ -208,25 +208,36 @@ describe('S2: max_tokens is sized per request and expected output never exceeds 
   it('worst case = every first attempt at its max_tokens + a retry allowance of 10% of the requests (rounded up), each retried twice at doubled max_tokens, input paid each time', () => {
     const price = priceFor(PRICED);
     const one = (maxTokens: number) => requestCostUsd(price, { inputTokens: 10_000, outputTokens: maxTokens });
-    // 2 requests: allowance 1, spent on the dearest retry (b: 40,000 -> 64,000; a second retry would be at the cap already, which is never retried)
+    // 2 requests: allowance 1, spent on the dearest retry (b: 64,000 + 64,000)
     const e = estimateItems(PRICED, [item('a', 1_000, 8_000), item('b', 1_000, 40_000)], 8_000);
     expect(e.retryAllowanceRequests).toBe(1);
     expect(e.firstAttemptWorstUsd).toBeCloseTo(one(8_000) + one(40_000), 10);
-    expect(e.retryAllowanceWorstUsd).toBeCloseTo(one(MAX_TOKENS_CAP), 10);
+    expect(e.retryAllowanceWorstUsd).toBeCloseTo(one(MAX_TOKENS_CAP) + one(MAX_TOKENS_CAP), 10);
     expect(e.totalWorstUsd).toBeCloseTo(e.firstAttemptWorstUsd + e.retryAllowanceWorstUsd, 12);
     // 20 requests: allowance 2: the two dearest
     const many = estimateItems(PRICED, Array.from({ length: 20 }, (_, i) => item(`k${i}`, 1_000, i < 2 ? 40_000 : 8_000)), 8_000);
     expect(many.retryAllowanceRequests).toBe(2);
-    expect(many.retryAllowanceWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
-    // a request that already has the output cap is never retried (truncated at the cap is final): it adds nothing to the allowance's worst case
-    const atCap = estimateItems(PRICED, [item('a', 1_000, MAX_TOKENS_CAP), item('b', 1_000, MAX_TOKENS_CAP)], MAX_TOKENS_CAP);
-    expect(atCap.retryAllowanceWorstUsd).toBe(0);
-    expect(atCap.totalWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
-    // below the cap: 32,000 -> 64,000 is two retries (the second is the last one that can differ)
-    expect(estimateItems(PRICED, [item('a', 1_000, 16_000)], 16_000).retryAllowanceWorstUsd).toBeCloseTo(one(32_000) + one(MAX_TOKENS_CAP), 10);
+    expect(many.retryAllowanceWorstUsd).toBeCloseTo(2 * (2 * one(MAX_TOKENS_CAP)), 10);
     // far cheaper than "every request on all attempts"
     const allAttempts = many.firstAttemptWorstUsd + 20 * (one(16_000) + one(32_000));
     expect(many.totalWorstUsd).toBeLessThan(allAttempts / 2);
+  });
+  it('at-cap retries: a stage WITHOUT content retries (S2, S3) prices no retry for a request already at the cap; a stage WITH content retries (S4) still prices every retry', () => {
+    const price = priceFor(PRICED);
+    const one = (maxTokens: number) => requestCostUsd(price, { inputTokens: 10_000, outputTokens: maxTokens });
+    const atCap = [item('a', 1_000, MAX_TOKENS_CAP), item('b', 1_000, MAX_TOKENS_CAP)];
+    // truncation-only stage: a request at the cap is never retried (truncated at the cap is final), so the allowance's worst case is 0
+    const s2 = estimateItems(PRICED, atCap, MAX_TOKENS_CAP, MAX_TOKENS_CAP, false);
+    expect(s2.retryAllowanceWorstUsd).toBe(0);
+    expect(s2.totalWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
+    // below the cap: 32,000 -> 64,000, then nothing more can differ
+    expect(estimateItems(PRICED, [item('a', 1_000, 16_000)], 16_000, MAX_TOKENS_CAP, false).retryAllowanceWorstUsd).toBeCloseTo(one(32_000) + one(MAX_TOKENS_CAP), 10);
+    // content-retry stage (S4: an answer whose evidence does not verify is asked again at the same max_tokens): both retries priced at the cap
+    const s4 = estimateItems(PRICED, atCap, MAX_TOKENS_CAP, MAX_TOKENS_CAP, true);
+    expect(s4.retryAllowanceRequests).toBe(1);
+    expect(s4.retryAllowanceWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
+    // and that is the default (conservative) when a caller does not say
+    expect(estimateItems(PRICED, atCap, MAX_TOKENS_CAP).retryAllowanceWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
   });
   it('retryAllowanceFor: RETRY_SHARE_MAX of the requests rounded up, immune to floating point (0.1 x 30 = 3)', () => {
     expect(RETRY_SHARE_MAX).toBe(0.1);

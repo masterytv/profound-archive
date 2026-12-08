@@ -30,6 +30,7 @@ import { addUsageTotals, emptyTotals, formatUsd, type UsageTotals } from './mode
 import type { StagePrompt } from './rt-prompts';
 import { ensureStagePrompt } from './rt-prompts';
 import { otherSubmitsInFlight, readRunState, realBatchIds, resolvePending, submitGuarded, unresolvedMarkers } from './batch-rt';
+import { makePendingMarker, parsePendingMarker } from '../../book-tally/lib/batch';
 import { rtInsert, rtInsertReturning, rtUpdateRun, selectAllKeyset, type Db } from './supabase';
 import { assertRunId } from './stage-common';
 
@@ -226,7 +227,8 @@ export async function estimateRun(ctx: EngineCtx, def: StageDef, o: EstimateOpti
   }
   await drain();
   if (items.length === 0) throw new EngineError('no requests could be built (nothing to estimate)');
-  const est = estimateItems(def.model, items, def.maxTokens);
+  // a stage that asks an answer again for its content (S4) keeps every retry priced at its max_tokens even at the cap
+  const est = estimateItems(def.model, items, def.maxTokens, MAX_TOKENS_CAP, def.retryableAnswers !== undefined);
   if (est.oversize.length) {
     throw new BudgetRefusal(
       `${est.oversize.length} request(s) have a prompt over the long-context guard of the price table (src/lib/ai/pricing.ts has no long-context tier): ` +
@@ -533,6 +535,11 @@ async function repairClaims(db: Db, runId: string): Promise<ReadonlySet<string>>
   return new Set(rec.keys);
 }
 
+/** The repair is the one-time repair of a PILOT run: refuses a run of any other scope. */
+function assertRepairable(run: Pick<RunRow, 'id' | 'scope'>): void {
+  if (run.scope !== 'pilot') throw new BudgetRefusal(`run ${run.id} is not a pilot-scope run (scope ${run.scope === null ? 'NULL' : `"${run.scope}"`}); --repair-truncated is the one-time repair of the S2 pilot only`);
+}
+
 export interface RepairEstimateOutcome extends EstimateOutcome {
   selection: RepairSelection;
   /** Repair attempts of the run so far: the spend before this repair. */
@@ -547,6 +554,7 @@ export interface RepairEstimateOutcome extends EstimateOutcome {
  * the repair is a separate row). Reads only.
  */
 export async function estimateRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o: EstimateOptions): Promise<RepairEstimateOutcome> {
+  assertRepairable(run);
   if (!run.estimate?.fingerprint) throw new BudgetRefusal(`run ${run.id} has no stored estimate; nothing to repair`);
   if (!SUBMITTABLE.includes(run.status)) throw new EngineError(`run ${run.id} has status "${run.status}"; a repair needs a run that is still open (${SUBMITTABLE.join(', ')})`);
   const useApi = o.client !== null && !o.dryRun;
@@ -621,6 +629,7 @@ export async function recordRepairEstimate(ctx: EngineCtx, r: { def: StageDef; r
   };
   const prev = await fetchRun(ctx.db, id);
   if (prev) {
+    if (prev.status === 'canceled') throw new EngineError(`repair ${id} was canceled; a run row cannot be changed or re-estimated under this run id (the owner decides how to proceed)`);
     if (prev.estimate?.fingerprint === e.fingerprint && Number(prev.budget_usd) === r.budgetUsd) return 'same';
     throw new EngineError(`repair ${id} is already recorded with different requests or a different cap (status "${prev.status}"); a run row cannot be changed`);
   }
@@ -646,10 +655,12 @@ export async function recordRepairEstimate(ctx: EngineCtx, r: { def: StageDef; r
  */
 export async function submitRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number }> {
   if (o.budgetUsd === undefined) throw new BudgetRefusal('Refusing to spend: --submit needs --budget-usd <cap> equal to the cap of the repair estimate');
-  const rec = await fetchRepairRecord(ctx.db, run.id);
+  assertRepairable(run);
+  let rec = await fetchRepairRecord(ctx.db, run.id);
   if (!rec) throw new BudgetRefusal(`Refusing to spend: no repair estimate recorded for ${run.id} (${repairRunIdOf(run.id)}); run --estimate --repair-truncated first`);
-  const recIds = rec.row.batch_ids ?? [];
-  if (rec.status !== 'estimated' || realBatchIds(recIds).length > 0 || unresolvedMarkers(recIds).length > 0) {
+  const unsubmitted = (r: RepairRecord) => r.status === 'estimated' && realBatchIds(r.row.batch_ids ?? []).length === 0 && unresolvedMarkers(r.row.batch_ids ?? []).length === 0;
+  // a record left "submitting" by a crash is reconciled below (after the run's own pending markers are settled); anything else submitted or closed is final
+  if (!unsubmitted(rec) && rec.status !== 'submitting') {
     throw new BudgetRefusal(`Refusing to spend: the repair of ${run.id} is already submitted or finished (record ${rec.id} has status "${rec.status}"); a request is repaired once`);
   }
   if (!SUBMITTABLE.includes(run.status)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has status "${run.status}"`);
@@ -665,6 +676,11 @@ export async function submitRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o
   });
   await assertNoConcurrentSubmit(ctx, run.id);
   await settlePending(ctx, def, o.adoptBatch);
+  await reconcileRepairRecord(ctx, run.id);
+  rec = (await fetchRepairRecord(ctx.db, run.id))!;
+  if (!unsubmitted(rec)) {
+    throw new BudgetRefusal(`Refusing to spend: the repair of ${run.id} is already submitted or in flight (record ${rec.id} has status "${rec.status}"); run --resume to collect and reconcile it; a request is repaired once`);
+  }
   const fresh = (await fetchRun(ctx.db, run.id))!;
   const refs = await fetchRawRefs(ctx.db, run.id);
   const progress = await batchProgress(ctx.makeClient(), realBatchIds(fresh.batch_ids), refs);
@@ -701,28 +717,109 @@ export async function submitRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o
   ctx.log(`  ${run.id}: submitting ${built.length} REPAIR requests (max_tokens ${REPAIR_MAX_TOKENS.toLocaleString('en-US')}) in ${chunks.length} batch(es); record ${rec.id}`);
   const client = ctx.makeClient();
   let status = fresh.status;
-  let recStatus = rec.status;
-  const recBatchIds: string[] = [];
   for (const chunk of chunks) {
     await assertNoConcurrentSubmit(ctx, run.id);
     assertSubmitGate({ capUsd: o.budgetUsd, recordedCapUsd: rec.budgetUsd, committedOthersUsd: await committedSpendUsd(ctx.db, rec.id), worstCaseUsd: Number(worstRecorded) });
-    const r = await submitGuarded({ db: ctx.db, client, runId: run.id, expectedStatus: status, requests: chunk, now: ctx.now, sleep: ctx.sleep });
+    const r = await createBatchGuarded(ctx, client, run.id, status, chunk, rec);
     status = 'submitted';
     ctx.log(`  ${run.id}: repair batch ${r.batchId} created with ${chunk.length} requests`);
-    // the repair record now holds the batch id too, so the money in flight is counted as committed by it
-    recBatchIds.push(r.batchId);
-    const n = await rtUpdateRun(ctx.db, rec.id, { batch_ids: [...recBatchIds], status: 'submitted' }, { ifStatus: recStatus });
-    if (n === 0) throw new EngineError(`REPAIR BATCH ${r.batchId} CREATED (recorded on run ${run.id}) but the repair record ${rec.id} could not be updated; run --resume (it collects the batch)`);
-    recStatus = 'submitted';
   }
   return { batches: chunks.length, requests: built.length };
 }
 
+/**
+ * Creates one batch through submitGuarded. When the chunk holds repair requests, the repair record gets its OWN pending marker (and status
+ * 'submitting') BEFORE the batch is created, so a crash between the creation and the update that records the batch id still counts the repair's
+ * cap as committed (runCommitmentUsd counts an unresolved marker); `reconcileRepairRecord` (run on --resume and before any submit) later
+ * resolves it from the run's own markers. The marker has the same request count and custom_id hash as the run's, which is how they are matched.
+ */
+async function createBatchGuarded(ctx: EngineCtx, client: Anthropic, runId: string, expectedStatus: string, chunk: BatchRequest[], rec: RepairRecord | null): Promise<{ batchId: string }> {
+  const withRepair = rec !== null && chunk.some((q) => isRepairCustomId(q.custom_id));
+  let recIds: string[] = [];
+  let marker = '';
+  if (withRepair) {
+    const cur = (await fetchRun(ctx.db, rec!.id))!;
+    recIds = cur.batch_ids ?? [];
+    marker = makePendingMarker(chunk.map((q) => q.custom_id), ctx.now());
+    const n = await rtUpdateRun(ctx.db, rec!.id, { status: 'submitting', batch_ids: [...recIds, marker] }, { ifStatus: cur.status });
+    if (n === 0) throw new EngineError(`the repair record ${rec!.id} changed while submitting; nothing was sent (run --resume, then try again)`);
+  }
+  const r = await submitGuarded({ db: ctx.db, client, runId, expectedStatus, requests: chunk, now: ctx.now, sleep: ctx.sleep });
+  if (withRepair) {
+    const n = await rtUpdateRun(ctx.db, rec!.id, { status: 'submitted', batch_ids: [...recIds, marker, r.batchId] }, { ifStatus: 'submitting' });
+    if (n === 0) throw new EngineError(`REPAIR BATCH ${r.batchId} CREATED (recorded on run ${runId}) but the repair record ${rec!.id} could not be updated; run --resume (it collects the batch and reconciles the record)`);
+  }
+  return { batchId: r.batchId };
+}
+
+/**
+ * Resolves the repair record's pending markers from the run's own (the run's marker for the same chunk has the same request count and hash and is
+ * followed by the real batch id once settled): the batch id (or a void marker) is copied after the record's marker. A record marker with no
+ * counterpart on the run, older than the submit lock window, means the batch was never created (the run's marker is written first): it is voided.
+ * Then the record's status follows its ids (submitted with a batch, estimated without). Idempotent; call after settlePending.
+ */
+export async function reconcileRepairRecord(ctx: EngineCtx, runId: string): Promise<boolean> {
+  const rec = await fetchRepairRecord(ctx.db, runId);
+  if (!rec || ['completed', 'failed', 'canceled'].includes(rec.status)) return false;
+  const recIds = rec.row.batch_ids ?? [];
+  const pending = unresolvedMarkers(recIds);
+  if (pending.length === 0 && rec.status !== 'submitting') return false;
+  const runIds = (await readRunState(ctx.db, runId)).batch_ids;
+  let out = [...recIds];
+  for (const m of pending) {
+    const at = runIds.findIndex((e) => { const p = parsePendingMarker(e); return p !== null && p.nRequests === m.nRequests && p.sha12 === m.sha12; });
+    let entry: string | null = null;
+    if (at < 0) {
+      if (ctx.now().getTime() - m.at.getTime() >= SUBMIT_LOCK_WINDOW_MS) entry = `void:${ctx.now().toISOString()}`;
+    } else {
+      const next = runIds[at + 1];
+      if (next !== undefined && !next.startsWith('pending:')) entry = next;
+    }
+    if (entry === null || out.includes(entry)) continue;
+    const i = out.indexOf(m.raw);
+    out = [...out.slice(0, i + 1), entry, ...out.slice(i + 1)];
+  }
+  const left = unresolvedMarkers(out).length;
+  const status = left > 0 ? rec.status : (realBatchIds(out).length > 0 ? 'submitted' : 'estimated');
+  if (out.length === recIds.length && status === rec.status) return false;
+  const n = await rtUpdateRun(ctx.db, rec.id, { batch_ids: out, status }, { ifStatus: rec.status });
+  if (n === 0) throw new EngineError(`repair record ${rec.id} changed while reconciling; retry`);
+  ctx.log(`  ${runId}: repair record ${rec.id} reconciled (status "${status}"${left ? `, ${left} marker(s) still unresolved` : ''})`);
+  return true;
+}
+
+/**
+ * `--repair-truncated --cancel`: abandons a recorded repair that has NOT been submitted (no batch, no pending marker), so no manual database edit is
+ * needed. The record becomes 'canceled' (final: a run row cannot be changed or re-estimated), its claim on the waiting requests is released,
+ * and it commits nothing. Refused once a batch exists or a submission is in flight.
+ */
+export async function cancelRepair(ctx: EngineCtx, run: RunRow): Promise<'canceled' | 'already_canceled'> {
+  assertRepairable(run);
+  const rec = await fetchRepairRecord(ctx.db, run.id);
+  if (!rec) throw new EngineError(`no repair estimate is recorded for ${run.id} (${repairRunIdOf(run.id)}); nothing to cancel`);
+  if (rec.status === 'canceled') return 'already_canceled';
+  const ids = rec.row.batch_ids ?? [];
+  if (rec.status !== 'estimated' || realBatchIds(ids).length > 0 || unresolvedMarkers(ids).length > 0) {
+    throw new BudgetRefusal(`Refusing to cancel: the repair record ${rec.id} has status "${rec.status}" and holds ${realBatchIds(ids).length} batch(es) / ${unresolvedMarkers(ids).length} pending marker(s); only an unsubmitted repair can be canceled (collect with --resume)`);
+  }
+  const refs = await fetchRawRefs(ctx.db, run.id);
+  if ([...keyStates(refs, run.id).values()].some((s) => s.repaired)) throw new BudgetRefusal(`Refusing to cancel: run ${run.id} already has repair attempts`);
+  const n = await rtUpdateRun(ctx.db, rec.id, { status: 'canceled', finished_at: ctx.now().toISOString() }, { ifStatus: 'estimated' });
+  if (n === 0) throw new EngineError(`repair record ${rec.id} changed while canceling; nothing was canceled`);
+  return 'canceled';
+}
+
 /** Marks the repair record completed once every request it claimed has its repair attempt resolved (collected, not waiting for a free retry). */
-async function settleRepairRecord(ctx: EngineCtx, def: StageDef, runId: string, refs: readonly RawRef[], states: ReadonlyMap<string, KeyState>, allEnded: boolean): Promise<string | null> {
+async function settleRepairRecord(ctx: EngineCtx, def: StageDef, runId: string, refs: readonly RawRef[], states: ReadonlyMap<string, KeyState>, counts: ReadonlyMap<number, number>, allEnded: boolean): Promise<string | null> {
   const rec = await fetchRepairRecord(ctx.db, runId);
   if (!rec || ['completed', 'failed', 'canceled'].includes(rec.status) || !allEnded) return null;
-  const done = rec.keys.every((k) => { const s = states.get(k); return !!s && s.repaired && outcomeOf(s.last, s.maxAttempt, s.billed).action !== 'retry'; });
+  if (unresolvedMarkers(rec.row.batch_ids ?? []).length > 0) return null;
+  // resolved = no answer left to wait for: the last response is final by its outcome, OR it already has a row (a request marked not retried,
+  // e.g. retry_refused_by_cap, carries a failed row although its outcome is still "retry": the same rule as wantOf)
+  const done = rec.keys.every((k) => {
+    const s = states.get(k);
+    return !!s && s.repaired && (outcomeOf(s.last, s.maxAttempt, s.billed).action !== 'retry' || (counts.get(s.last.id) ?? 0) > 0);
+  });
   if (!done) return null;
   const repairRefs = refs.filter((r) => isRepairCustomId(r.custom_id));
   const totals = emptyTotals();
@@ -794,7 +891,8 @@ export async function settlePending(ctx: EngineCtx, def: Pick<StageDef, 'runId'>
 
 /** Refuses while another run has an unresolved pending marker younger than SUBMIT_LOCK_WINDOW_MS (a submit is in flight). */
 export async function assertNoConcurrentSubmit(ctx: Pick<EngineCtx, 'db' | 'now'>, runId: string): Promise<void> {
-  const busy = await otherSubmitsInFlight(ctx.db, runId, ctx.now(), SUBMIT_LOCK_WINDOW_MS);
+  // the run's own repair record (`<run>-repair`) carries a marker of the run's own submission: not another submit
+  const busy = await otherSubmitsInFlight(ctx.db, [runId, `${runId}${REPAIR_RUN_SUFFIX}`], ctx.now(), SUBMIT_LOCK_WINDOW_MS);
   if (busy.length) {
     throw new BudgetRefusal(
       `Refusing to submit: run ${busy.map((b) => b.runId).join(', ')} has a submission in flight (pending marker created within the last ${SUBMIT_LOCK_WINDOW_MS / 60_000} minutes). ` +
@@ -820,6 +918,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   });
   await assertNoConcurrentSubmit(ctx, run.id);
   await settlePending(ctx, def, o.adoptBatch);
+  await reconcileRepairRecord(ctx, run.id);
   const fresh = (await fetchRun(ctx.db, run.id))!;
   const refs = await fetchRawRefs(ctx.db, run.id);
   const progress = await batchProgress(ctx.makeClient(), realBatchIds(fresh.batch_ids), refs);
@@ -847,12 +946,12 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
 
   // Rebuild every request: the fingerprint must equal the estimate's (transcripts, prompt, model, settings unchanged).
   const lines: string[] = [];
-  const built: Array<{ key: string; attempt: number; maxTokens: number; req: BatchRequest; size: number }> = [];
+  const built: Array<{ key: string; attempt: number; maxTokens: number; req: BatchRequest; size: number; repair: boolean }> = [];
   for await (const r of def.build(only)) {
     lines.push(r.line);
     if (!only.has(r.key)) continue;
     const size = Buffer.byteLength(JSON.stringify(r.params.system ?? '')) + Buffer.byteLength(String(r.params.messages[0].content)) + 2000;
-    built.push({ key: r.key, attempt: r.attempt, maxTokens: r.maxTokens, req: { custom_id: customIdFor(def, r.key, r.attempt, r.repair), params: r.params as BatchRequest['params'] }, size });
+    built.push({ key: r.key, attempt: r.attempt, maxTokens: r.maxTokens, req: { custom_id: customIdFor(def, r.key, r.attempt, r.repair), params: r.params as BatchRequest['params'] }, size, repair: r.repair });
   }
   if (fingerprint(lines) !== run.estimate.fingerprint) {
     throw new BudgetRefusal(`Refusing to spend: the requests changed since the estimate for ${run.id} (fingerprint mismatch: transcripts, prompt, model or settings differ); re-run --estimate`);
@@ -862,13 +961,26 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   const spent = spentUsd(def.model, refs);
   const refused: string[] = [];
   let queued = 0;
+  let queuedRepair = 0;
   const keep = new Set<string>();
+  // The free retry of an unbilled REPAIR attempt is gated against the REPAIR record's own cap (what the repair itself has spent so far + what is queued
+  // for it), not the run's cap: the run's cap was sized for the first attempts and may have no headroom left by design.
+  const repairRec = built.some((b) => b.repair) ? await fetchRepairRecord(ctx.db, run.id) : null;
+  const repairSpent = spentUsd(def.model, refs.filter((r) => isRepairCustomId(r.custom_id)));
+  const repairCommitted = repairRec ? await committedSpendUsd(ctx.db, repairRec.id) : 0;
   for (const b of built) {
     if (b.attempt === 1) { keep.add(b.key); continue; }
-    const worst = queuedRetriesWorstUsd(def.model, [{ key: b.key, maxTokens: b.maxTokens }], run.estimate.prompt_tokens_by_key ?? {});
     try {
-      assertRetryBudget({ capUsd: o.budgetUsd, spentUsd: spent, queuedWorstUsd: queued + worst, committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD });
-      queued += worst;
+      if (b.repair) {
+        if (!repairRec) throw new BudgetRefusal(`no recorded repair for the repair attempt of ${b.key}`);
+        const worst = queuedRetriesWorstUsd(def.model, [{ key: b.key, maxTokens: b.maxTokens }], repairRec.row.estimate?.prompt_tokens_by_key ?? run.estimate.prompt_tokens_by_key ?? {});
+        assertRetryBudget({ capUsd: repairRec.budgetUsd, spentUsd: repairSpent, queuedWorstUsd: queuedRepair + worst, committedOthersUsd: repairCommitted, studyBudgetUsd: STUDY_BUDGET_USD });
+        queuedRepair += worst;
+      } else {
+        const worst = queuedRetriesWorstUsd(def.model, [{ key: b.key, maxTokens: b.maxTokens }], run.estimate.prompt_tokens_by_key ?? {});
+        assertRetryBudget({ capUsd: o.budgetUsd, spentUsd: spent, queuedWorstUsd: queued + worst, committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD });
+        queued += worst;
+      }
       keep.add(b.key);
     } catch (e) {
       if (!(e instanceof BudgetRefusal)) throw e;
@@ -896,7 +1008,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
       capUsd: o.budgetUsd, recordedCapUsd: Number(run.budget_usd), committedOthersUsd: await committedSpendUsd(ctx.db, run.id),
       worstCaseUsd: Number(run.estimate.total_worst_usd),
     });
-    const r = await submitGuarded({ db: ctx.db, client, runId: run.id, expectedStatus: status, requests: chunk, now: ctx.now, sleep: ctx.sleep });
+    const r = await createBatchGuarded(ctx, client, run.id, status, chunk, repairRec ?? (chunk.some((q) => isRepairCustomId(q.custom_id)) ? await fetchRepairRecord(ctx.db, run.id) : null));
     status = 'submitted';
     ctx.log(`  ${run.id}: batch ${r.batchId} created with ${chunk.length} requests`);
   }
@@ -940,6 +1052,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   }
   if (run.status === 'estimated' && realBatchIds(run.batch_ids).length === 0) throw new EngineError(`run ${run.id} was never submitted (status "estimated"); nothing to collect`);
   await settlePending(ctx, def, o.adoptBatch);
+  await reconcileRepairRecord(ctx, run.id);
   const fresh = (await fetchRun(ctx.db, run.id))!;
   const client = ctx.makeClient();
   const mem = new Map<string, StoredMessage | null>();
@@ -1018,7 +1131,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   const totals = emptyTotals();
   for (const r of refs) if (r.usage) addUsageTotals(totals, def.model, r.usage);
   let status = (await readRunState(ctx.db, run.id)).status;
-  const repairNote = await settleRepairRecord(ctx, def, run.id, refs, states, waiting.length === 0);
+  const repairNote = await settleRepairRecord(ctx, def, run.id, refs, states, counts, waiting.length === 0);
   if (repairNote) ctx.log(`  ${run.id}: ${repairNote}`);
   if (unresolved === 0 && waiting.length === 0) {
     const notes = def.finalize ? await def.finalize() : [];

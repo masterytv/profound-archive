@@ -258,11 +258,11 @@ export async function voidPending(i: VoidPendingInput): Promise<{ status: string
  * `windowMs` before `now`. The guard behind "one submit at a time": the check is made right before each batch is created.
  * (Not a lock: two processes that check within the same few milliseconds could both pass; the README says to run one submit at a time.)
  */
-export async function otherSubmitsInFlight(db: Db, selfRunId: string, now: Date, windowMs: number): Promise<Array<{ runId: string; marker: string }>> {
+export async function otherSubmitsInFlight(db: Db, selfRunId: string | readonly string[], now: Date, windowMs: number): Promise<Array<{ runId: string; marker: string }>> {
   const rows = await selectAll<{ id: string; batch_ids: string[] | null }>(db, 'rt_runs', 'id, batch_ids', { orderBy: 'id' });
   const out: Array<{ runId: string; marker: string }> = [];
   for (const r of rows) {
-    if (r.id === selfRunId) continue;
+    if (typeof selfRunId === 'string' ? r.id === selfRunId : selfRunId.includes(r.id)) continue;
     for (const m of unresolvedMarkers(r.batch_ids ?? [])) {
       const age = now.getTime() - m.at.getTime();
       if (age < windowMs) out.push({ runId: r.id, marker: m.raw });

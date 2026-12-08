@@ -12,10 +12,10 @@
  *   --recall-check (S4, pilot)      the contradiction recall check of PROTOCOL 8a: a separate run that re-aligns 15 seeded pilot
  *                                   pairs with the other model; --upstream-run is then the primary S4 pilot run
  *   --recall-report                 read-only: the disagreements of a recall run, for the owner
- *   --repair-truncated (S2, --pilot) with --estimate / --submit: the ONE-TIME repair of the S2 pilot (owner decision 2026-12-08). Re-submits, as new
+ *   --repair-truncated (S2, --pilot) with --estimate / --submit / --cancel: the ONE-TIME repair of the S2 pilot (owner decision 2026-12-08). Re-submits, as new
  *                                   attempts of the same run, only the requests whose latest attempt was cut off at max_tokens below 64,000, each once,
  *                                   at max_tokens 64,000. Same gates as any run: its own estimate and cap (recorded as rt_runs `<run>-repair`), then --submit
- *                                   with the same cap. Collect with the ordinary --resume. There is no other way to raise max_tokens of an existing run.
+ *                                   with the same cap. Collect with the ordinary --resume; --cancel abandons an unsubmitted repair. There is no other way to raise max_tokens of an existing run.
  * Exactly one of --pilot / --full / --long-run picks the cohort. Nothing here ever updates or deletes an existing row.
  */
 import path from 'path';
@@ -24,7 +24,7 @@ import { PILOT_SAMPLE_RELATIVE_PATH, PILOT_SHA_RELATIVE_PATH, STUDY_BUDGET_USD, 
 import { CliError, gitSha, helpText, parseCli, str, type OptDef } from './cli';
 import { createAnthropicClient, requireEnv, type Env } from './env';
 import {
-  collectRun, estimateLines, estimateRepair, estimateRun, fetchRun, recordEstimate, recordRepairEstimate, repairEstimateLines, repairRunIdOf, submitRepair, submitRun,
+  cancelRepair, collectRun, estimateLines, estimateRepair, estimateRun, fetchRun, recordEstimate, recordRepairEstimate, repairEstimateLines, repairRunIdOf, submitRepair, submitRun,
   type EngineCtx, type RunRow, type StageDef,
 } from './engine';
 import { formatProjection, projectFullFromPilot } from './estimate';
@@ -96,6 +96,7 @@ export const OPTIONS: Record<string, OptDef> = {
   submit: { type: 'boolean', help: 'SPENDS MONEY: submit the estimated requests (needs --budget-usd equal to the estimate cap)' },
   'confirm-spend': { type: 'boolean', help: 'alias of --submit (the name PROTOCOL section 7 uses)' },
   'repair-truncated': { type: 'boolean', help: 'S2 --pilot only, with --estimate or --submit: ONE-TIME repair: re-submit once, at max_tokens 64,000, the requests whose latest attempt was cut off at max_tokens below 64,000 (own estimate and cap; collect with --resume)' },
+  cancel: { type: 'boolean', help: 'with --repair-truncated: abandon a RECORDED but UNSUBMITTED repair (sets rt_runs <run>-repair to canceled; refused once it holds a batch). Final: the repair cannot be re-estimated under this run id' },
   'recall-check': { type: 'boolean', help: 'S4, with --pilot: the contradiction recall check (PROTOCOL 8a): 15 seeded pilot pairs re-aligned by the OTHER model; --upstream-run = the primary S4 run' },
   'recall-report': { type: 'boolean', help: 'read-only: print the recall run\'s disagreements with the primary run (ids only)' },
   resume: { type: 'boolean', help: 'collect finished batches and store the results (never submits)' },
@@ -126,9 +127,10 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   const v = parsed.values;
   const actions = ([
     v.estimate === true && 'estimate', (v.submit === true || v['confirm-spend'] === true) && 'submit', v.resume === true && 'resume',
-    str(v['void-pending']) !== undefined && 'void-pending', v['recall-report'] === true && 'recall-report',
-  ].filter(Boolean)) as Array<'estimate' | 'submit' | 'resume' | 'void-pending' | 'recall-report'>;
-  if (actions.length !== 1) throw new CliError('give exactly one of --estimate, --submit (or --confirm-spend), --resume, --void-pending <marker>, --recall-report');
+    str(v['void-pending']) !== undefined && 'void-pending', v['recall-report'] === true && 'recall-report', v.cancel === true && 'cancel',
+  ].filter(Boolean)) as Array<'estimate' | 'submit' | 'resume' | 'void-pending' | 'recall-report' | 'cancel'>;
+  if (actions.length !== 1) throw new CliError('give exactly one of --estimate, --submit (or --confirm-spend), --resume, --void-pending <marker>, --recall-report (or --repair-truncated --cancel)');
+  if (v.cancel === true && v['repair-truncated'] !== true) throw new CliError('--cancel goes only with --repair-truncated (it cancels a recorded, unsubmitted repair)');
   const action = actions[0];
   const mode = modeOf(v);
   const recall = v['recall-check'] === true || action === 'recall-report';
@@ -148,7 +150,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   if (v['repair-truncated'] === true) {
     if (hooks.stage !== 'S2') throw new CliError('--repair-truncated belongs to the S2 script (s2/segment.ts) and is a one-time repair of the S2 pilot');
     if (mode !== 'pilot') throw new CliError('--repair-truncated is the one-time repair of the S2 pilot: use --pilot');
-    if (action !== 'estimate' && action !== 'submit') throw new CliError('--repair-truncated goes with --estimate or --submit only; collect the repair with the ordinary --resume');
+    if (action !== 'estimate' && action !== 'submit' && action !== 'cancel') throw new CliError('--repair-truncated goes with --estimate, --submit or --cancel only; collect the repair with the ordinary --resume');
     if (numOpt(v['max-tokens'], 'max-tokens') !== undefined) throw new CliError('--repair-truncated always uses max_tokens 64,000; --max-tokens is not accepted');
     await runRepair(hooks, ctx, { action, runId, budgetUsd, dry: v['dry-run'] === true, env, adoptBatch: str(v['adopt-batch']) });
     return;
@@ -228,7 +230,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
 /** `--repair-truncated`: estimate or submit the one-time repair of a run's truncated requests (lib/engine.ts estimateRepair / submitRepair). */
 async function runRepair(
   hooks: StageHooks, ctx: EngineCtx,
-  o: { action: 'estimate' | 'submit'; runId: string; budgetUsd: number | undefined; dry: boolean; env: Env; adoptBatch: string | undefined },
+  o: { action: 'estimate' | 'submit' | 'cancel'; runId: string; budgetUsd: number | undefined; dry: boolean; env: Env; adoptBatch: string | undefined },
 ): Promise<void> {
   const { log, db } = ctx;
   if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
@@ -239,6 +241,11 @@ async function runRepair(
   const def = await hooks.fromRun(ctx, run, o.env);
   priceFor(def.model);
   const script = hooks.script;
+  if (o.action === 'cancel') {
+    const r = await cancelRepair(ctx, run);
+    log(r === 'canceled' ? `canceled ${repairRunIdOf(o.runId)}: no batch was ever created; the waiting requests are released (the record is final)` : `${repairRunIdOf(o.runId)} is already canceled; nothing written`);
+    return;
+  }
   if (o.action === 'submit') {
     const r = await submitRepair(ctx, def, run, { budgetUsd: o.budgetUsd, adoptBatch: o.adoptBatch });
     log(`submitted ${r.requests} repair requests in ${r.batches} batch(es). Collect with: ${script} --pilot --resume`);
