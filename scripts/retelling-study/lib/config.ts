@@ -160,7 +160,7 @@ export const STUDY_DATE_TAG = '20261207';
  * S2's floor is MAX_TOKENS_CAP itself (owner decision 2026-12-08, after the S2 pilot): 74 of its 114 answers were cut off at 16,000
  * because the reasoning tokens count as output (finished answers averaged 7,083 output tokens, the longest 15,711), so every S2 first
  * attempt (pilot, full, long-run) asks for 64,000. A request cut off even then is not retried: it is excluded as truncated_at_cap.
- * S3 and S4 keep their floors. No temperature is sent: the 5.5
+ * S3's floor is also MAX_TOKENS_CAP (owner decision 2026-12-08, after the S2 pilot); S4 keeps its floor. No temperature is sent: the 5.5
  * models reject non-default sampling parameters (book-tally README section 2); see the README.
  */
 export const STAGE_SETTINGS = {
@@ -209,6 +209,25 @@ export function recordedOutputModel(model: OutputModel, id = S2_FLAT_OUTPUT_MODE
 export function s2OutputModelOfRun(params: Record<string, any> | null | undefined): OutputModel {
   const rec = params?.output_model as Partial<OutputModel> | undefined;
   if (rec === undefined || rec === null) return { ...S2_LEGACY_OUTPUT_MODEL };
+  const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (!ok(rec.thinking) || !ok(rec.perUnit) || !(typeof rec.wordsPerUnit === 'number' && rec.wordsPerUnit > 0)) {
+    throw new Error(`run params.output_model is malformed: ${JSON.stringify(rec)}`);
+  }
+  return { thinking: rec.thinking as number, perUnit: rec.perUnit as number, wordsPerUnit: rec.wordsPerUnit };
+}
+
+/**
+ * S3 output models. S3 records its model in `params.output_model` from 2026-12-08 on (before any S3 run was recorded), so a later change to
+ * OUTPUT_ASSUMPTION.S3 or to MAX_TOKENS_CAP cannot change the request lines (max_tokens, hence the fingerprint) of a recorded S3 run.
+ * A run recorded without one is rebuilt with S3_LEGACY_OUTPUT_MODEL, the numbers OUTPUT_ASSUMPTION.S3 had then. Never change these numbers.
+ */
+export const S3_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 2500, perUnit: 70, wordsPerUnit: 20 });
+export const S3_OUTPUT_MODEL_ID = 's3-length-v1';
+
+/** The output model a stored run was estimated with: its recorded `params.output_model`, or `legacy` when it records none. */
+export function outputModelOfRun(params: Record<string, any> | null | undefined, legacy: Readonly<OutputModel>): OutputModel {
+  const rec = params?.output_model as Partial<OutputModel> | undefined;
+  if (rec === undefined || rec === null) return { ...legacy };
   const ok = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   if (!ok(rec.thinking) || !ok(rec.perUnit) || !(typeof rec.wordsPerUnit === 'number' && rec.wordsPerUnit > 0)) {
     throw new Error(`run params.output_model is malformed: ${JSON.stringify(rec)}`);

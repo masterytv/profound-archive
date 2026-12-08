@@ -1,7 +1,7 @@
 /**
  * S3 stage definition: plan (the usable tellings of S2), request building, response storage, SET_PIECE by code.
  */
-import { OUTPUT_ASSUMPTION, STAGE_SETTINGS, type StudyMode } from '../lib/config';
+import { OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, STAGE_SETTINGS, type OutputModel, type StudyMode } from '../lib/config';
 import { assertReuseCompatible, groupByRun, ownVideos, s2Reuse, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, readPilotShaRecord, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, fetchRun, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -70,6 +70,8 @@ export interface S3StageInput {
   runId: string;
   model: string;
   effort: (typeof STAGE_SETTINGS)['S3']['effort'];
+  /** Output model the requests are sized with; a new plan records it in params.output_model, a stored run is rebuilt with it. */
+  outputModel?: OutputModel;
   maxTokens: number;
   prompt: StagePrompt;
   snapshotRunId: string;
@@ -88,7 +90,7 @@ export function makeS3Stage(i: S3StageInput): StageDef {
     if (!r) throw new Error(`video ${v} of the plan is not in the snapshot`);
     return r;
   };
-  const a = OUTPUT_ASSUMPTION.S3;
+  const a = i.outputModel ?? OUTPUT_ASSUMPTION.S3;
   const def: StageDef = {
     stage: 'S3', passTag: STAGE_SETTINGS.S3.tag, runId: i.runId, model: i.model, effort: i.effort, maxTokens: i.maxTokens, prompt: i.prompt, keys,
     async *build(overrides?: ReadonlyMap<string, Overrides>): AsyncGenerator<BuiltRequest> {
@@ -231,10 +233,12 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   }
   const plan: S3Plan = { s2_run_id: s2.id, people: ex.people, ...(reuse ? { reuse } : {}) };
   const rows = await readSnapshot(ctx.db, snapshotRunId);
-  const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan });
+  const outputModel = { ...OUTPUT_ASSUMPTION.S3 };
+  const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel });
   const params = stageParams({
     stage: 'S3', mode: o.mode, prompt, maxTokens, effort, snapshotRunId, s1RunId: String(s2.params.s1_run_id), plan,
     extra: {
+      output_model: recordedOutputModel(outputModel, S3_OUTPUT_MODEL_ID),
       upstream_run_id: s2.id, upstream_plan_sha256: s2.params.plan_sha256,
       ...(s2.params.pilot_sample_sha256 ? { pilot_sample_sha256: s2.params.pilot_sample_sha256 } : {}),
       exclusions: {
@@ -259,5 +263,6 @@ export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> 
   return makeS3Stage({
     db: ctx.db, runId: run.id, model: run.model, effort: run.effort as 'medium', maxTokens: Number(run.params.max_tokens), prompt,
     snapshotRunId, snapshotRows: rows, plan: run.params.plan as S3Plan,
+    outputModel: outputModelOfRun(run.params, S3_LEGACY_OUTPUT_MODEL),
   });
 }

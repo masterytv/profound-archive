@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { STAGE_SETTINGS } from '../lib/config';
+import { OUTPUT_ASSUMPTION, outputModelOfRun, S3_LEGACY_OUTPUT_MODEL, STAGE_SETTINGS } from '../lib/config';
 import type { EngineCtx } from '../lib/engine';
 import { buildStudyCohort } from '../lib/cohort';
 import { sha256Hex, wordCount } from '../lib/hash';
@@ -99,6 +99,8 @@ describe('S1: long-run S3 reuses only the tellings the full S3 run actually extr
     const plan = p.params.plan as { s2_run_id: string; reuse: { s2_run_id: string; s3_run_id: string; videos: string[]; s2_videos: string[] } };
     expect(plan.reuse).toEqual({ s2_run_id: 'rt-s2-full-20261207', s3_run_id: 'rt-s3-full-20261207', videos: ['a1', 'a2'], s2_videos: ['a1', 'a2', 'a3', 'a4'] });
     expect(p.def.keys).toEqual(['a3', 'a4', 'a5']);                          // a3, a4 are extracted by the long run too
+    // S3 records the output model its requests were sized with (owner decision 2026-12-08)
+    expect(p.params.output_model).toEqual({ id: 's3-length-v1', ...OUTPUT_ASSUMPTION.S3 });
     // building the requests of a3 / a4 must find their S2 segments in the FULL S2 run, a5's in the long S2 run
     const built: string[] = [];
     for await (const r of p.def.build()) built.push(r.key);
@@ -226,5 +228,17 @@ describe('S2 long-run plan (planS2) on a small synthetic S1 cohort', () => {
     const changedFlow = flow.map((r, n) => (n === 0 ? { ...r, remaining: r.remaining + 1 } : r));
     const badF = cohortFixture({ s1Params: { thresholds: jsonbOrder(thresholds), flow: jsonbOrder(changedFlow) } });
     await expect(buildStudyCohort({ db: badF.f.db, mode: 'long_run', log: () => undefined })).rejects.toThrow(/flow table .* differs/);
+  });
+});
+
+describe('S3 output model of a stored run (owner decision 2026-12-08)', () => {
+  it('a run with no recorded output_model is rebuilt with the frozen legacy S3 model; a recorded one is used as recorded', () => {
+    expect(outputModelOfRun({}, S3_LEGACY_OUTPUT_MODEL)).toEqual({ thinking: 2500, perUnit: 70, wordsPerUnit: 20 });
+    expect(outputModelOfRun({ output_model: { id: 'x', thinking: 9000, perUnit: 0, wordsPerUnit: 20 } }, S3_LEGACY_OUTPUT_MODEL))
+      .toEqual({ thinking: 9000, perUnit: 0, wordsPerUnit: 20 });
+  });
+  it('a malformed recorded output_model is refused', () => {
+    expect(() => outputModelOfRun({ output_model: { thinking: -1, perUnit: 0, wordsPerUnit: 20 } }, S3_LEGACY_OUTPUT_MODEL)).toThrow(/malformed/);
+    expect(() => outputModelOfRun({ output_model: { thinking: 1, perUnit: 0, wordsPerUnit: 0 } }, S3_LEGACY_OUTPUT_MODEL)).toThrow(/malformed/);
   });
 });

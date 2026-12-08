@@ -446,7 +446,7 @@ reasoning); 74 were cut off at 16,000. The retry allowance (10%, 12 requests) wa
 
 **Owner decision.**
 1. **S2's floor is 64,000** (`STAGE_SETTINGS.S2.maxTokens = MAX_TOKENS_CAP`, `lib/config.ts`): every S2 first attempt (pilot, full, long-run) is
-   sent at 64,000. `MAX_TOKENS_CAP` is not raised. S3 (24,000) and S4 (16,000) are unchanged. A request cut off even at 64,000 is not retried
+   sent at 64,000. `MAX_TOKENS_CAP` is not raised. S4 (16,000) is unchanged; S3 was raised to 64,000 too (see the S3 note below). A request cut off even at 64,000 is not retried
    (a retry could not help); it is stored with `error = truncated_at_output_cap_64000` and excluded as `truncated_at_cap` (its own flow line).
 2. **The estimate.** `OUTPUT_ASSUMPTION.S2` is now a flat 7,083 output tokens per request (`thinking: 7083, perUnit: 0`), the pilot's mean of the
    finished answers. That mean leaves out the 74 answers that needed more than 16,000, so the **expected** cost is an under-estimate; the
@@ -524,3 +524,13 @@ Postgres `jsonb` returns object keys in its own order, so a value read back from
 S1 thresholds and flow, file hashes, plans) is **never** compared or hashed with a plain `JSON.stringify`. Use `sameJson` /
 `canonicalJson` (`lib/hash.ts`: keys sorted recursively, arrays in order); `planSha256` uses it. `tests/canonical-json.test.ts`
 scans the sources for the old pattern.
+
+### S3 floor 64,000 and a recorded output model (owner decision 2026-12-08)
+
+After the S2 pilot (repaired answers averaged about 31,800 output tokens, almost all hidden reasoning), S3's floor was raised from 24,000
+to 64,000 (`STAGE_SETTINGS.S3.maxTokens`) before any S3 run was recorded. Every S3 first attempt is sent at 64,000; a request cut off even
+then is excluded as `truncated_at_cap`, and S3 prices no truncation retries (it has no content retries). Like S2, an S3 estimate records
+the output model its requests were sized with in `params.output_model` (id `s3-length-v1`), and `s3FromRun` rebuilds a stored run with it
+(none recorded = `S3_LEGACY_OUTPUT_MODEL`), so a later change to `OUTPUT_ASSUMPTION.S3` or `MAX_TOKENS_CAP` cannot break a recorded S3 run's
+fingerprints. `OUTPUT_ASSUMPTION.S3` (2,500 + 70 per 20 words) is not updated from S2: S3's own pilot supplies its actual output sizes, and
+the expected cost it prints is likely an under-estimate (the cap is checked against the worst case, not the expected cost).

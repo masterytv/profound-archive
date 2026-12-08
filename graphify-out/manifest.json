@@ -6810,9 +6810,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/config.ts": {
-    "mtime": 1796749640.4710665,
-    "seen": 1796749669.7006855,
-    "ast_hash": "41ddd3eed4cf044aa9ce527fe4433090",
+    "mtime": 1796749795.9920309,
+    "seen": 1796749841.928197,
+    "ast_hash": "ece72d48634ceca9e11c83cf80031cb4",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/csv.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796749659.6908398,
-    "seen": 1796749669.7161942,
-    "ast_hash": "e8df4aeea471b79f7f325b3c35a87abb",
+    "mtime": 1796749805.1912234,
+    "seen": 1796749841.9511087,
+    "ast_hash": "9b154ace9a2bd54a22d72be4d929e25f",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7020,9 +7020,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/README.md": {
-    "mtime": 1796737230.8428252,
-    "seen": 1796737238.751522,
-    "ast_hash": "a6754d0bf0076922bb63d88e7ed979de",
+    "mtime": 1796749805.1842215,
+    "seen": 1796749841.9516256,
+    "ast_hash": "620fd51c29cdbe82f0617b0b89eb43be",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/personmap.ts": {
@@ -7242,9 +7242,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s3/stage.ts": {
-    "mtime": 1796683416.6777024,
-    "seen": 1796683752.3813198,
-    "ast_hash": "f5a711df012834a5efa060832862f05e",
+    "mtime": 1796749805.1835597,
+    "seen": 1796749841.9290736,
+    "ast_hash": "ebaa31a2ff8749dce52c4dda453b4bc3",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/align.ts": {
@@ -7392,9 +7392,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/long-run.test.ts": {
-    "mtime": 1796685066.8964732,
-    "seen": 1796685224.9150846,
-    "ast_hash": "d93ea24026bd58b4b417df08b002cee4",
+    "mtime": 1796749818.0051422,
+    "seen": 1796749841.9294577,
+    "ast_hash": "366fe30bd12a9e817472af90ee0e88d9",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/canonical-json.test.ts": {
