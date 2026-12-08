@@ -218,7 +218,8 @@ export function s2OutputModelOfRun(params: Record<string, any> | null | undefine
 
 /**
  * S3 output models. S3 records its model in `params.output_model` from 2026-12-08 on (before any S3 run was recorded), so a later change to
- * OUTPUT_ASSUMPTION.S3 or to MAX_TOKENS_CAP cannot change the request lines (max_tokens, hence the fingerprint) of a recorded S3 run.
+ * OUTPUT_ASSUMPTION.S3 cannot change the request lines (max_tokens, hence the fingerprint) of a recorded S3 run (MAX_TOKENS_CAP and the headroom are
+ * not frozen: changing them makes a recorded run refuse with a fingerprint mismatch, which fails safe).
  * A run recorded without one is rebuilt with S3_LEGACY_OUTPUT_MODEL, the numbers OUTPUT_ASSUMPTION.S3 had then. Never change these numbers.
  */
 export const S3_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 2500, perUnit: 70, wordsPerUnit: 20 });

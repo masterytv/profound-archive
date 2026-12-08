@@ -531,6 +531,6 @@ After the S2 pilot (repaired answers averaged about 31,800 output tokens, almost
 to 64,000 (`STAGE_SETTINGS.S3.maxTokens`) before any S3 run was recorded. Every S3 first attempt is sent at 64,000; a request cut off even
 then is excluded as `truncated_at_cap`, and S3 prices no truncation retries (it has no content retries). Like S2, an S3 estimate records
 the output model its requests were sized with in `params.output_model` (id `s3-length-v1`), and `s3FromRun` rebuilds a stored run with it
-(none recorded = `S3_LEGACY_OUTPUT_MODEL`), so a later change to `OUTPUT_ASSUMPTION.S3` or `MAX_TOKENS_CAP` cannot break a recorded S3 run's
+(none recorded = `S3_LEGACY_OUTPUT_MODEL`), so a later change to `OUTPUT_ASSUMPTION.S3` cannot break a recorded S3 run's
 fingerprints. `OUTPUT_ASSUMPTION.S3` (2,500 + 70 per 20 words) is not updated from S2: S3's own pilot supplies its actual output sizes, and
 the expected cost it prints is likely an under-estimate (the cap is checked against the worst case, not the expected cost).
