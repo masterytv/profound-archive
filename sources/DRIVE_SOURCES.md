@@ -17,6 +17,8 @@
 - If no Google Drive tools are available in your session (e.g. a local CLI without the
   connector), say so and ask Tom to attach the Google Drive connector or paste the doc
   content into the chat. Do not commit book content into this repo.
+- One manuscript is not a Drive file: *Three Thousand Witnesses* is a **Claude Doc**, read with
+  the Claude Docs connector. See its section below.
 
 ## Book — *The Accidental Mystic*
 
@@ -101,6 +103,39 @@ above. The research text lives only in Drive; this section holds pointers.
 | Return_from_Death_Before_1900 | `1ngZgCCmuYEcYqsJDuJiDqo-lyPBB7FumZCDY393tmS4` | Research file (2026-09-15): 100+ pre-1900 return-from-death accounts across Christianity, Islam, the secular/medical record, Buddhism, ancient and indigenous folk traditions, Hinduism and Judaism. Each entry has Account / Summary / Source, a veridical flag (source-reported corroboration), a confidence grade and a "Verified at" link; veridical cases come first in each section. A markdown copy also lives in the Claude Project "Project Profound" as `claude/nde-historical-accounts-by-tradition.md`. |
 | Proof of Afterlife - Book Idea | `174NjLfpONiG3B2xnzwJZyuCpxjdSKO_bq1tNoUgfNv4` | Book concept note (2026-09-15). Currently sits in the Book 1 `production` folder (`1TrVuU6m4JMFLZICGVa-0W8rvenIx4fSL`), not in this book's folder. |
 
+## Book — *Three Thousand Witnesses*
+
+The working manuscript is a **Claude Doc**, not a Google Doc and not files in this repo:
+[Three Thousand Witnesses (working draft)](https://claude.ai/artifact/PgWEwN7fFr7VKdsJvUYpGX)
+— doc ID `b7ad13d8-9c07-4068-a35f-578e2cf35208`. Read it with the **Claude Docs connector**;
+never web-fetch the link, and the Drive tools cannot open it. The book text lives only in that
+doc and its Drive backups; this section holds pointers.
+
+- New sessions: read the **Notes for Claude** tab first.
+- Chapter tabs, one per chapter: Introduction, 1–36, Conclusion.
+- Working tabs: Book outline, Idea inbox, Style guide, Writing rubric, Title ideas, How this
+  book was made, Sources, Next coding pass, Chapter prompt, Notes for Claude.
+
+Folder: [Book - Three Thousand Witnesses](https://drive.google.com/drive/folders/1IM5VKnJcNu5JH9qrHG9uNyWA2AH5eeZ-)
+— folder ID `1IM5VKnJcNu5JH9qrHG9uNyWA2AH5eeZ-` (under Project Profound). It holds the tally
+and outline exports below, plus dated backups of the Claude Doc.
+
+| File (type noted) | File ID | What it is |
+|---|---|---|
+| NDE Experiencer Tally (2026-11-19) | `1rWqBuf3d0DW4jBpElvlhc5ssdyFexUnd5udbtMDC6oU` | Google Sheet: the experiencer tally as of 2026-11-19 |
+| NDE Experiencer Tally (2026-11-19).pdf | `1OOm_Ft_R4o6-D7g-7IJTcdqwv0b2R1X9` | PDF copy of the tally sheet |
+| Book Outline (35 chapters) with Tally (2026-11-19) | `1S_7PIlal-er-ILIPwSOoUpGrWlXP3VAKoELfX0WwWzs` | Google Sheet: the 35-chapter outline with tally figures, as of 2026-11-19 (the working draft now has 36 chapters) |
+| Book Outline (35 chapters) with Tally (2026-11-19).pdf | `1wPg3rqk70QqBBHH3duv98B7oDyQBbkhO` | PDF copy of the outline sheet |
+| Book outline Spiritual questions answered by near-death experiencers (draft) | `11ePISuN3yDBLTeGNKjzynFkKjK4CYruOCfria4Tr5t8` | Google Doc: the outline's source doc |
+
+Backups: the folder also holds dated exports of the Claude Doc as Google Docs. The first backup
+is five docs titled "Three Thousand Witnesses backup 2026-12-07 - N of 5 - …". Backup file IDs
+are not listed here: list the folder live with `parentId = '1IM5VKnJcNu5JH9qrHG9uNyWA2AH5eeZ-'`
+for the current set. The Claude Doc is the working copy; a backup is a point-in-time copy.
+
+The book's numbers come from `scripts/book-tally/` in this repo (start with its `HANDOFF.md`)
+and the Supabase tables it names (the `bt_*` tables).
+
 ## Project Profound — parent Drive folder
 
 Folder: [Project Profound](https://drive.google.com/drive/folders/1yBmBejNystVWkvaokveg5nMiY-giGRTA)
@@ -113,6 +148,7 @@ Subfolders (list live with `parentId = '<id>'` for current contents):
 | Book - Elsewhere | `1HekkjAtxMNbiumzAYQgx1Xx0rwB6IonW` |
 | Book 1 (dev / staging / production, see the Book 1 section above) | `1FvRB-EyCHQtodPbsuElQnGRC7b--sye1` |
 | Book - Proof of (After)Life (see section above) | `1zrkHq9AeAfra1NFKvQ2qO888GzYMrKOT` |
+| Book - Three Thousand Witnesses (see section above) | `1IM5VKnJcNu5JH9qrHG9uNyWA2AH5eeZ-` |
 | NDE Research Project | `1MKEFhP5TEA8EFaauX-h6F4mx9RE-cUoL` |
 | rvNDE Scale | `178g3Dw0HFhNaNFE9nvsPVb5b58JDPp_j` |
 | NDE-TI | `1NIwMIfMxNoVEblncxdwCN1bqmWgu1kXi` |
@@ -136,5 +172,5 @@ theself-references.pdf (`1AuB9s1mMk7EPmovmMO0wOLwM-8E_100X`).
   the Supabase RAG tables (`nde_chatbot_chunks` via `nde_chatbot_match`), which are
   video-based — they do not see Drive. Ingesting the book into the site is a separate
   feature with schema implications; flag it for Tom before building.
-- Index snapshot: 2026-09-16. When a doc you need isn't listed, do a live `parentId`
+- Index snapshot: 2026-12-07. When a doc you need isn't listed, do a live `parentId`
   listing of the folder rather than assuming it doesn't exist.
