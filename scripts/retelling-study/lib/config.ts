@@ -165,7 +165,8 @@ export const STUDY_DATE_TAG = '20261207';
  */
 export const STAGE_SETTINGS = {
   S2: { maxTokens: 64_000, effort: 'medium' as const, tag: 's2', promptName: 'segment', modelEnv: 'RT_MODEL_SEGMENT' },
-  S3: { maxTokens: 24_000, effort: 'medium' as const, tag: 's3', promptName: 'extract', modelEnv: 'RT_MODEL_SEGMENT' },
+  // S3 floor 64,000 (owner decision 2026-12-08, after the S2 pilot ran out of room at 16,000; PROTOCOL §13).
+  S3: { maxTokens: 64_000, effort: 'medium' as const, tag: 's3', promptName: 'extract', modelEnv: 'RT_MODEL_SEGMENT' },
   S4: { maxTokens: 16_000, effort: 'medium' as const, tag: 's4', promptName: 'align', modelEnv: 'RT_MODEL_ALIGN' },
 };
 export type PaidStage = keyof typeof STAGE_SETTINGS;
