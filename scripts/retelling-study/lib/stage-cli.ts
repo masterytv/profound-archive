@@ -16,6 +16,9 @@
  *                                   attempts of the same run, only the requests whose latest attempt was cut off at max_tokens below 64,000, each once,
  *                                   at max_tokens 64,000. Same gates as any run: its own estimate and cap (recorded as rt_runs `<run>-repair`), then --submit
  *                                   with the same cap. Collect with the ordinary --resume; --cancel abandons an unsubmitted repair. There is no other way to raise max_tokens of an existing run.
+ *   --reparse-from <S3 run> (S3 only; --pilot or --full; needs a NEW --run-id): derives a new S3 run from the STORED raw responses of a completed
+ *                                   S3 run under the current detail segment rule (reassign-v1). No API call, no spend, no --budget-usd: --estimate (dry
+ *                                   parse; records the run row at $0, or nothing with --dry-run), then --resume (writes the rows, completes the run).
  * Exactly one of --pilot / --full / --long-run picks the cohort. Nothing here ever updates or deletes an existing row.
  */
 import path from 'path';
@@ -24,8 +27,8 @@ import { PILOT_SAMPLE_RELATIVE_PATH, PILOT_SHA_RELATIVE_PATH, STUDY_BUDGET_USD, 
 import { CliError, gitSha, helpText, parseCli, str, type OptDef } from './cli';
 import { createAnthropicClient, requireEnv, type Env } from './env';
 import {
-  cancelRepair, collectRun, estimateLines, estimateRepair, estimateRun, fetchRun, recordEstimate, recordRepairEstimate, repairEstimateLines, repairRunIdOf, submitRepair, submitRun,
-  type EngineCtx, type RunRow, type StageDef,
+  assertNotReparse, cancelRepair, collectRun, estimateLines, estimateRepair, estimateRun, fetchRun, recordEstimate, recordRepairEstimate, repairEstimateLines, repairRunIdOf, reparseRun, submitRepair, submitRun,
+  type EngineCtx, type ReparseStageDef, type RunRow, type StageDef,
 } from './engine';
 import { formatProjection, projectFullFromPilot } from './estimate';
 import { formatUsd, priceFor, requestCostUsd } from './model';
@@ -67,6 +70,13 @@ export interface StageHooks {
   /** S4 only: the recall check of PROTOCOL 8a (planned with the OTHER model, see s4/recall.ts). */
   planRecall?(ctx: EngineCtx, a: PlanArgs): Promise<Planned>;
   recallReport?(ctx: EngineCtx, run: RunRow): Promise<string[]>;
+  /** S3 only: the re-parse of a completed run's stored raw responses under another detail segment rule (s3/reparse.ts). */
+  reparse?: {
+    plan(ctx: EngineCtx, a: { mode: StudyMode; runId: string; sourceRunId: string; pilotShaFile: string }): Promise<{ def: StageDef; scope: 'pilot' | 'full' | null; snapshotRunId: string; params: Record<string, unknown>; notes: string[] }>;
+    record(ctx: EngineCtx, planned: never, o: { script: string; gitSha: string | null }): Promise<'inserted' | 'same'>;
+    /** After the rows are written, before the run is completed: compares what the parse gives with what the estimate recorded; throws on a difference. */
+    verify(ctx: EngineCtx, def: ReparseStageDef, source: RunRow, run: RunRow): Promise<void>;
+  };
 }
 
 export interface CliDeps {
@@ -99,6 +109,7 @@ export const OPTIONS: Record<string, OptDef> = {
   cancel: { type: 'boolean', help: 'with --repair-truncated: abandon a RECORDED but UNSUBMITTED repair (sets rt_runs <run>-repair to canceled; refused once it holds a batch). Final: the repair cannot be re-estimated under this run id' },
   'recall-check': { type: 'boolean', help: 'S4, with --pilot: the contradiction recall check (PROTOCOL 8a): 15 seeded pilot pairs re-aligned by the OTHER model; --upstream-run = the primary S4 run' },
   'recall-report': { type: 'boolean', help: 'read-only: print the recall run\'s disagreements with the primary run (ids only)' },
+  'reparse-from': { type: 'string', help: 'S3 only, with --estimate or --resume and a NEW --run-id: re-derive the rows from the STORED raw responses of this completed S3 run under the current detail segment rule (no API call, $0)' },
   resume: { type: 'boolean', help: 'collect finished batches and store the results (never submits)' },
   'no-wait': { type: 'boolean', help: 'with --resume: do not wait for batches that have not ended' },
   'poll-seconds': { type: 'string', help: 'polling interval while waiting (default 30)' },
@@ -149,6 +160,39 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   // a run under a non-default id must be named again on every later command (submit, resume): the hints below say so
   const idFlag = ((!recall && runId !== defaultRunId(hooks.stage, mode)) || (recall && runId !== `rt-s4-recall-${STUDY_DATE_TAG}`)) ? ` --run-id ${runId}` : '';
 
+  const reparseFrom = str(v['reparse-from']);
+  if (reparseFrom !== undefined) {
+    if (!hooks.reparse || hooks.stage !== 'S3') throw new CliError('--reparse-from belongs to the S3 script (s3/extract.ts)');
+    if (action !== 'estimate' && action !== 'resume') throw new CliError('--reparse-from goes with --estimate or --resume only (a re-parse spends nothing: there is no --submit)');
+    if (mode === 'long_run') throw new CliError('--reparse-from is for --pilot or --full');
+    if (str(v['run-id']) === undefined) throw new CliError('--reparse-from needs an explicit --run-id: the re-parse is a NEW run');
+    if (v['budget-usd'] !== undefined || v['max-tokens'] !== undefined || v['recall-check'] === true || v['repair-truncated'] === true) throw new CliError('--reparse-from spends nothing and sends nothing: no --budget-usd, --max-tokens, --recall-check or --repair-truncated');
+    if (action === 'estimate') {
+      if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
+      const root = deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..');
+      const planned = await hooks.reparse.plan(ctx, { mode, runId, sourceRunId: reparseFrom, pilotShaFile: path.join(root, PILOT_SHA_RELATIVE_PATH) });
+      for (const n of planned.notes) log(`  ${n}`);
+      if (v['dry-run'] === true) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
+      const res = await hooks.reparse.record(ctx, planned as never, { script: hooks.script, gitSha: gitSha() });
+      log(res === 'inserted' ? `recorded rt_runs ${runId} (status 'estimated', cost $0)` : `rt_runs ${runId} already records exactly this re-parse; nothing written`);
+      log(`To write the rows: ${hooks.script} --${mode} --reparse-from ${reparseFrom} --resume --run-id ${runId}`);
+      return;
+    }
+    const run = await fetchRun(db, runId);
+    if (!run) throw new CliError(`no rt_runs row ${runId}; run --reparse-from ${reparseFrom} --estimate first`);
+    if (run.stage !== hooks.stage) throw new CliError(`run ${runId} is stage ${run.stage}, not ${hooks.stage}`);
+    const recorded = (run.params.reparse_of as { run_id?: string } | undefined)?.run_id;
+    if (recorded !== reparseFrom) throw new CliError(`run ${runId} ${recorded ? `re-parses ${recorded}, not ${reparseFrom}` : 'is not a re-parse'}`);
+    const source = await fetchRun(db, reparseFrom);
+    if (!source) throw new CliError(`no rt_runs row ${reparseFrom}`);
+    const def = (await hooks.fromRun(ctx, run, env)) as ReparseStageDef;
+    if (typeof def.reparseInputs !== 'function') throw new CliError('this stage cannot be re-parsed');
+    const res = await reparseRun(ctx, def, source, run, { verify: () => hooks.reparse!.verify(ctx, def, source, run) });
+    for (const n of res.notes) log(`  ${runId}: ${n}`);
+    log(`${runId}: status ${res.status}; ${res.responses} stored responses of ${reparseFrom} parsed, ${res.rowsWritten} rows written; no API call, cost $0`);
+    return;
+  }
+
   if (v['repair-truncated'] === true) {
     if (hooks.stage !== 'S2') throw new CliError('--repair-truncated belongs to the S2 script (s2/segment.ts) and is a one-time repair of the S2 pilot');
     if (mode !== 'pilot') throw new CliError('--repair-truncated is the one-time repair of the S2 pilot: use --pilot');
@@ -159,6 +203,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   }
 
   if (action === 'estimate') {
+    if (await rtTablesExist(db)) assertNotReparse((await fetchRun(db, runId)) ?? { id: runId, params: {} }, '--estimate');
     if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
     if (!recall) priceFor(modelFor(hooks.stage, env));          // refuses here, before anything is read, when the price table has no row
     const root = deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..');
@@ -198,6 +243,7 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
 
   const run = await fetchRun(db, runId);
   if (!run) throw new CliError(`no rt_runs row ${runId}; run --estimate first`);
+  assertNotReparse(run, hooks.script + ' ' + action);
   if (run.stage !== hooks.stage) throw new CliError(`run ${runId} is stage ${run.stage}, not ${hooks.stage}`);
   const recallParams = run.params.recall_check as { model_env?: string } | undefined;
   if (recall !== (recallParams !== undefined)) throw new CliError(`run ${runId} ${recallParams ? 'is a recall check; use --recall-check' : 'is not a recall check'}`);
@@ -238,6 +284,7 @@ async function runRepair(
   if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
   const run = await fetchRun(db, o.runId);
   if (!run) throw new CliError(`no rt_runs row ${o.runId}; there is nothing to repair`);
+  assertNotReparse(run, '--repair-truncated');
   if (run.stage !== hooks.stage) throw new CliError(`run ${o.runId} is stage ${run.stage}, not ${hooks.stage}`);
   if (run.model !== modelFor(hooks.stage, o.env)) throw new CliError(`the model in the environment differs from the one run ${o.runId} was estimated with; refusing (a model change needs a new estimate)`);
   const def = await hooks.fromRun(ctx, run, o.env);

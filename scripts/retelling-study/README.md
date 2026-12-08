@@ -606,3 +606,65 @@ $R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-t --upstream-run rt-s3-pilo
 # optional recall check of the new S4 run (its own run id)
 $R/s4/align.ts --pilot --recall-check --run-id rt-s4-recall-20261207-t --upstream-run rt-s4-pilot-20261207-t --estimate --budget-usd <CAP>
 ```
+
+### S3 detail segment rule: reassign-v1, and the re-parse run (owner decision 2026-12-08)
+
+**Why.** On the tiled S3 pilot (`rt-s3-pilot-20261207-t`, tiled-v1, 98 responses, all succeeded) 4,978 details were valid and 266 were rejected as
+`quote_outside_segment`: the quote is in the transcript but not inside the segment the model named. Of the 266, 175 lie wholly in an adjacent
+EXPERIENCER span of the same segment_type, 31 wholly in a non-adjacent EXPERIENCER span of the same type, 28 + 2 wholly in an EXPERIENCER span of
+another type, 29 straddle a boundary of the named span and 1 is elsewhere.
+
+**The rule, `reassign-v1`** (`detail_segment_rule`; the legacy rule is `named-v1`; `parseExtraction` in `s3/logic.ts`). When a detail's quote is not
+inside the named segment but verifies in the transcript and lies wholly inside **exactly one** other span, the detail is judged against THAT span as
+if the model had named it: `segment_id`, `segment_type` (so `segment_type_not_compared` for AFTER / OTHER spans), and the origin / speaker check
+(`origin_speaker_mismatch`, against the speaker of that span) all come from it. Not reassigned, still `quote_outside_segment`: a quote that straddles a
+boundary, lies in no span, or occurs in more than one span (a repeated phrase is ambiguous). "Exactly one span" counts only occurrences inside spans: the
+same words occurring in text that belongs to no span (before the first span start, or left out by the speaker rule) are ignored. A quote inside its
+named segment is never reassigned.
+Only DETAIL rows are affected. TELLING_CODE rows never name a segment: their segment is already the span that holds the quote (and must be the
+experiencer's), so the same issue does not exist there; SET_PIECE rows are made by code from the experiencer spans.
+
+**Recorded per run** in `params.detail_segment_rule`, like `span_rule`: every new S3 plan records `reassign-v1` (option `detailRule` for a legacy plan);
+`s3FromRun` rebuilds a stored run with `detailSegmentRuleOfRun(run.params)` (none recorded = `named-v1`, so rt-s3-pilot-20261207 and
+rt-s3-pilot-20261207-t rebuild identically; an unknown value throws). A long-run S3 plan refuses to reuse a full S3 run recorded under another rule.
+S4 does **not** depend on the detail rule: it reads stored rt_details rows (valid, alignable) and takes only the span rule from its upstream S3 run.
+
+**Where the model's original segment is kept.** `rt_details` has no column for it and a schema change would be a migration, so there is none. The
+original is recoverable two ways: (1) from the raw response: `rt_details.raw_response_id` plus `seq` give the model's own `segment_seq`; (2) the new run's
+`params.reassigned_details` lists every changed detail as `[video_id, detail seq, original segment id, new segment id]`, and `params.reparse_of` has the
+counts.
+
+**The re-parse run** (`s3/reparse.ts`, `reparseRun` in `lib/engine.ts`, CLI `--reparse-from`). The stored raw responses of the `-t` run must not be sent
+again. A NEW S3 run (`rt-s3-pilot-20261207-r`) derives its rows from them under the new rule:
+
+- Nothing is sent and **nothing is written to or copied in `rt_raw_responses`**: the new `rt_details` rows reference the source's raw responses. That
+  breaks no invariant: `rt_details.raw_response_id` has only a foreign key to `rt_raw_responses.id` (no run check), and `rt_details_cell_key` is
+  unique per `run_id`.
+- `--estimate` first parses every stored response read-only under the SOURCE's own rule and refuses unless that reproduces every stored source row
+  that came from a response exactly (compared: valid, error, attempt, segment_id, segment_type, origin, telling_code, term, detail_text, quote,
+  quote_verified, quote_norm_offset; a stored row that no response accounts for is a difference too; SET_PIECE rows are not compared, they are made
+  again by code), then parses under the new rule and prints the counts (valid before and after, reassigned by type,
+  `quote_outside_segment` before and after). It records the run row (status `estimated`, cost and cap $0) with the source's params unchanged (plan,
+  `plan_sha256`, pilot sample sha, prompt, `span_rule`) plus `detail_segment_rule`, `reparse_of` and `reassigned_details`. `--dry-run` records nothing.
+- `--resume` is the write step: the run goes `estimated` -> `collecting` (the crash marker) -> `completed` (actual cost $0). Every response is one atomic
+  INSERT and a response that already has rows is skipped, so an interrupted run is finished by running `--resume` again without duplicates. SET_PIECE
+  rows (by code) are written for the new run at the end, as for any S3 run.
+- A request the source did NOT retry (`retry_allowance_exhausted` / `retry_refused_by_cap`) has a failure row stored against a response that is not a
+  parsable answer: the re-parse copies that failure row for the same key, attempt and response (any other stored row that no input accounts for is
+  refused at `--estimate`).
+- At the end of `--resume`, before the run is completed, the parse is made again and compared with what `--estimate` recorded in the run's params
+  (`reassigned_details`, the `reparse_of` counts, and the number of valid detail rows written). A difference throws and leaves the run `collecting`.
+- A re-parse run accepts nothing but `--reparse-from <source> --estimate / --resume`: plain `--resume`, `--submit`, `--cancel`, `--void-pending`,
+  a new `--estimate` or a repair on it are refused (also inside `submitRun`, `collectRun` and the repair functions).
+- No `--submit`, `--budget-usd`, API client or model environment variable is involved; a run without real batch ids commits nothing of the study budget.
+- Refused: same run id as the source, a source that is itself a re-parse or already used the rule, a pilot without the committed sample record or from
+  another sample, and a source that is not completed.
+
+```bash
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
+$R/s3/extract.ts --pilot --reparse-from rt-s3-pilot-20261207-t --run-id rt-s3-pilot-20261207-r --estimate --dry-run   # parse and print counts; writes nothing
+$R/s3/extract.ts --pilot --reparse-from rt-s3-pilot-20261207-t --run-id rt-s3-pilot-20261207-r --estimate             # records the $0 run row
+$R/s3/extract.ts --pilot --reparse-from rt-s3-pilot-20261207-t --run-id rt-s3-pilot-20261207-r --resume               # writes the rows, completes the run
+# then S4 on it (S4 takes the span rule of its upstream S3 run; a non-default --run-id needs --upstream-run)
+$R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-r --upstream-run rt-s3-pilot-20261207-r --estimate --budget-usd <CAP>
+```

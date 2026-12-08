@@ -12,7 +12,7 @@
  *   - flags a row `valid = false` (kept, reason in `error`) when anything is wrong. An unverified quote is never counted.
  * SET_PIECE is found by code (setPieceRows), never by the model.
  */
-import { SET_PIECE_MIN_WORDS } from '../lib/config';
+import { DETAIL_RULE_LEGACY, DETAIL_RULE_REASSIGN, SET_PIECE_MIN_WORDS, type DetailSegmentRule } from '../lib/config';
 import { findSetPieces } from '../lib/setpiece';
 import { validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import { normalize, tokenize, verifyQuote, verifyQuoteInRange, type NormalizedTranscript } from '../lib/quotes';
@@ -46,6 +46,8 @@ export interface ParsedDetail {
   quote_norm_offset: number | null;
   valid: boolean;
   error: string | null;
+  /** reassign-v1 only: the segment the model named, when the quote was found wholly inside another span and the detail was re-evaluated against that one. */
+  reassigned_from_segment_id?: number | null;
 }
 
 export interface ParsedCode {
@@ -78,7 +80,7 @@ function envelopeSchema(schema: JsonSchema): JsonSchema {
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
-export function parseExtraction(text: string, stopReason: string | null | undefined, nt: NormalizedTranscript, segs: ReadonlyArray<SegInfo>, schema: JsonSchema): ExtractParse {
+export function parseExtraction(text: string, stopReason: string | null | undefined, nt: NormalizedTranscript, segs: ReadonlyArray<SegInfo>, schema: JsonSchema, detailRule: DetailSegmentRule = DETAIL_RULE_LEGACY): ExtractParse {
   if (stopReason === 'max_tokens') return { kind: 'failed', error: 'truncated_max_tokens' };
   if (stopReason === 'refusal') return { kind: 'failed', error: 'refusal' };
   let doc: unknown;
@@ -100,20 +102,38 @@ export function parseExtraction(text: string, stopReason: string | null | undefi
     const seg = bySeq.get(r.segment_seq);
     const base = { detail_text: r.detail_text, quote: r.quote, origin: r.origin };
     if (!seg) return bad('unknown_segment', base);
-    const segFields = { segment_id: seg.id, segment_type: seg.segment_type === 'NDE' || seg.segment_type === 'BACKSTORY' ? seg.segment_type : null };
-    let error: string | null = null;
-    if (segFields.segment_type === null) error = 'segment_type_not_compared';
-    else if (r.origin === 'INTERVIEWER' ? seg.speaker === 'EXPERIENCER' : r.origin !== 'UNCLEAR' && seg.speaker !== 'EXPERIENCER') error = 'origin_speaker_mismatch';
-    else if (r.detail_text.trim() === '') error = 'empty_detail_text';
     // quote: inside the named segment; a quote found elsewhere in the transcript is real but is not that segment's
+    let target = seg;
+    let reassignedFrom: number | null = null;
     let v = verifyQuoteInRange(r.quote, nt, seg.start, seg.endExcl);
     let reason: string | null = null;
     if (!v.verified) {
       const any = verifyQuote(r.quote, nt);
-      if (any.verified) { v = any; reason = 'quote_outside_segment'; } else reason = `quote_${any.reason}`;
+      if (any.verified) {
+        v = any; reason = 'quote_outside_segment';
+        if (detailRule === DETAIL_RULE_REASSIGN) {
+          // wholly inside exactly one OTHER span (spans do not overlap, so a quote in two spans is a phrase that occurs twice: ambiguous, stays rejected)
+          const holders = segs.filter((s) => s !== seg && verifyQuoteInRange(r.quote, nt, s.start, s.endExcl).verified);
+          if (holders.length === 1) {
+            target = holders[0];
+            v = verifyQuoteInRange(r.quote, nt, target.start, target.endExcl);
+            reason = null;
+            reassignedFrom = seg.id;
+          }
+        }
+      } else reason = `quote_${any.reason}`;
     }
+    // segment type and speaker checks are made against the span that holds the detail (the named one, or the one the quote was found in)
+    const segFields = { segment_id: target.id, segment_type: target.segment_type === 'NDE' || target.segment_type === 'BACKSTORY' ? target.segment_type : null };
+    let error: string | null = null;
+    if (segFields.segment_type === null) error = 'segment_type_not_compared';
+    else if (r.origin === 'INTERVIEWER' ? target.speaker === 'EXPERIENCER' : r.origin !== 'UNCLEAR' && target.speaker !== 'EXPERIENCER') error = 'origin_speaker_mismatch';
+    else if (r.detail_text.trim() === '') error = 'empty_detail_text';
     error = error ?? reason;
-    return { seq, ...base, ...segFields, detail_text: r.detail_text.trim(), quote_verified: v.verified, quote_norm_offset: v.verified ? v.offset : null, valid: error === null, error };
+    return {
+      seq, ...base, ...segFields, detail_text: r.detail_text.trim(), quote_verified: v.verified, quote_norm_offset: v.verified ? v.offset : null, valid: error === null, error,
+      ...(reassignedFrom !== null ? { reassigned_from_segment_id: reassignedFrom } : {}),
+    };
   });
 
   const codes = d.telling_codes.map((raw, seq): ParsedCode => {

@@ -6810,9 +6810,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/config.ts": {
-    "mtime": 1796756732.6674545,
-    "seen": 1796756920.9838333,
-    "ast_hash": "ed8f22560fa8bf7ce401819b333e21d5",
+    "mtime": 1796760105.2423406,
+    "seen": 1796760463.1318126,
+    "ast_hash": "ec06f70fb0621415596d21a2e4eeb7cc",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/csv.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796757582.9130538,
-    "seen": 1796757599.7794003,
-    "ast_hash": "c79d1e72fe07fbbe4cafd652158d7f96",
+    "mtime": 1796760802.4370887,
+    "seen": 1796760809.758522,
+    "ast_hash": "17f606aaeb7e92dc84169a5f1c500fe4",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7020,9 +7020,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/README.md": {
-    "mtime": 1796757582.9126637,
-    "seen": 1796757599.779753,
-    "ast_hash": "a2a32c9a67c9adc29a81d654503da62e",
+    "mtime": 1796760802.4366007,
+    "seen": 1796760809.7589693,
+    "ast_hash": "c38b68d490d7a5315c9222b9d64e9904",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/personmap.ts": {
@@ -7152,9 +7152,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/engine.ts": {
-    "mtime": 1796737033.8744557,
-    "seen": 1796737238.7309031,
-    "ast_hash": "4bda5eaf339eed2c896cbe66e393fa73",
+    "mtime": 1796760739.555519,
+    "seen": 1796760809.7339375,
+    "ast_hash": "322d4621c59c4366b9d08426aad067d2",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/estimate.ts": {
@@ -7182,9 +7182,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/stage-cli.ts": {
-    "mtime": 1796756886.1326942,
-    "seen": 1796756920.9843645,
-    "ast_hash": "82f5046953b01a48f47dd2bdc8173263",
+    "mtime": 1796760739.5559769,
+    "seen": 1796760809.7342901,
+    "ast_hash": "cbbfe94d5a9def099689f33313986bd0",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/stage-common.ts": {
@@ -7230,21 +7230,21 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s3/extract.ts": {
-    "mtime": 1796682895.3399959,
-    "seen": 1796682928.2772331,
-    "ast_hash": "46f4a1271efedfa68815af09c0e2c0fb",
+    "mtime": 1796760739.556188,
+    "seen": 1796760809.7347887,
+    "ast_hash": "c92b90d39cbb938e53450e24b37168ff",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s3/logic.ts": {
-    "mtime": 1796680530.502492,
-    "seen": 1796681427.7630365,
-    "ast_hash": "50c4aa711f2d98ede1dc5d468e2873fd",
+    "mtime": 1796760105.243212,
+    "seen": 1796760463.1328964,
+    "ast_hash": "c377a1ce35bbbbd3e6ae2846ddefbcd2",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s3/stage.ts": {
-    "mtime": 1796757280.1668894,
-    "seen": 1796757413.8663344,
-    "ast_hash": "b65674818dbb238f7c3391a8150625c0",
+    "mtime": 1796760692.829491,
+    "seen": 1796760809.7348456,
+    "ast_hash": "0bc39c5cb234566e21516e8e8e5f68e6",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/align.ts": {
@@ -7392,9 +7392,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/long-run.test.ts": {
-    "mtime": 1796756790.5870264,
-    "seen": 1796756920.985229,
-    "ast_hash": "25294dece495d0e7cccb8e960b3e0d58",
+    "mtime": 1796760182.09955,
+    "seen": 1796760463.1334789,
+    "ast_hash": "129ceebe4ebaa72a5cfcacd64771219b",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/canonical-json.test.ts": {
@@ -7431,6 +7431,18 @@
     "mtime": 1796757563.7502198,
     "seen": 1796757599.7614799,
     "ast_hash": "905b1d989b0f482696754e53cabc74ed",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/s3/reparse.ts": {
+    "mtime": 1796760721.2247033,
+    "seen": 1796760809.7348173,
+    "ast_hash": "fdf3748dd10a2ea73d9d0d6d66f384cf",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/detail-rule.test.ts": {
+    "mtime": 1796760791.495266,
+    "seen": 1796760809.7350135,
+    "ast_hash": "bffafcbd1043887e6932c6259d3d9573",
     "semantic_hash": ""
   },
   "package-lock.json": {

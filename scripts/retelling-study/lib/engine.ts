@@ -34,6 +34,15 @@ import { makePendingMarker, parsePendingMarker } from '../../book-tally/lib/batc
 import { rtInsert, rtInsertReturning, rtUpdateRun, selectAllKeyset, type Db } from './supabase';
 import { assertRunId } from './stage-common';
 
+/**
+ * A re-parse run (s3/reparse.ts) was never submitted to the API and has no batches or raw responses of its own: nothing but `reparseRun`
+ * may act on it (no submit, collect, repair, estimate again). Refuses with a clear message.
+ */
+export function assertNotReparse(run: Pick<RunRow, 'id' | 'params'>, action: string): void {
+  const src = (run.params?.reparse_of as { run_id?: string } | undefined)?.run_id;
+  if (src !== undefined) throw new EngineError(`run ${run.id} is a re-parse of ${src}: ${action} is refused; only --reparse-from ${src} --estimate / --resume apply to it (it sends nothing and has no batches)`);
+}
+
 export class EngineError extends Error {
   constructor(message: string) { super(message); this.name = 'EngineError'; }
 }
@@ -554,6 +563,7 @@ export interface RepairEstimateOutcome extends EstimateOutcome {
  * the repair is a separate row). Reads only.
  */
 export async function estimateRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o: EstimateOptions): Promise<RepairEstimateOutcome> {
+  assertNotReparse(run, 'an S2 repair estimate');
   assertRepairable(run);
   if (!run.estimate?.fingerprint) throw new BudgetRefusal(`run ${run.id} has no stored estimate; nothing to repair`);
   if (!SUBMITTABLE.includes(run.status)) throw new EngineError(`run ${run.id} has status "${run.status}"; a repair needs a run that is still open (${SUBMITTABLE.join(', ')})`);
@@ -654,6 +664,7 @@ export async function recordRepairEstimate(ctx: EngineCtx, r: { def: StageDef; r
  * repair of a request is impossible: after the first one the selection no longer contains it).
  */
 export async function submitRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number }> {
+  assertNotReparse(run, 'an S2 repair submit');
   if (o.budgetUsd === undefined) throw new BudgetRefusal('Refusing to spend: --submit needs --budget-usd <cap> equal to the cap of the repair estimate');
   assertRepairable(run);
   let rec = await fetchRepairRecord(ctx.db, run.id);
@@ -794,6 +805,7 @@ export async function reconcileRepairRecord(ctx: EngineCtx, runId: string): Prom
  * and it commits nothing. Refused once a batch exists or a submission is in flight.
  */
 export async function cancelRepair(ctx: EngineCtx, run: RunRow): Promise<'canceled' | 'already_canceled'> {
+  assertNotReparse(run, '--cancel');
   assertRepairable(run);
   const rec = await fetchRepairRecord(ctx.db, run.id);
   if (!rec) throw new EngineError(`no repair estimate is recorded for ${run.id} (${repairRunIdOf(run.id)}); nothing to cancel`);
@@ -906,6 +918,7 @@ async function contentRetrySet(def: Pick<StageDef, 'retryableAnswers'>): Promise
 }
 
 export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number; retries: number }> {
+  assertNotReparse(run, '--submit');
   if (o.budgetUsd === undefined) throw new BudgetRefusal('Refusing to spend: --submit needs --budget-usd <cap> equal to the cap of the estimate');
   if (!SUBMITTABLE.includes(run.status)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has status "${run.status}"`);
   if (!run.estimate?.fingerprint) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has no stored estimate; run --estimate first`);
@@ -1045,6 +1058,7 @@ async function setRunStatus(ctx: EngineCtx, runId: string, from: string[], to: s
 }
 
 export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: CollectOptions): Promise<CollectResult> {
+  assertNotReparse(run, 'an ordinary --resume (collect)');
   if (run.status === 'canceled') throw new EngineError(`run ${run.id} is canceled`);
   if (run.status === 'completed') {
     ctx.log(`  ${run.id}: already completed; nothing to collect`);
@@ -1158,30 +1172,81 @@ async function fetchResponses(db: Db, ids: readonly number[]): Promise<Map<numbe
   return out;
 }
 
-async function processResults(ctx: EngineCtx, def: StageDef, run: RunRow, mem: Map<string, StoredMessage | null>): Promise<number> {
-  const refs = await fetchRawRefs(ctx.db, run.id);
-  const counts = await def.rowCountsByRaw();
+/**
+ * The StoreInputs of every stored raw response of `rawRunId` that is final for its request (a response whose outcome is "retry" has a later
+ * attempt and gets no rows), skipping those whose raw id is in `done`. `mem` holds messages already in memory (a fresh collection).
+ */
+export async function storeInputsOf(db: Db, rawRunId: string, done: ReadonlyMap<number, number> | null, mem: ReadonlyMap<string, StoredMessage | null> = new Map()): Promise<StoreInput[]> {
+  const refs = await fetchRawRefs(db, rawRunId);
   const todo: Array<{ ref: RawRef; key: string; attempt: number }> = [];
-  const billedAt = billedUpTo(refs, run.id);
+  const billedAt = billedUpTo(refs, rawRunId);
   for (const r of refs) {
-    const p = parseCustomId(r.custom_id, run.id);
+    const p = parseCustomId(r.custom_id, rawRunId);
     if (outcomeOf(r, p.attempt, billedAt.get(r.custom_id)).action === 'retry') continue;
-    const have = counts.get(r.id) ?? 0;
-    if (have > 0) continue;
+    if (done && (done.get(r.id) ?? 0) > 0) continue;
     todo.push({ ref: r, key: p.key, attempt: p.attempt });
   }
-  if (todo.length === 0) return 0;
+  if (todo.length === 0) return [];
   const need = todo.filter((t) => !mem.has(t.ref.custom_id)).map((t) => t.ref.id);
-  const fromDb = need.length ? await fetchResponses(ctx.db, need) : new Map<number, StoredMessage>();
-  let written = 0;
-  for (const t of todo) {
+  const fromDb = need.length ? await fetchResponses(db, need) : new Map<number, StoredMessage>();
+  return todo.map((t) => {
     const out = outcomeOf(t.ref, t.attempt, billedAt.get(t.ref.custom_id));
     const message = mem.has(t.ref.custom_id) ? mem.get(t.ref.custom_id)! : (fromDb.get(t.ref.id) ?? null);
     const failure = out.action === 'invalid' ? out.error : message === null || message.content === undefined ? `request_${t.ref.result_type}` : null;
-    written += await def.store({ key: t.key, attempt: t.attempt, rawId: t.ref.id, modelVersion: t.ref.model_version, message: failure ? null : message, failure });
-  }
-  ctx.log(`  ${run.id}: stored ${written} rows from ${todo.length} responses`);
+    return { key: t.key, attempt: t.attempt, rawId: t.ref.id, modelVersion: t.ref.model_version, message: failure ? null : message, failure };
+  });
+}
+
+/** `rawRunId`: the run whose rt_raw_responses are parsed (the run itself, except for a re-parse, which reads another run's raw responses). */
+async function processResults(ctx: EngineCtx, def: StageDef, run: RunRow, mem: Map<string, StoredMessage | null>, rawRunId: string = run.id): Promise<number> {
+  const inputs = await storeInputsOf(ctx.db, rawRunId, await def.rowCountsByRaw(), mem);
+  let written = 0;
+  for (const input of inputs) written += await def.store(input);
+  if (inputs.length) ctx.log(`  ${run.id}: stored ${written} rows from ${inputs.length} responses`);
   return written;
+}
+
+/** A stage that can be re-parsed: it lists everything a re-parse of a source run must store (s3/stage.ts reparseInputs). */
+export type ReparseStageDef = StageDef & { reparseInputs(source: Pick<RunRow, 'id'>): Promise<StoreInput[]> };
+
+/**
+ * RE-PARSE (zero API spend): derives the rows of `run` from the STORED raw responses of `source` (a completed run of the same stage) under the
+ * rule `def` carries. Nothing is sent and nothing in rt_raw_responses is written or copied: the new rows reference the source's raw responses
+ * (rt_details.raw_response_id has no run check, only the foreign key to rt_raw_responses.id). The run row is moved estimated -> collecting (the
+ * crash marker) -> completed with actual cost 0; every response is one atomic INSERT and one that already has rows is skipped, so a repeated or
+ * interrupted call finishes the job without duplicating anything. `o.verify` runs after the rows are written and before the run is completed;
+ * when it throws the run stays "collecting".
+ */
+export async function reparseRun(ctx: EngineCtx, def: ReparseStageDef, source: RunRow, run: RunRow, o: { verify?: () => Promise<void> } = {}): Promise<{ status: string; responses: number; rowsWritten: number; notes: string[] }> {
+  if (run.status === 'completed') {
+    ctx.log(`  ${run.id}: already completed; nothing to re-parse`);
+    return { status: 'completed', responses: 0, rowsWritten: 0, notes: [] };
+  }
+  if (run.status !== 'estimated' && run.status !== 'collecting') throw new EngineError(`run ${run.id} has status "${run.status}"; a re-parse starts from "estimated" and may continue from "collecting"`);
+  if (source.status !== 'completed') throw new EngineError(`source run ${source.id} has status "${source.status}", not "completed"`);
+  if (source.stage !== run.stage) throw new EngineError(`source run ${source.id} is stage ${source.stage}, not ${run.stage}`);
+  if (run.status === 'estimated') await rtUpdateRun(ctx.db, run.id, { status: 'collecting' }, { ifStatus: 'estimated' });       // crash marker
+  const inputs = await def.reparseInputs(source);
+  const before = await def.rowCountsByRaw();
+  let rowsWritten = 0;
+  let parsed = 0;
+  for (const input of inputs) {
+    if ((before.get(input.rawId) ?? 0) > 0) continue;
+    rowsWritten += await def.store(input);
+    parsed++;
+  }
+  ctx.log(`  ${run.id}: stored ${rowsWritten} rows from ${parsed} of ${inputs.length} responses of ${source.id} (${inputs.length - parsed} already done)`);
+  const counts = await def.rowCountsByRaw();
+  const lacking = inputs.filter((x) => (counts.get(x.rawId) ?? 0) === 0);
+  const noInput = def.keys.filter((k) => !inputs.some((x) => x.key === k));
+  if (lacking.length || noInput.length) throw new EngineError(`re-parse of ${source.id} left ${lacking.length + noInput.length} request(s) without rows (${[...lacking.map((x) => x.key), ...noInput].slice(0, 5).join(', ')}); the run stays "collecting", run it again`);
+  if (o.verify) await o.verify();
+  const notes = def.finalize ? await def.finalize() : [];
+  await rtUpdateRun(ctx.db, run.id, {
+    status: 'completed', finished_at: ctx.now().toISOString(), actual_cost_usd: 0,
+    actual_usage: { reparsed_from: source.id, api_calls: 0, cost_usd: 0, responses_parsed: inputs.length, responses_already_done: inputs.length - parsed },
+  });
+  return { status: 'completed', responses: inputs.length, rowsWritten, notes };
 }
 
 export { rtInsertReturning };

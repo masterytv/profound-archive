@@ -33,7 +33,7 @@ const text = (v: string) => `Hello my name is somebody and this is telling ${v} 
 const VIDEOS = ['a1', 'a2', 'a3', 'a4', 'a5'];
 const person = (videos: string[]) => ({ person_code: 'P0001', group: '6+' as const, videos });
 
-function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3PromptSha?: string; fullSpanRule?: string | null } = {}) {
+function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3PromptSha?: string; fullSpanRule?: string | null; fullDetailRule?: string | null } = {}) {
   const snap: SnapshotRow[] = VIDEOS.map((video_id) => ({
     video_id, person_key: `profile:${video_id}`, person_code: 'P0001', transcript_column: 'subtitles_punctuated', transcript_sha256: sha256Hex(text(video_id)), word_count: wordCount(text(video_id)),
     upload_date: `2020-01-0${VIDEOS.indexOf(video_id) + 1}T00:00:00Z`, created_at_source: '2020-01-01T00:00:00Z', title: null, channel_name: null, description: null, cutoff_ts: '2026-12-07T00:00:00Z',
@@ -60,6 +60,7 @@ function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3Pr
       run('rt-s3-full-20261207', 'S3', {
         ...stageParams({ stage: 'S3', mode: 'full', prompt: s3p, maxTokens: 24000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: fullS3Plan }),
         ...(opts.fullS3PromptSha ? { prompt: { name: 'extract', version: 'v1', sha256: opts.fullS3PromptSha } } : {}),
+        ...(opts.fullDetailRule === null ? {} : { detail_segment_rule: opts.fullDetailRule ?? 'reassign-v1' }),
         ...(opts.fullSpanRule === null ? {} : { span_rule: opts.fullSpanRule ?? 'tiled-v1' }),       // a full run planned under the default span rule (the long run reuses its rows only under the same rule)
       }, opts.fullS3Model ?? MODEL),
     ],
@@ -100,6 +101,13 @@ describe('long-run S3 reuse needs the identical span rule', () => {
     const legacy = await planS3(fixture({ fullSpanRule: null }).ctx, { mode: 'long_run', env: ENV, spanRule: 'valid-quotes-v1' });
     expect(legacy.params.span_rule).toBe('valid-quotes-v1');
     await expect(planS3(fixture({ fullSpanRule: 'bogus' }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/span_rule is unknown/);
+  });
+  it('the same for the detail segment rule: a full run recorded without one (named-v1) is refused, reassign-v1 accepted', async () => {
+    await expect(planS3(fixture({ fullDetailRule: null }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/full run rt-s3-full-20261207 used detail segment rule named-v1, the long run would use reassign-v1/);
+    const legacy = await planS3(fixture({ fullDetailRule: null }).ctx, { mode: 'long_run', env: ENV, detailRule: 'named-v1' });
+    expect(legacy.params.detail_segment_rule).toBe('named-v1');
+    expect((await planS3(fixture().ctx, { mode: 'long_run', env: ENV })).params.detail_segment_rule).toBe('reassign-v1');
+    await expect(planS3(fixture({ fullDetailRule: 'x' }).ctx, { mode: 'long_run', env: ENV })).rejects.toThrow(/detail_segment_rule is unknown/);
   });
 });
 

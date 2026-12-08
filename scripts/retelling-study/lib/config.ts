@@ -269,6 +269,32 @@ export function spanRuleOfRun(params: Record<string, any> | null | undefined): S
   return rec as SpanRule;
 }
 
+/**
+ * The rule that decides which S2 segment an S3 DETAIL belongs to (owner decision 2026-12-08, PROTOCOL section 13). Recorded per run in
+ * `params.detail_segment_rule`; a run that records none uses the legacy rule.
+ *  - DETAIL_RULE_LEGACY 'named-v1': the detail belongs to the segment the model named (segment_seq); a quote that verifies in the transcript but
+ *    not inside that segment is rejected as `quote_outside_segment`.
+ *  - DETAIL_RULE_REASSIGN 'reassign-v1': as named-v1, except that such a quote which lies wholly inside exactly ONE other span is re-evaluated
+ *    against THAT span (segment_id, segment_type, segment_type_not_compared, origin_speaker_mismatch all come from it). A quote that straddles a
+ *    boundary, lies in no span, or occurs in more than one span stays rejected.
+ */
+export const DETAIL_SEGMENT_RULES = ['named-v1', 'reassign-v1'] as const;
+export type DetailSegmentRule = (typeof DETAIL_SEGMENT_RULES)[number];
+export const DETAIL_RULE_LEGACY: DetailSegmentRule = 'named-v1';
+export const DETAIL_RULE_REASSIGN: DetailSegmentRule = 'reassign-v1';
+/** The rule every NEW S3 plan uses and records. */
+export const DETAIL_RULE_DEFAULT: DetailSegmentRule = DETAIL_RULE_REASSIGN;
+
+/** The detail segment rule a stored run was planned with: its recorded `params.detail_segment_rule`, or the legacy rule when it records none. Throws on an unknown value. */
+export function detailSegmentRuleOfRun(params: Record<string, any> | null | undefined): DetailSegmentRule {
+  const rec = params?.detail_segment_rule;
+  if (rec === undefined || rec === null) return DETAIL_RULE_LEGACY;
+  if (typeof rec !== 'string' || !(DETAIL_SEGMENT_RULES as readonly string[]).includes(rec)) {
+    throw new Error(`run params.detail_segment_rule is unknown: ${JSON.stringify(rec)} (known: ${DETAIL_SEGMENT_RULES.join(', ')})`);
+  }
+  return rec as DetailSegmentRule;
+}
+
 /** Conservative characters-per-token for --dry-run (offline) estimates; English text runs about 4. */
 export const CHARS_PER_TOKEN = 3.5;
 

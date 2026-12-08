@@ -1,10 +1,10 @@
 /**
  * S3 stage definition: plan (the usable tellings of S2), request building, response storage, SET_PIECE by code.
  */
-import { OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, STAGE_SETTINGS, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
+import { RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, DETAIL_RULE_DEFAULT, detailSegmentRuleOfRun, OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, STAGE_SETTINGS, type DetailSegmentRule, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
 import { assertReuseCompatible, groupByRun, ownVideos, s2Reuse, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, readPilotShaRecord, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
-import { makeRequest, fetchRun, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
+import { makeRequest, fetchRawRefs, fetchRun, storeInputsOf, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { wordCount } from '../lib/hash';
 import { prepareTranscript } from '../lib/quotes';
 import { loadStagePrompt, type StagePrompt } from '../lib/rt-prompts';
@@ -13,7 +13,7 @@ import { rtInsert, selectAllKeyset, type Db } from '../lib/supabase';
 import { assertPlanIntact, chunk, defaultRunId, modelFor, promptOfRun, rowCountsByRaw, snapshotMap, stageParams } from '../lib/stage-common';
 import type { Env } from '../lib/env';
 import { classifyTelling, segmentSpanEnd, type StoredSegment } from '../s2/logic';
-import { detailRows, parseExtraction, setPieceDetailRows, setPieceRows, type SegInfo, type SetPieceTelling } from './logic';
+import { detailRows, parseExtraction, setPieceDetailRows, setPieceRows, type ExtractParse, type SegInfo, type SetPieceTelling } from './logic';
 
 export interface S3Plan {
   /** The S2 run of THIS mode (for the long run: the long S2 run, which holds only the extra tellings). */
@@ -185,6 +185,8 @@ export interface S3StageInput {
   outputModel?: OutputModel;
   /** Span rule the segments are turned into spans with; a new plan records it in params.span_rule, a stored run is rebuilt with it. */
   spanRule: SpanRule;
+  /** Which segment a detail belongs to (lib/config.ts DETAIL_SEGMENT_RULES); a new plan records it in params.detail_segment_rule, a stored run is rebuilt with it. */
+  detailRule: DetailSegmentRule;
   maxTokens: number;
   prompt: StagePrompt;
   snapshotRunId: string;
@@ -192,7 +194,18 @@ export interface S3StageInput {
   plan: S3Plan;
 }
 
-export function makeS3Stage(i: S3StageInput): StageDef {
+/** An S3 stage that can also parse a stored response WITHOUT writing (the re-parse estimate), under any detail rule. */
+export type S3StageDef = StageDef & {
+  parseFor(input: StoreInput, rule?: DetailSegmentRule): Promise<ExtractParse>;
+  /**
+   * Everything a re-parse of `source` must store: the final stored responses (parsed again under this stage's rules) AND the failure rows the source
+   * wrote for requests that were NOT retried (retry_allowance_exhausted / retry_refused_by_cap are stored against a response whose outcome is
+   * "retry", which is not parsable): those are copied as the same failure. Any other stored row of the source that no input accounts for is refused.
+   */
+  reparseInputs(source: Pick<RunRow, 'id'>): Promise<StoreInput[]>;
+};
+
+export function makeS3Stage(i: S3StageInput): S3StageDef {
   const byId = snapshotMap(i.snapshotRows);
   const personOf = new Map<string, string>();
   const keys: string[] = [];
@@ -204,7 +217,40 @@ export function makeS3Stage(i: S3StageInput): StageDef {
     return r;
   };
   const a = i.outputModel ?? OUTPUT_ASSUMPTION.S3;
-  const def: StageDef = {
+  /** The parse of one stored response, as `store` writes it (nothing is written here). */
+  const parseFor = async (input: StoreInput, rule: DetailSegmentRule = i.detailRule): Promise<ExtractParse> => {
+    if (input.failure !== null || input.message === null) return { kind: 'failed', error: input.failure ?? 'no_response' };
+    const row = rowOf(input.key);
+    let text: string | undefined;
+    for await (const ts of fetchVerifiedTranscripts(i.db, [row], { pageSize: 1 })) for (const t of ts) text = t.text;
+    if (text === undefined) throw new Error(`transcript not returned for ${input.key}`);
+    const nt = prepareTranscript(text);
+    const segs = spansOfTelling((await readS2SegmentsFor(i.db, i.plan, [input.key])).get(input.key) ?? [], i.spanRule, text);
+    const body = input.message.content?.find((b) => b.type === 'text')?.text ?? '';
+    return parseExtraction(body, input.message.stop_reason, nt, segs, i.prompt.schema, rule);
+  };
+  const def: S3StageDef = {
+    parseFor,
+    async reparseInputs(source) {
+      const inputs = await storeInputsOf(i.db, source.id, null);
+      const covered = new Set(inputs.map((x) => x.rawId));
+      const stored = await selectAllKeyset<{ id: number; video_id: string; raw_response_id: number | null; attempt: number; row_kind: string; seq: number; valid: boolean; error: string | null }>(
+        i.db, 'rt_details', 'id, video_id, raw_response_id, attempt, row_kind, seq, valid, error', 'id', (q) => q.eq('run_id', source.id),
+      );
+      const byRaw = new Map<number, typeof stored>();
+      for (const r of stored) if (r.raw_response_id !== null && !covered.has(r.raw_response_id)) (byRaw.get(r.raw_response_id) ?? byRaw.set(r.raw_response_id, []).get(r.raw_response_id)!).push(r);
+      if (byRaw.size === 0) return inputs;
+      const versions = new Map((await fetchRawRefs(i.db, source.id)).map((r) => [r.id, r.model_version]));
+      const extra: StoreInput[] = [];
+      for (const [rawId, rows] of byRaw) {
+        const one = rows.length === 1 ? rows[0] : null;
+        if (!one || one.row_kind !== 'detail' || one.seq !== 0 || one.valid || (one.error !== RETRY_ALLOWANCE_EXHAUSTED && one.error !== RETRY_REFUSED_BY_CAP)) {
+          throw new Error(`source run ${source.id}: raw response ${rawId} has ${rows.length} stored row(s) (first: ${rows[0].row_kind} seq ${rows[0].seq}, error ${String(rows[0].error)}) that are neither a parsable final answer nor a not-retried marker; refusing to re-parse`);
+        }
+        extra.push({ key: one.video_id, attempt: one.attempt, rawId, modelVersion: versions.get(rawId) ?? null, message: null, failure: one.error });
+      }
+      return [...inputs, ...extra];
+    },
     stage: 'S3', passTag: STAGE_SETTINGS.S3.tag, runId: i.runId, model: i.model, effort: i.effort, maxTokens: i.maxTokens, prompt: i.prompt, keys,
     async *build(overrides?: ReadonlyMap<string, Overrides>): AsyncGenerator<BuiltRequest> {
       for (const page of chunk(keys, 20)) {
@@ -229,23 +275,12 @@ export function makeS3Stage(i: S3StageInput): StageDef {
       return { key, attempt, snapshot_run_id: i.snapshotRunId, s2_run_id: i.plan.s2_run_id, transcript_sha256: { [key]: rowOf(key).transcript_sha256 } };
     },
     async store(input: StoreInput): Promise<number> {
-      const row = rowOf(input.key);
+      rowOf(input.key);                                  // refuses a video that is not in the snapshot
       const c = {
         run_id: i.runId, snapshot_run_id: i.snapshotRunId, video_id: input.key, attempt: input.attempt, raw_response_id: input.rawId,
         model: i.model, model_version: input.modelVersion, prompt_hash: i.prompt.sha256,
       };
-      let parse;
-      if (input.failure !== null || input.message === null) {
-        parse = { kind: 'failed' as const, error: input.failure ?? 'no_response' };
-      } else {
-        let text: string | undefined;
-        for await (const ts of fetchVerifiedTranscripts(i.db, [row], { pageSize: 1 })) for (const t of ts) text = t.text;
-        if (text === undefined) throw new Error(`transcript not returned for ${input.key}`);
-        const nt = prepareTranscript(text);
-        const segs = segInfos((await readS2SegmentsFor(i.db, i.plan, [input.key])).get(input.key) ?? [], i.spanRule, nt.normalized.length);
-        const body = input.message.content?.find((b) => b.type === 'text')?.text ?? '';
-        parse = parseExtraction(body, input.message.stop_reason, nt, segs, i.prompt.schema);
-      }
+      const parse = await parseFor(input);
       const rows = detailRows(c, parse);
       await rtInsert(i.db, 'rt_details', rows, { validateRefs: false, chunkSize: 100_000 });
       return rows.length;
@@ -285,6 +320,8 @@ export interface PlanS3Options {
   maxTokens?: number;
   /** Span rule of the new run (default SPAN_RULE_DEFAULT = tiled-v1); recorded in params.span_rule. */
   spanRule?: SpanRule;
+  /** Detail segment rule of the new run (default DETAIL_RULE_DEFAULT = reassign-v1); recorded in params.detail_segment_rule. */
+  detailRule?: DetailSegmentRule;
   /** Committed pilot record; when given (the CLI always gives it) the S2 run must have used exactly that sample. */
   pilotShaFile?: string;
   /** Long run: the completed full-mode S3 run whose rows are reused (default rt-s3-full-20261207). */
@@ -317,6 +354,8 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   const runId = o.runId ?? defaultRunId('S3', o.mode);
   const spanRule = o.spanRule ?? SPAN_RULE_DEFAULT;
   spanRuleOfRun({ span_rule: spanRule });                       // refuses an unknown value
+  const detailRule = o.detailRule ?? DETAIL_RULE_DEFAULT;
+  detailSegmentRuleOfRun({ detail_segment_rule: detailRule });  // refuses an unknown value
   const s2 = await requireUpstream(ctx, o.s2RunId ?? defaultRunId('S2', o.mode), 'S2', o.mode);
   if (o.mode === 'pilot') {
     if (!o.pilotShaFile) throw new Error('pilot mode needs the committed pilot-sample.sha256 record (pilotShaFile); the S2 run must descend from exactly that sample');
@@ -345,6 +384,8 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
     // The reused details were checked against the spans of the FULL run's rule; mixing rules inside one run would make its quotes incomparable.
     const fullRule = spanRuleOfRun(full.params);
     if (fullRule !== spanRule) throw new Error(`long-run reuse refused: full run ${full.id} used span rule ${fullRule}, the long run would use ${spanRule}; reuse needs the identical span rule`);
+    const fullDetailRule = detailSegmentRuleOfRun(full.params);
+    if (fullDetailRule !== detailRule) throw new Error(`long-run reuse refused: full run ${full.id} used detail segment rule ${fullDetailRule}, the long run would use ${detailRule}; reuse needs the identical detail segment rule`);
     // Reuse only what the full S3 run actually extracted (its plan, after its own exclusions and person drops). A telling it did
     // not extract (for example its person had too few usable tellings there) is extracted again by this run.
     const kept = new Set(ex.people.flatMap((p) => p.videos));
@@ -358,12 +399,13 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   const plan: S3Plan = { s2_run_id: s2.id, people: ex.people, ...(reuse ? { reuse } : {}) };
   const rows = await readSnapshot(ctx.db, snapshotRunId);
   const outputModel = { ...OUTPUT_ASSUMPTION.S3 };
-  const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel, spanRule });
+  const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel, spanRule, detailRule });
   const params = stageParams({
     stage: 'S3', mode: o.mode, prompt, maxTokens, effort, snapshotRunId, s1RunId: String(s2.params.s1_run_id), plan,
     extra: {
       output_model: recordedOutputModel(outputModel, S3_OUTPUT_MODEL_ID),
       span_rule: spanRule,
+      detail_segment_rule: detailRule,
       upstream_run_id: s2.id, upstream_plan_sha256: s2.params.plan_sha256,
       ...(s2.params.pilot_sample_sha256 ? { pilot_sample_sha256: s2.params.pilot_sample_sha256 } : {}),
       exclusions: {
@@ -379,7 +421,7 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   };
 }
 
-export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> {
+export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<S3StageDef> {
   assertPlanIntact(run);
   const prompt = promptOfRun(run, STAGE_SETTINGS.S3.promptName);
   const snapshotRunId = String(run.params.snapshot_run_id);
@@ -390,5 +432,6 @@ export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> 
     snapshotRunId, snapshotRows: rows, plan: run.params.plan as S3Plan,
     outputModel: outputModelOfRun(run.params, S3_LEGACY_OUTPUT_MODEL),
     spanRule: spanRuleOfRun(run.params),                 // none recorded = the legacy rule (rt-s3-pilot-20261207)
+    detailRule: detailSegmentRuleOfRun(run.params),      // none recorded = named-v1 (rt-s3-pilot-20261207, rt-s3-pilot-20261207-t)
   });
 }
