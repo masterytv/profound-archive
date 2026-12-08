@@ -208,16 +208,22 @@ describe('S2: max_tokens is sized per request and expected output never exceeds 
   it('worst case = every first attempt at its max_tokens + a retry allowance of 10% of the requests (rounded up), each retried twice at doubled max_tokens, input paid each time', () => {
     const price = priceFor(PRICED);
     const one = (maxTokens: number) => requestCostUsd(price, { inputTokens: 10_000, outputTokens: maxTokens });
-    // 2 requests: allowance 1, spent on the dearest retry (b: 64,000 + 64,000)
+    // 2 requests: allowance 1, spent on the dearest retry (b: 40,000 -> 64,000; a second retry would be at the cap already, which is never retried)
     const e = estimateItems(PRICED, [item('a', 1_000, 8_000), item('b', 1_000, 40_000)], 8_000);
     expect(e.retryAllowanceRequests).toBe(1);
     expect(e.firstAttemptWorstUsd).toBeCloseTo(one(8_000) + one(40_000), 10);
-    expect(e.retryAllowanceWorstUsd).toBeCloseTo(one(MAX_TOKENS_CAP) + one(MAX_TOKENS_CAP), 10);
+    expect(e.retryAllowanceWorstUsd).toBeCloseTo(one(MAX_TOKENS_CAP), 10);
     expect(e.totalWorstUsd).toBeCloseTo(e.firstAttemptWorstUsd + e.retryAllowanceWorstUsd, 12);
     // 20 requests: allowance 2: the two dearest
     const many = estimateItems(PRICED, Array.from({ length: 20 }, (_, i) => item(`k${i}`, 1_000, i < 2 ? 40_000 : 8_000)), 8_000);
     expect(many.retryAllowanceRequests).toBe(2);
-    expect(many.retryAllowanceWorstUsd).toBeCloseTo(2 * (2 * one(MAX_TOKENS_CAP)), 10);
+    expect(many.retryAllowanceWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
+    // a request that already has the output cap is never retried (truncated at the cap is final): it adds nothing to the allowance's worst case
+    const atCap = estimateItems(PRICED, [item('a', 1_000, MAX_TOKENS_CAP), item('b', 1_000, MAX_TOKENS_CAP)], MAX_TOKENS_CAP);
+    expect(atCap.retryAllowanceWorstUsd).toBe(0);
+    expect(atCap.totalWorstUsd).toBeCloseTo(2 * one(MAX_TOKENS_CAP), 10);
+    // below the cap: 32,000 -> 64,000 is two retries (the second is the last one that can differ)
+    expect(estimateItems(PRICED, [item('a', 1_000, 16_000)], 16_000).retryAllowanceWorstUsd).toBeCloseTo(one(32_000) + one(MAX_TOKENS_CAP), 10);
     // far cheaper than "every request on all attempts"
     const allAttempts = many.firstAttemptWorstUsd + 20 * (one(16_000) + one(32_000));
     expect(many.totalWorstUsd).toBeLessThan(allAttempts / 2);
@@ -254,7 +260,7 @@ describe('S2: max_tokens is sized per request and expected output never exceeds 
 
 describe('unbilled attempts and the retry plan (review round 3)', () => {
   const ref = (id: number, resultType: RawRef['result_type'], o: Partial<RawRef> = {}): RawRef => ({ id, custom_id: `r_k_s2_${id}`, attempt: id, batch_id: 'b', result_type: resultType, stop_reason: resultType === 'succeeded' ? 'end_turn' : null, err_type: null, err_status: null, usage: null, model_version: null, ...o });
-  const state = (last: RawRef, o: Partial<KeyState> = {}): KeyState => ({ last, maxAttempt: last.id, truncated: 0, billed: last.result_type === 'succeeded' ? 1 : 0, firstBilled: last.result_type === 'succeeded' ? last.id : null, ...o });
+  const state = (last: RawRef, o: Partial<KeyState> = {}): KeyState => ({ last, maxAttempt: last.id, truncated: 0, billed: last.result_type === 'succeeded' ? 1 : 0, firstBilled: last.result_type === 'succeeded' ? last.id : null, repaired: false, ...o });
 
   it('outcomeOf: expired / canceled / transient errors retry up to attempt 5, then unbilled_attempts_exhausted; non-retryable errors fail at once', () => {
     for (const t of ['expired', 'canceled'] as const) {

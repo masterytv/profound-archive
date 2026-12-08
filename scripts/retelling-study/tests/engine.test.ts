@@ -2,7 +2,7 @@
  * The whole paid-stage machinery (estimate -> submit -> resume) for S2 against an in-memory database whose inserts are
  * checked by a mirror of the migration's constraints, and a fake Anthropic client. No network, no real API, no real database.
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
 import { OUTPUT_ASSUMPTION, RETRY_ORDER_SEED, STAGE_SETTINGS } from '../lib/config';
@@ -22,6 +22,17 @@ import { checkRow } from './rt-checks';
 
 const MODEL = Object.keys(MODEL_PRICES).find((k) => k.startsWith('claude-sonnet-5-5'))!;
 const SNAP = 'rt-s0-20261207';
+/** The floor these generic engine tests run S2 with: the stage floor is now 64,000 (the cap), which leaves no room to show a doubling. */
+const TEST_FLOOR = 16_000;
+/**
+ * These tests exercise the engine (sizing, retries, gates), not the S2 numbers. They run with the length-dependent output model that S2 used before the
+ * pilot (the real one is now a flat 7,083 tokens per request, see lib/config.ts and tests/s2-repair.test.ts), so that the per-request sizing and the
+ * "expected above the cap" flag can still be shown with short synthetic texts. Restored after the file.
+ */
+const LEGACY_S2_OUTPUT = { thinking: 1500, perUnit: 70, wordsPerUnit: 150 };
+const REAL_S2_OUTPUT = { ...OUTPUT_ASSUMPTION.S2 };
+beforeAll(() => { Object.assign(OUTPUT_ASSUMPTION.S2, LEGACY_S2_OUTPUT); });
+afterAll(() => { Object.assign(OUTPUT_ASSUMPTION.S2, REAL_S2_OUTPUT); });
 const TEXT =
   'So the accident happened on a rainy night in March and I was taken to the hospital by ambulance. ' +
   'The doctors said my heart stopped on the table. ' +
@@ -93,7 +104,7 @@ function setup(opts: { texts?: Record<string, string>; fail?: { table: string; t
   const ctxFor = (client: FakeAnthropic): EngineCtx => ({
     db: f.db, makeClient: () => client.asClient(), log: (l) => logs.push(l), now: () => new Date('2026-12-07T12:00:00Z'), sleep: async () => undefined, pollMs: 1,
   });
-  const defFor = (runId: string, maxTokens = STAGE_SETTINGS.S2.maxTokens) => makeS2Stage({
+  const defFor = (runId: string, maxTokens = TEST_FLOOR) => makeS2Stage({
     db: f.db, runId, model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens, prompt: loadStagePrompt('segment'), snapshotRunId: SNAP, snapshotRows: snap,
     plan: { people: [{ person_code: 'P0001', group: '2', videos: Object.keys(texts) }] },
   });
@@ -123,7 +134,7 @@ describe('estimate', () => {
     const out = Math.ceil(OUTPUT_ASSUMPTION.S2.thinking + Math.ceil(words / OUTPUT_ASSUMPTION.S2.wordsPerUnit) * OUTPUT_ASSUMPTION.S2.perUnit);
     expect(outcome.est).toMatchObject({ requests: 2, inputTokens: 10_000, outputTokens: 2 * out });
     expect(outcome.est.expectedUsd).toBeCloseTo(2 * requestCostUsd(priceFor(MODEL), { inputTokens: 5000, outputTokens: out }), 12);
-    expect(outcome.est.firstAttemptWorstUsd).toBeCloseTo(2 * requestCostUsd(priceFor(MODEL), { inputTokens: 5000, outputTokens: STAGE_SETTINGS.S2.maxTokens }), 12);
+    expect(outcome.est.firstAttemptWorstUsd).toBeCloseTo(2 * requestCostUsd(priceFor(MODEL), { inputTokens: 5000, outputTokens: TEST_FLOOR }), 12);
     const run = await fetchRun(s.f.db, 'rt-s2-t1');
     expect(run).toMatchObject({ stage: 'S2', status: 'estimated', model: MODEL, scope: 'pilot' });
     expect(Number(run!.budget_usd)).toBe(5);
@@ -242,7 +253,7 @@ describe('submit guards', () => {
     const client = new FakeAnthropic();
     await estimated(s, client, 'rt-s2-g3', 5);
     const run = (await fetchRun(s.f.db, 'rt-s2-g3'))!;
-    const changed = s.defFor('rt-s2-g3', STAGE_SETTINGS.S2.maxTokens - 1000);
+    const changed = s.defFor('rt-s2-g3', TEST_FLOOR - 1000);
     await expect(sub(s, client, changed, run)).rejects.toThrow(/fingerprint mismatch/);
     expect(client.created).toHaveLength(0);
   });

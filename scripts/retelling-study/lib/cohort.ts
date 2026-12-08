@@ -222,13 +222,16 @@ export type ExclusionReason =
   /** Failed and not retried because the budget gate refused the retry (billed input above the counted input). */
   | 'not_retried_cap'
   /** The API gave no answer in RT_MAX_UNBILLED_ATTEMPTS tries (expired, canceled, errored without usage): nothing was billed. */
-  | 'no_api_answer';
+  | 'no_api_answer'
+  /** S2: cut off at max_tokens although the request had the output cap (64,000), including a repair attempt cut off again: excluded, not retried. */
+  | 'truncated_at_cap';
 
 /** Flow-line labels of the exclusion reasons that are not self-explanatory from their name. */
 export const EXCLUSION_LABELS: Partial<Record<ExclusionReason, string>> = {
   not_retried_allowance: 'not retried: retry allowance used',
   not_retried_cap: 'not retried: retry refused by the cap',
   no_api_answer: `API gave no answer after ${RT_MAX_UNBILLED_ATTEMPTS} tries`,
+  truncated_at_cap: 'cut off at the 64,000-token output cap (truncated_at_cap)',
 };
 
 /** The exclusion reason of a request that failed for good WITHOUT a model answer (final attempt only), or null. */
@@ -254,7 +257,7 @@ export interface ExclusionResult {
  * reason it left (the first reason found). Videos not in `excludedBy` stay.
  */
 export function applyExclusions(people: ReadonlyArray<StudyPerson>, excludedBy: ReadonlyMap<string, ExclusionReason>): ExclusionResult {
-  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [], not_retried_allowance: [], not_retried_cap: [], no_api_answer: [] };
+  const excluded: Record<ExclusionReason, string[]> = { narrated_reading: [], target_not_confident: [], segmentation_failed: [], no_nde_segment: [], nde_quote_unverified: [], details_failed: [], not_retried_allowance: [], not_retried_cap: [], no_api_answer: [], truncated_at_cap: [] };
   const kept: StudyPerson[] = [];
   const dropped: string[] = [];
   let tellingsIn = 0;

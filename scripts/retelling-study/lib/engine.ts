@@ -20,10 +20,10 @@ import {
 } from '../../book-tally/lib/batch';
 import { classifyOutcome } from '../../book-tally/job2/rows';
 import { fingerprint } from '../../book-tally/job2/estimate';
-import { MAX_TOKENS_CAP, RETRY_ALLOWANCE_EXHAUSTED, RETRY_ORDER_SEED, RETRY_REFUSED_BY_CAP, RETRY_SHARE_MAX, RT_MAX_ATTEMPTS, RT_MAX_UNBILLED_ATTEMPTS, STUDY_BUDGET_USD, UNBILLED_ATTEMPTS_EXHAUSTED, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
+import { MAX_TOKENS_CAP, REPAIR_MAX_TOKENS, REPAIR_PASS_TAG, REPAIR_RUN_SUFFIX, RETRY_ALLOWANCE_EXHAUSTED, RETRY_ORDER_SEED, RETRY_REFUSED_BY_CAP, RETRY_SHARE_MAX, RT_MAX_ATTEMPTS, RT_MAX_UNBILLED_ATTEMPTS, STUDY_BUDGET_USD, TRUNCATED_AT_CAP_ERROR, UNBILLED_ATTEMPTS_EXHAUSTED, SUBMIT_LOCK_WINDOW_MS, raisedMaxTokens, requestMaxTokens, type PaidStage } from './config';
 import { sha256Hex } from './hash';
 import {
-  BudgetRefusal, allocateRetries, assertRetryBudget, assertSubmitGate, checkBudget, retryAllowanceFor, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, queuedRetriesWorstUsd,
+  BudgetRefusal, allocateRetries, assertRetryBudget, assertSubmitGate, checkBudget, retryAllowanceFor, committedSpendUsd, countPromptTokens, approxTokens, estimateItems, estimateRepairItems, queuedRetriesWorstUsd,
   type BudgetCheck, type EstItem, type RetryNeed, type StageEstimate,
 } from './estimate';
 import { addUsageTotals, emptyTotals, formatUsd, type UsageTotals } from './model';
@@ -31,6 +31,7 @@ import type { StagePrompt } from './rt-prompts';
 import { ensureStagePrompt } from './rt-prompts';
 import { otherSubmitsInFlight, readRunState, realBatchIds, resolvePending, submitGuarded, unresolvedMarkers } from './batch-rt';
 import { rtInsert, rtInsertReturning, rtUpdateRun, selectAllKeyset, type Db } from './supabase';
+import { assertRunId } from './stage-common';
 
 export class EngineError extends Error {
   constructor(message: string) { super(message); this.name = 'EngineError'; }
@@ -59,10 +60,18 @@ export interface BuiltRequest {
   words: number;
   /** Modelled output (incl. reasoning) BEFORE the max_tokens clamp: estimateItems clamps it, so expected never exceeds max_tokens. */
   expectedOutputTokens: number;
+  /** True for a repair attempt (custom_id pass REPAIR_PASS_TAG, max_tokens REPAIR_MAX_TOKENS). */
+  repair: boolean;
 }
 
 /** A retry or a first attempt inside a re-build: the attempt number and how many truncations came before (each doubles max_tokens). */
-export interface Overrides { attempt: number; raises: number }
+export interface Overrides {
+  attempt: number;
+  raises: number;
+  /** A repair attempt (or the free retry of an unbilled one): max_tokens is exactly this (never above MAX_TOKENS_CAP), not sized and not doubled. */
+  maxTokens?: number;
+  repair?: boolean;
+}
 
 export interface StoredMessage {
   model?: string | null;
@@ -131,17 +140,29 @@ export function makeRequest(i: MakeRequestInput): BuiltRequest {
   const o = i.overrides?.get(i.key);
   const attempt = o?.attempt ?? 1;
   const baseMaxTokens = requestMaxTokens(i.expectedOutputTokens, i.def.maxTokens);
-  const maxTokens = raisedMaxTokens(baseMaxTokens, o?.raises ?? 0);
+  const maxTokens = o?.maxTokens !== undefined ? Math.min(MAX_TOKENS_CAP, o.maxTokens) : raisedMaxTokens(baseMaxTokens, o?.raises ?? 0);
   const params = buildParams({
     model: i.def.model, system: i.def.prompt.system, user: i.user, maxTokens, effort: i.def.effort,
     schema: i.def.prompt.schema, cacheSystem: false,
   });
   const line = [i.key, i.def.model, i.def.effort, i.def.maxTokens, baseMaxTokens, i.def.prompt.sha256, sha256Hex(i.user)].join('|');
-  return { key: i.key, person_code: i.person_code, attempt, maxTokens, params, line, words: i.words, expectedOutputTokens: i.expectedOutputTokens };
+  return { key: i.key, person_code: i.person_code, attempt, maxTokens, params, line, words: i.words, expectedOutputTokens: i.expectedOutputTokens, repair: o?.repair === true };
 }
 
-export function customIdFor(def: Pick<StageDef, 'runId' | 'passTag'>, key: string, attempt: number): string {
-  return makeCustomId({ run: def.runId, key, pass: def.passTag, attempt });
+export function customIdFor(def: Pick<StageDef, 'runId' | 'passTag'>, key: string, attempt: number, repair = false): string {
+  return makeCustomId({ run: def.runId, key, pass: repair ? REPAIR_PASS_TAG : def.passTag, attempt });
+}
+
+/** True for the custom_id of a repair attempt (`<run>_<key>_s2r_<attempt>`). */
+export function isRepairCustomId(customId: string): boolean {
+  return new RegExp(`_${REPAIR_PASS_TAG}_\\d+$`).test(customId);
+}
+
+/** The rt_runs row that records the estimate and cap of a run's repair (an estimate is immutable, so it cannot live on the run's own row). */
+export function repairRunIdOf(runId: string): string {
+  const id = `${runId}${REPAIR_RUN_SUFFIX}`;
+  assertRunId(id);
+  return id;
 }
 
 // ---- run rows ------------------------------------------------------------------------------------------------------
@@ -160,6 +181,7 @@ export interface RunRow {
   budget_usd: number | string | null;
   batch_ids: string[];
   actual_cost_usd?: number | string | null;
+  actual_usage?: Record<string, any> | null;
 }
 
 export async function fetchRun(db: Db, id: string): Promise<RunRow | null> {
@@ -311,6 +333,8 @@ export interface KeyState {
   billed: number;
   /** Lowest attempt number of a billed response. */
   firstBilled: number | null;
+  /** The request has a repair attempt (billed or not): it is never repaired again, and a repair attempt is not on the retry allowance. */
+  repaired: boolean;
 }
 
 /** The request is on the retry allowance once it has an attempt after its first billed one. */
@@ -318,13 +342,19 @@ function onAllowance(s: KeyState): boolean {
   return s.firstBilled !== null && s.maxAttempt > s.firstBilled;
 }
 
+/** Retries that use the allowance: not a request whose only later attempts are repair attempts (those are outside it, with their own cap). */
+function usesAllowance(s: KeyState): boolean {
+  return onAllowance(s) && !s.repaired;
+}
+
 function keyStates(refs: readonly RawRef[], runId: string): Map<string, KeyState> {
   const by = new Map<string, KeyState>();
   for (const r of refs) {
     const p = parseCustomId(r.custom_id, runId);
     let s = by.get(p.key);
-    if (!s) by.set(p.key, (s = { last: r, maxAttempt: p.attempt, truncated: 0, billed: 0, firstBilled: null }));
+    if (!s) by.set(p.key, (s = { last: r, maxAttempt: p.attempt, truncated: 0, billed: 0, firstBilled: null, repaired: false }));
     if (p.attempt >= s.maxAttempt) { s.maxAttempt = p.attempt; s.last = r; }
+    if (p.pass === REPAIR_PASS_TAG) s.repaired = true;
     if (r.result_type === 'succeeded') {
       s.billed++;
       if (s.firstBilled === null || p.attempt < s.firstBilled) s.firstBilled = p.attempt;
@@ -361,9 +391,11 @@ export function outcomeOf(r: RawRef, attempt: number, billedCount: number = r.re
   const status = r.err_status === null || r.err_status === undefined || r.err_status === '' ? null : Number(r.err_status);
   const input = { resultType: r.result_type, stopReason: r.stop_reason, errorType: r.err_type, errorStatus: Number.isFinite(status) ? status : null };
   if (r.result_type === 'succeeded') {
+    // A repair attempt had the output cap (REPAIR_MAX_TOKENS): cut off again means truncated at the cap, final, never retried further.
+    if (r.stop_reason === 'max_tokens' && isRepairCustomId(r.custom_id)) return { action: 'invalid' as const, error: TRUNCATED_AT_CAP_ERROR };
     const o = classifyOutcome({ ...input, attempt: billedCount }, RT_MAX_ATTEMPTS);
     if (o.action === 'retry' && r.stop_reason === 'max_tokens' && outputTokensOf(r) >= MAX_TOKENS_CAP) {
-      return { action: 'invalid' as const, error: `truncated_at_output_cap_${MAX_TOKENS_CAP}` };
+      return { action: 'invalid' as const, error: TRUNCATED_AT_CAP_ERROR };
     }
     return o;
   }
@@ -395,14 +427,17 @@ function wantOf(key: string, s: KeyState, contentRetry: ReadonlySet<string>, cou
 interface RetryPlan { allowed: string[]; exhausted: string[]; retried: number }
 
 /** Which requests are retried now and which are beyond the allowance (pure; the seeded order is recorded in rt_runs.params). */
-export function planRetries(i: { keys: readonly string[]; states: ReadonlyMap<string, KeyState>; contentRetry: ReadonlySet<string>; counts: ReadonlyMap<number, number>; allowance: number; seed: string }): RetryPlan {
+export function planRetries(i: { keys: readonly string[]; states: ReadonlyMap<string, KeyState>; contentRetry: ReadonlySet<string>; counts: ReadonlyMap<number, number>; allowance: number; seed: string; claimed?: ReadonlySet<string> }): RetryPlan {
   const free: string[] = [];
   const needs: RetryNeed[] = [];
   let retried = 0;
   for (const key of i.keys) {
     const s = i.states.get(key);
     if (!s) continue;
-    if (onAllowance(s)) retried++;
+    if (usesAllowance(s)) retried++;
+    // A request the run's repair has claimed (recorded repair estimate, not repaired yet) is the repair's to re-submit, at 64,000: it is neither
+    // retried here (that would pay for it twice) nor marked as beyond the allowance.
+    if (i.claimed?.has(key) && !s.repaired) continue;
     const w = wantOf(key, s, i.contentRetry, i.counts);
     if (w === 'free') free.push(key);
     else if (w === 'continuing') needs.push({ key, maxAttempt: 2 });
@@ -435,6 +470,282 @@ export function spentUsd(model: string, refs: readonly RawRef[]): number {
   const t = emptyTotals();
   for (const r of refs) if (r.usage) addUsageTotals(t, model, r.usage);
   return t.costUsd;
+}
+
+// ---- repair of truncated requests (S2 pilot, one time) -----------------------------------------------------------------
+
+/** Output tokens a response billed (0 when unknown). */
+function priorOutputTokens(r: RawRef): number {
+  return outputTokensOf(r);
+}
+
+export interface RepairSelection {
+  /** Requests to re-submit: latest attempt stop_reason max_tokens with output (= its max_tokens) below the cap, not repaired before, a billed attempt left. */
+  targets: string[];
+  /** Truncated below the cap but already repaired once: refused (a repair is made once per request). */
+  alreadyRepaired: string[];
+  /** Truncated below the cap but with RT_MAX_ATTEMPTS billed attempts already: a repair would be a fourth billed attempt, refused. */
+  noAttemptsLeft: string[];
+  overrides: Map<string, Overrides>;
+}
+
+/**
+ * Which requests `--repair-truncated` may re-submit (pure). ONLY those whose LATEST attempt ended with stop_reason max_tokens at less than
+ * the output cap (a truncated response used exactly its max_tokens, so billed output tokens below MAX_TOKENS_CAP means max_tokens below it),
+ * that have no repair attempt yet, and that have a billed attempt left. Everything else is never touched, whatever else is wrong with it.
+ */
+export function selectRepairTargets(keys: readonly string[], states: ReadonlyMap<string, KeyState>): RepairSelection {
+  const out: RepairSelection = { targets: [], alreadyRepaired: [], noAttemptsLeft: [], overrides: new Map() };
+  for (const key of keys) {
+    const s = states.get(key);
+    if (!s) continue;
+    const truncatedBelowCap = s.last.result_type === 'succeeded' && s.last.stop_reason === 'max_tokens' && priorOutputTokens(s.last) < MAX_TOKENS_CAP;
+    if (!truncatedBelowCap && !s.repaired) continue;
+    if (s.repaired) { if (truncatedBelowCap) out.alreadyRepaired.push(key); continue; }
+    if (s.billed >= RT_MAX_ATTEMPTS) { out.noAttemptsLeft.push(key); continue; }
+    out.targets.push(key);
+    out.overrides.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated, maxTokens: REPAIR_MAX_TOKENS, repair: true });
+  }
+  return out;
+}
+
+export interface RepairRecord {
+  id: string;
+  status: string;
+  budgetUsd: number;
+  keys: string[];
+  row: RunRow;
+}
+
+/** The recorded repair of a run (its `<run>-repair` rt_runs row), or null. */
+export async function fetchRepairRecord(db: Db, runId: string): Promise<RepairRecord | null> {
+  const row = await fetchRun(db, repairRunIdOf(runId));
+  if (!row) return null;
+  const keys = (row.params?.repair as { keys?: string[] } | undefined)?.keys;
+  if (!Array.isArray(keys)) throw new EngineError(`rt_runs ${row.id} records no repair keys; refusing`);
+  return { id: row.id, status: row.status, budgetUsd: Number(row.budget_usd), keys, row };
+}
+
+/** Keys the run's repair has claimed: a repair estimate is recorded and the repair is not finished or abandoned (status failed / canceled). */
+async function repairClaims(db: Db, runId: string): Promise<ReadonlySet<string>> {
+  const rec = await fetchRepairRecord(db, runId);
+  if (!rec || ['failed', 'canceled', 'completed'].includes(rec.status)) return new Set();
+  return new Set(rec.keys);
+}
+
+export interface RepairEstimateOutcome extends EstimateOutcome {
+  selection: RepairSelection;
+  /** Repair attempts of the run so far: the spend before this repair. */
+  spentUsd: number;
+  attempts: Record<string, number>;
+}
+
+/**
+ * ESTIMATE of the repair: rebuilds every request of the run (transcript hashes verified, fingerprint compared with the run's own estimate),
+ * counts the input tokens of the requests to repair, and prices each at its input + REPAIR_MAX_TOKENS of output (batch prices). The worst case
+ * must fit the cap and the whole-study budget together with what every other run commits (the run's own row is counted in `committed`, since
+ * the repair is a separate row). Reads only.
+ */
+export async function estimateRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o: EstimateOptions): Promise<RepairEstimateOutcome> {
+  if (!run.estimate?.fingerprint) throw new BudgetRefusal(`run ${run.id} has no stored estimate; nothing to repair`);
+  if (!SUBMITTABLE.includes(run.status)) throw new EngineError(`run ${run.id} has status "${run.status}"; a repair needs a run that is still open (${SUBMITTABLE.join(', ')})`);
+  const useApi = o.client !== null && !o.dryRun;
+  const refs = await fetchRawRefs(ctx.db, run.id);
+  const states = keyStates(refs, run.id);
+  const sel = selectRepairTargets(def.keys, states);
+  if (sel.alreadyRepaired.length) throw new BudgetRefusal(`${sel.alreadyRepaired.length} truncated request(s) already have a repair attempt (${sel.alreadyRepaired.slice(0, 5).join(', ')}${sel.alreadyRepaired.length > 5 ? ', ...' : ''}); a request is repaired once`);
+  if (sel.targets.length === 0) throw new EngineError(`run ${run.id}: no request has a latest attempt cut off at max_tokens below ${MAX_TOKENS_CAP.toLocaleString('en-US')}; nothing to repair`);
+  const want = new Set(sel.targets);
+  const lines: string[] = [];
+  const repairLines: string[] = [];
+  const items: EstItem[] = [];
+  let pending: BuiltRequest[] = [];
+  const attempts: Record<string, number> = {};
+  const drain = async () => {
+    const batch = pending;
+    pending = [];
+    const counted = await Promise.all(batch.map(async (r) => (useApi ? countPromptTokens(o.client!, r.params) : approxTokens(JSON.stringify(r.params.system).length + String(r.params.messages[0].content).length))));
+    batch.forEach((r, i) => {
+      // expected: the model's assumption, but never less than what the truncated attempt already produced
+      const expected = Math.max(r.expectedOutputTokens, priorOutputTokens(states.get(r.key)!.last));
+      items.push({ key: r.key, person_code: r.person_code, promptTokens: counted[i], outputTokens: expected, maxTokens: r.maxTokens, words: r.words });
+    });
+  };
+  for await (const r of def.build(sel.overrides)) {
+    lines.push(r.line);
+    if (!want.has(r.key)) continue;
+    repairLines.push(`${r.line}|repair|attempt=${r.attempt}|max_tokens=${r.maxTokens}`);
+    attempts[r.key] = r.attempt;
+    pending.push(r);
+    if (pending.length >= 8) await drain();
+  }
+  await drain();
+  if (fingerprint(lines) !== run.estimate.fingerprint) throw new BudgetRefusal(`the requests of ${run.id} changed since its estimate (fingerprint mismatch: transcripts, prompt, model or settings differ); not repairing`);
+  const est = estimateRepairItems(def.model, items, REPAIR_MAX_TOKENS);
+  if (est.oversize.length) throw new BudgetRefusal(`${est.oversize.length} request(s) have a prompt over the long-context guard of the price table: ${est.oversize.slice(0, 10).join(', ')}. Decide before any spend.`);
+  const committed = await committedSpendUsd(ctx.db, repairRunIdOf(run.id));
+  const budget = checkBudget(est, o.budgetUsd, committed);
+  const tokenMethod = useApi ? `countTokens on all ${items.length} repair requests (free endpoint, no spend)` : `characters / 3.5 approximation, no API call (${o.dryRun ? '--dry-run' : 'no client'})`;
+  return {
+    est, items, fingerprint: fingerprint(repairLines), tokenMethod, budget, selection: sel, attempts,
+    spentUsd: spentUsd(def.model, refs), promptTokensByKey: Object.fromEntries(items.map((i) => [i.key, i.promptTokens])),
+  };
+}
+
+export function repairEstimateLines(def: Pick<StageDef, 'stage' | 'runId' | 'model' | 'effort'>, e: RepairEstimateOutcome): string[] {
+  const s = e.est;
+  const out = [
+    `REPAIR ESTIMATE ${def.stage} run=${def.runId} (record ${repairRunIdOf(def.runId)}); one-time re-submission of truncated requests`,
+    `  ${def.model} effort=${def.effort}: ${s.requests} requests (latest attempt cut off at max_tokens below ${MAX_TOKENS_CAP.toLocaleString('en-US')}), each re-submitted ONCE as a new attempt at max_tokens ${REPAIR_MAX_TOKENS.toLocaleString('en-US')}`,
+    `  ${s.inputTokens.toLocaleString('en-US')} input tokens (mean ${Math.round(s.meanPromptTokens).toLocaleString('en-US')}/request), ${s.outputTokens.toLocaleString('en-US')} assumed output tokens (the larger of the stage assumption and what the cut-off attempt produced)`,
+    `  expected cost ${formatUsd(s.expectedUsd)} (batch prices, 50% discount, no cache)`,
+    `  TOTAL WORST CASE ${formatUsd(s.totalWorstUsd)} = every response at ${REPAIR_MAX_TOKENS.toLocaleString('en-US')} output tokens + its input; no retries (a repair cut off again is excluded as ${TRUNCATED_AT_CAP_ERROR}); the repair can be submitted only when this fits the cap`,
+    `  the run has spent ${formatUsd(e.spentUsd)} so far; worst case of the run after the repair ${formatUsd(e.spentUsd + s.totalWorstUsd)}`,
+    `  token count: ${e.tokenMethod}`,
+    `  cap ${formatUsd(e.budget.budgetUsd)}; study budget ${formatUsd(e.budget.studyBudgetUsd)}, ${formatUsd(e.budget.committedUsd)} committed by other runs (this run's own commitment included), ${formatUsd(e.budget.remainingStudyUsd)} left`,
+  ];
+  return out;
+}
+
+/** Records the repair estimate as its own rt_runs row (`<run>-repair`, status 'estimated'). Idempotent for the same requests and cap. */
+export async function recordRepairEstimate(ctx: EngineCtx, r: { def: StageDef; run: RunRow; outcome: RepairEstimateOutcome; budgetUsd: number; script: string; gitSha: string | null }): Promise<'inserted' | 'same'> {
+  const e = r.outcome;
+  const id = repairRunIdOf(r.run.id);
+  const keys = [...e.selection.targets].sort();
+  const estimate = {
+    fingerprint: e.fingerprint, token_method: e.tokenMethod, expected_usd: e.est.expectedUsd, first_attempt_worst_usd: e.est.firstAttemptWorstUsd,
+    retry_allowance_requests: 0, retry_allowance_worst_usd: 0, total_worst_usd: e.est.totalWorstUsd, requests: e.est.requests, input_tokens: e.est.inputTokens,
+    assumed_output_tokens: e.est.outputTokens, max_tokens: REPAIR_MAX_TOKENS, max_tokens_total: e.est.maxTokensTotal, prompt_tokens_by_key: e.promptTokensByKey,
+    run_spent_usd_at_estimate: e.spentUsd, max_attempts: RT_MAX_ATTEMPTS,
+    output_assumption: 'larger of lib/config.ts OUTPUT_ASSUMPTION and the output of the cut-off attempt',
+  };
+  const prev = await fetchRun(ctx.db, id);
+  if (prev) {
+    if (prev.estimate?.fingerprint === e.fingerprint && Number(prev.budget_usd) === r.budgetUsd) return 'same';
+    throw new EngineError(`repair ${id} is already recorded with different requests or a different cap (status "${prev.status}"); a run row cannot be changed`);
+  }
+  await rtInsert(ctx.db, 'rt_runs', {
+    id, stage: r.def.stage, scope: r.run.scope, snapshot_run_id: r.run.snapshot_run_id, status: 'estimated', model: r.def.model, effort: r.def.effort,
+    params: {
+      repair_of: r.run.id, mode: r.run.params?.mode ?? null,
+      repair: {
+        pass: REPAIR_PASS_TAG, max_tokens: REPAIR_MAX_TOKENS, keys, attempts: e.attempts, run_estimate_fingerprint: r.run.estimate!.fingerprint,
+        selection: 'latest attempt stop_reason max_tokens with output below the cap, no repair attempt yet, fewer than RT_MAX_ATTEMPTS billed attempts',
+      },
+    },
+    estimate, estimated_cost_usd: e.est.expectedUsd, budget_usd: r.budgetUsd, script: r.script, git_sha: r.gitSha,
+  }, { validateRefs: false });
+  return 'inserted';
+}
+
+/**
+ * SUBMIT of the repair. Every gate of an ordinary submit applies (cap equal to the recorded cap, worst case within the cap, cap within the study
+ * budget with every other run's commitment, no other submit in flight, pending markers settled, every earlier batch collected, transcripts and
+ * prompt unchanged), plus: the recorded repair estimate must exist, be unsubmitted, and match the requests to repair NOW exactly (so a second
+ * repair of a request is impossible: after the first one the selection no longer contains it).
+ */
+export async function submitRepair(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number }> {
+  if (o.budgetUsd === undefined) throw new BudgetRefusal('Refusing to spend: --submit needs --budget-usd <cap> equal to the cap of the repair estimate');
+  const rec = await fetchRepairRecord(ctx.db, run.id);
+  if (!rec) throw new BudgetRefusal(`Refusing to spend: no repair estimate recorded for ${run.id} (${repairRunIdOf(run.id)}); run --estimate --repair-truncated first`);
+  const recIds = rec.row.batch_ids ?? [];
+  if (rec.status !== 'estimated' || realBatchIds(recIds).length > 0 || unresolvedMarkers(recIds).length > 0) {
+    throw new BudgetRefusal(`Refusing to spend: the repair of ${run.id} is already submitted or finished (record ${rec.id} has status "${rec.status}"); a request is repaired once`);
+  }
+  if (!SUBMITTABLE.includes(run.status)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has status "${run.status}"`);
+  if (!run.estimate?.fingerprint) throw new BudgetRefusal(`Refusing to spend: run ${run.id} has no stored estimate`);
+  if (rec.row.params?.repair && (rec.row.params.repair as { run_estimate_fingerprint?: string }).run_estimate_fingerprint !== run.estimate.fingerprint) {
+    throw new BudgetRefusal(`Refusing to spend: the repair estimate ${rec.id} was made for a different estimate of ${run.id}`);
+  }
+  const committed = await committedSpendUsd(ctx.db, rec.id);
+  const worstRecorded = rec.row.estimate?.total_worst_usd;
+  assertSubmitGate({
+    capUsd: o.budgetUsd, recordedCapUsd: rec.budgetUsd, committedOthersUsd: committed,
+    worstCaseUsd: worstRecorded === undefined || worstRecorded === null ? null : Number(worstRecorded),
+  });
+  await assertNoConcurrentSubmit(ctx, run.id);
+  await settlePending(ctx, def, o.adoptBatch);
+  const fresh = (await fetchRun(ctx.db, run.id))!;
+  const refs = await fetchRawRefs(ctx.db, run.id);
+  const progress = await batchProgress(ctx.makeClient(), realBatchIds(fresh.batch_ids), refs);
+  const uncollected = progress.filter((p) => !p.ended || p.stored !== p.total).map((p) => p.batchId);
+  if (uncollected.length) throw new EngineError(`batch ${uncollected.join(', ')} of run ${run.id} has not been fully collected yet; run --resume first (nothing was sent)`);
+
+  const states = keyStates(refs, run.id);
+  const sel = selectRepairTargets(def.keys, states);
+  const already = rec.keys.filter((k) => states.get(k)?.repaired);
+  if (already.length) throw new BudgetRefusal(`Refusing to spend: ${already.length} request(s) of the recorded repair already have a repair attempt (${already.slice(0, 5).join(', ')}${already.length > 5 ? ', ...' : ''}); a request is repaired once`);
+  const now = [...sel.targets].sort();
+  if (now.length !== rec.keys.length || now.some((k, i) => k !== [...rec.keys].sort()[i])) {
+    throw new BudgetRefusal(`Refusing to spend: the requests to repair now (${now.length}) differ from the recorded repair estimate (${rec.keys.length}); re-run --estimate --repair-truncated (a repair estimate is recorded once, use the existing record only while nothing changed)`);
+  }
+  const lines: string[] = [];
+  const repairLines: string[] = [];
+  const want = new Set(sel.targets);
+  const built: Array<{ key: string; attempt: number; maxTokens: number; req: BatchRequest; size: number }> = [];
+  for await (const r of def.build(sel.overrides)) {
+    lines.push(r.line);
+    if (!want.has(r.key)) continue;
+    if (!r.repair || r.maxTokens !== REPAIR_MAX_TOKENS) throw new Error(`internal: repair request for ${r.key} is not at ${REPAIR_MAX_TOKENS} max_tokens`);
+    repairLines.push(`${r.line}|repair|attempt=${r.attempt}|max_tokens=${r.maxTokens}`);
+    const size = Buffer.byteLength(JSON.stringify(r.params.system ?? '')) + Buffer.byteLength(String(r.params.messages[0].content)) + 2000;
+    built.push({ key: r.key, attempt: r.attempt, maxTokens: r.maxTokens, req: { custom_id: customIdFor(def, r.key, r.attempt, true), params: r.params as BatchRequest['params'] }, size });
+  }
+  if (fingerprint(lines) !== run.estimate.fingerprint) throw new BudgetRefusal(`Refusing to spend: the requests changed since the estimate for ${run.id} (fingerprint mismatch: transcripts, prompt, model or settings differ)`);
+  if (fingerprint(repairLines) !== rec.row.estimate?.fingerprint) throw new BudgetRefusal(`Refusing to spend: the repair requests differ from the recorded repair estimate ${rec.id} (fingerprint mismatch); re-run --estimate --repair-truncated`);
+  const worst = queuedRetriesWorstUsd(def.model, built.map((b) => ({ key: b.key, maxTokens: b.maxTokens })), rec.row.estimate?.prompt_tokens_by_key ?? {});
+  assertRetryBudget({ capUsd: o.budgetUsd, spentUsd: 0, queuedWorstUsd: worst, committedOthersUsd: committed, studyBudgetUsd: STUDY_BUDGET_USD });
+
+  const chunks = chunkBuilt(built);
+  await ensureStagePrompt(ctx.db, def.prompt);
+  ctx.log(`  ${run.id}: submitting ${built.length} REPAIR requests (max_tokens ${REPAIR_MAX_TOKENS.toLocaleString('en-US')}) in ${chunks.length} batch(es); record ${rec.id}`);
+  const client = ctx.makeClient();
+  let status = fresh.status;
+  let recStatus = rec.status;
+  const recBatchIds: string[] = [];
+  for (const chunk of chunks) {
+    await assertNoConcurrentSubmit(ctx, run.id);
+    assertSubmitGate({ capUsd: o.budgetUsd, recordedCapUsd: rec.budgetUsd, committedOthersUsd: await committedSpendUsd(ctx.db, rec.id), worstCaseUsd: Number(worstRecorded) });
+    const r = await submitGuarded({ db: ctx.db, client, runId: run.id, expectedStatus: status, requests: chunk, now: ctx.now, sleep: ctx.sleep });
+    status = 'submitted';
+    ctx.log(`  ${run.id}: repair batch ${r.batchId} created with ${chunk.length} requests`);
+    // the repair record now holds the batch id too, so the money in flight is counted as committed by it
+    recBatchIds.push(r.batchId);
+    const n = await rtUpdateRun(ctx.db, rec.id, { batch_ids: [...recBatchIds], status: 'submitted' }, { ifStatus: recStatus });
+    if (n === 0) throw new EngineError(`REPAIR BATCH ${r.batchId} CREATED (recorded on run ${run.id}) but the repair record ${rec.id} could not be updated; run --resume (it collects the batch)`);
+    recStatus = 'submitted';
+  }
+  return { batches: chunks.length, requests: built.length };
+}
+
+/** Marks the repair record completed once every request it claimed has its repair attempt resolved (collected, not waiting for a free retry). */
+async function settleRepairRecord(ctx: EngineCtx, def: StageDef, runId: string, refs: readonly RawRef[], states: ReadonlyMap<string, KeyState>, allEnded: boolean): Promise<string | null> {
+  const rec = await fetchRepairRecord(ctx.db, runId);
+  if (!rec || ['completed', 'failed', 'canceled'].includes(rec.status) || !allEnded) return null;
+  const done = rec.keys.every((k) => { const s = states.get(k); return !!s && s.repaired && outcomeOf(s.last, s.maxAttempt, s.billed).action !== 'retry'; });
+  if (!done) return null;
+  const repairRefs = refs.filter((r) => isRepairCustomId(r.custom_id));
+  const totals = emptyTotals();
+  for (const r of repairRefs) if (r.usage) addUsageTotals(totals, def.model, r.usage);
+  // The repair's spend is part of the run's own actual cost (every raw response of the run is summed there); it is NOT counted again on the record.
+  await rtUpdateRun(ctx.db, rec.id, {
+    status: 'completed', finished_at: ctx.now().toISOString(), actual_cost_usd: 0,
+    actual_usage: { ...totals, repair_cost_usd: totals.costUsd, counted_in_run: runId },
+  }, { ifStatus: rec.status });
+  return `repair ${rec.id} finished: ${repairRefs.length} repair responses, ${formatUsd(totals.costUsd)} (counted in the cost of run ${runId}, not on the record)`;
+}
+
+function chunkBuilt(sending: ReadonlyArray<{ req: BatchRequest; size: number }>): BatchRequest[][] {
+  const limit = Math.floor(MAX_BYTES_PER_BATCH * 0.85);
+  const chunks: BatchRequest[][] = [[]];
+  let bytes = 0;
+  for (const b of sending) {
+    let cur = chunks[chunks.length - 1];
+    if (cur.length > 0 && (cur.length >= MAX_REQUESTS_PER_BATCH || bytes + b.size > limit)) { chunks.push((cur = [])); bytes = 0; }
+    cur.push(b.req);
+    bytes += b.size;
+  }
+  return chunks;
 }
 
 // ---- submit -----------------------------------------------------------------------------------------------------------
@@ -524,8 +835,10 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   // failures beyond it are not retried; they are marked here (collect marks them too, so this is idempotent).
   const allowance = Number(run.estimate.retry_allowance_requests);
   if (!Number.isFinite(allowance)) throw new BudgetRefusal(`Refusing to spend: run ${run.id} records no retry allowance; re-estimate under a new --run-id`);
-  const plan = planRetries({ keys: def.keys, states, contentRetry, counts, allowance, seed: String(run.params?.retry_order_seed ?? RETRY_ORDER_SEED) });
-  for (const key of plan.allowed) { const s = states.get(key)!; only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated }); }
+  const claimed = await repairClaims(ctx.db, run.id);
+  const plan = planRetries({ keys: def.keys, states, contentRetry, counts, allowance, seed: String(run.params?.retry_order_seed ?? RETRY_ORDER_SEED), claimed });
+  // A free retry of an unbilled REPAIR attempt stays a repair attempt (64,000, pass s2r); every other retry doubles max_tokens as before.
+  for (const key of plan.allowed) { const s = states.get(key)!; only.set(key, { attempt: s.maxAttempt + 1, raises: s.truncated, ...(s.repaired ? { maxTokens: REPAIR_MAX_TOKENS, repair: true } : {}) }); }
   if (plan.exhausted.length) {
     ctx.log(`  ${run.id}: ${plan.exhausted.length} failed request(s) are beyond the retry allowance of ${allowance} and are not retried (${RETRY_ALLOWANCE_EXHAUSTED})`);
     await markNotRetried(def, states, counts, plan.exhausted, RETRY_ALLOWANCE_EXHAUSTED);
@@ -539,7 +852,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
     lines.push(r.line);
     if (!only.has(r.key)) continue;
     const size = Buffer.byteLength(JSON.stringify(r.params.system ?? '')) + Buffer.byteLength(String(r.params.messages[0].content)) + 2000;
-    built.push({ key: r.key, attempt: r.attempt, maxTokens: r.maxTokens, req: { custom_id: customIdFor(def, r.key, r.attempt), params: r.params as BatchRequest['params'] }, size });
+    built.push({ key: r.key, attempt: r.attempt, maxTokens: r.maxTokens, req: { custom_id: customIdFor(def, r.key, r.attempt, r.repair), params: r.params as BatchRequest['params'] }, size });
   }
   if (fingerprint(lines) !== run.estimate.fingerprint) {
     throw new BudgetRefusal(`Refusing to spend: the requests changed since the estimate for ${run.id} (fingerprint mismatch: transcripts, prompt, model or settings differ); re-run --estimate`);
@@ -568,15 +881,7 @@ export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: S
   }
   const sending = built.filter((b) => keep.has(b.key));
   if (sending.length === 0) { ctx.log(`  ${run.id}: nothing to submit`); return { batches: 0, requests: 0, retries: 0 }; }
-  const limit = Math.floor(MAX_BYTES_PER_BATCH * 0.85);
-  const chunks: BatchRequest[][] = [[]];
-  let bytes = 0;
-  for (const b of sending) {
-    let cur = chunks[chunks.length - 1];
-    if (cur.length > 0 && (cur.length >= MAX_REQUESTS_PER_BATCH || bytes + b.size > limit)) { chunks.push((cur = [])); bytes = 0; }
-    cur.push(b.req);
-    bytes += b.size;
-  }
+  const chunks = chunkBuilt(sending);
   const reqs = sending.map((b) => b.req);
   const retries = sending.filter((b) => b.attempt > 1);
   await ensureStagePrompt(ctx.db, def.prompt);
@@ -612,6 +917,8 @@ export interface CollectResult {
   rowsWritten: number;
   unresolved: number;
   retriesPending: number;
+  /** Requests claimed by a recorded repair (`--repair-truncated`) that has no repair attempt yet; they are not retried here. */
+  repairPending: number;
   /** Requests that failed beyond the retry allowance: not retried, marked failed (RETRY_ALLOWANCE_EXHAUSTED), excluded and counted in the flow. */
   allowanceExhausted: string[];
   totals: UsageTotals;
@@ -629,7 +936,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   if (run.status === 'canceled') throw new EngineError(`run ${run.id} is canceled`);
   if (run.status === 'completed') {
     ctx.log(`  ${run.id}: already completed; nothing to collect`);
-    return { status: 'completed', stored: 0, rowsWritten: 0, unresolved: 0, retriesPending: 0, allowanceExhausted: [], totals: emptyTotals(), waiting: [] };
+    return { status: 'completed', stored: 0, rowsWritten: 0, unresolved: 0, retriesPending: 0, repairPending: 0, allowanceExhausted: [], totals: emptyTotals(), waiting: [] };
   }
   if (run.status === 'estimated' && realBatchIds(run.batch_ids).length === 0) throw new EngineError(`run ${run.id} was never submitted (status "estimated"); nothing to collect`);
   await settlePending(ctx, def, o.adoptBatch);
@@ -666,7 +973,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
         run_id: run.id, custom_id: r.customId, attempt: parts.attempt, batch_id: batchId, model: run.model,
         model_version: message?.model ?? null,
         result_type: message ? 'succeeded' : r.kind === 'errored' ? 'errored' : r.kind === 'canceled' ? 'canceled' : 'expired',
-        request: { stage: def.stage, ...def.requestMeta(parts.key, parts.attempt), batch_id: batchId, requested_model: run.model, effort: def.effort, prompt_sha256: def.prompt.sha256 },
+        request: { stage: def.stage, ...def.requestMeta(parts.key, parts.attempt), ...(parts.pass === REPAIR_PASS_TAG ? { repair_truncated: true, max_tokens: REPAIR_MAX_TOKENS } : {}), batch_id: batchId, requested_model: run.model, effort: def.effort, prompt_sha256: def.prompt.sha256 },
         response, input_tokens: usage?.input_tokens ?? null, output_tokens: usage?.output_tokens ?? null,
       });
       have.add(r.customId);
@@ -684,13 +991,15 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   let counts = await def.rowCountsByRaw();
   let unresolved = 0;
   let retriesPending = 0;
+  let repairPending = 0;
+  const claimed = await repairClaims(ctx.db, run.id);
   const contentRetry = await contentRetrySet(def);
   // The retry allowance: failures beyond it are final. Decided only when no batch is still running (all failures are known).
   // Only BILLED failures use it; unbilled ones (expired, canceled, errored without usage) are retried freely (within RT_MAX_UNBILLED_ATTEMPTS).
   const recorded = Number(fresh.estimate?.retry_allowance_requests);
   const allowance = Number.isFinite(recorded) ? recorded : retryAllowanceFor(def.keys.length);
   const seed = String(fresh.params?.retry_order_seed ?? RETRY_ORDER_SEED);
-  const exhausted = waiting.length === 0 ? planRetries({ keys: def.keys, states, contentRetry, counts, allowance, seed }).exhausted : [];
+  const exhausted = waiting.length === 0 ? planRetries({ keys: def.keys, states, contentRetry, counts, allowance, seed, claimed }).exhausted : [];
   if (exhausted.length) {
     await markNotRetried(def, states, counts, exhausted, RETRY_ALLOWANCE_EXHAUSTED);
     counts = await def.rowCountsByRaw();
@@ -699,6 +1008,8 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   for (const key of def.keys) {
     const s = states.get(key);
     if (!s) { unresolved++; continue; }
+    // claimed by the recorded repair and not repaired yet: the run stays open until the repair is collected
+    if (claimed.has(key) && !s.repaired) { unresolved++; repairPending++; continue; }
     const w = wantOf(key, s, contentLeft, counts);
     if (w !== 'none') { unresolved++; retriesPending++; continue; }
     if ((counts.get(s.last.id) ?? 0) === 0) unresolved++;
@@ -707,6 +1018,8 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   const totals = emptyTotals();
   for (const r of refs) if (r.usage) addUsageTotals(totals, def.model, r.usage);
   let status = (await readRunState(ctx.db, run.id)).status;
+  const repairNote = await settleRepairRecord(ctx, def, run.id, refs, states, waiting.length === 0);
+  if (repairNote) ctx.log(`  ${run.id}: ${repairNote}`);
   if (unresolved === 0 && waiting.length === 0) {
     const notes = def.finalize ? await def.finalize() : [];
     for (const n of notes) ctx.log(`  ${run.id}: ${n}`);
@@ -719,7 +1032,7 @@ export async function collectRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: 
   } else if (waiting.length === 0) {
     await rtUpdateRun(ctx.db, run.id, { actual_usage: { ...totals, unresolved_requests: unresolved }, actual_cost_usd: totals.costUsd });
   }
-  return { status, stored, rowsWritten, unresolved, retriesPending, allowanceExhausted: exhausted, totals, waiting };
+  return { status, stored, rowsWritten, unresolved, retriesPending, repairPending, allowanceExhausted: exhausted, totals, waiting };
 }
 
 async function fetchResponses(db: Db, ids: readonly number[]): Promise<Map<number, StoredMessage>> {

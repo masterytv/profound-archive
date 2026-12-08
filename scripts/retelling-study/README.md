@@ -437,6 +437,53 @@ the live models set in `RT_MODEL_SEGMENT` / `RT_MODEL_ALIGN`; the first paid cal
    the `term` text), so S7 can derive it from the per-telling rows.
 12. **Total worst case** (first attempts + the 10% retry allowance) must fit the cap or the run is neither recorded nor submitted; there is no flag to accept it (stricter than book-tally). Failures beyond the allowance are not retried (own exclusion reason, counted in the flow); unbilled attempts do not use it; allowance order is seeded.
 
+## S2 at max_tokens 64,000 and the one-time repair of the S2 pilot (2026-12-08)
+
+**What happened.** The S2 pilot (`rt-s2-pilot-20261207`, Haiku 5.5, effort medium, prompt `segment-v1` unchanged) asked every request for
+`max_tokens` 16,000. 40 of 114 answers finished (stored 806 segment rows; they averaged 7,083 output tokens, longest 15,711, mostly hidden
+reasoning); 74 were cut off at 16,000. The retry allowance (10%, 12 requests) was never used up by a resubmit: 62 were excluded as
+`retry_allowance_exhausted` and 12 wait for a retry. Cost $0.4406.
+
+**Owner decision.**
+1. **S2's floor is 64,000** (`STAGE_SETTINGS.S2.maxTokens = MAX_TOKENS_CAP`, `lib/config.ts`): every S2 first attempt (pilot, full, long-run) is
+   sent at 64,000. `MAX_TOKENS_CAP` is not raised. S3 (24,000) and S4 (16,000) are unchanged. A request cut off even at 64,000 is not retried
+   (a retry could not help); it is stored with `error = truncated_at_output_cap_64000` and excluded as `truncated_at_cap` (its own flow line).
+2. **The estimate.** `OUTPUT_ASSUMPTION.S2` is now a flat 7,083 output tokens per request (`thinking: 7083, perUnit: 0`), the pilot's mean of the
+   finished answers. That mean leaves out the 74 answers that needed more than 16,000, so the **expected** cost is an under-estimate; the
+   worst case (every response at 64,000 + its input, batch prices) is what the cap is checked against. Because a request already at the cap is
+   never retried, `estimateItems` no longer adds retries for it (S2's retry allowance then adds $0; before, it would have been counted at 64,000
+   twice per allowed request). S3 and S4 are affected only for a request that is at the cap.
+3. **The repair (`--repair-truncated`, S2 `--pilot` only, once).** Re-submits, as NEW attempts of the same run id, only the requests whose
+   **latest** attempt ended `stop_reason = max_tokens` with a `max_tokens` below 64,000 (a cut-off response used exactly its max_tokens, so billed
+   output below 64,000 means a smaller max_tokens), each at 64,000, **once**. Never anything else: not a finished answer, not a request cut off
+   at the cap, not one that already has a repair attempt, not one with 3 billed attempts. The 12 waiting for a retry are included and are NOT also
+   retried the ordinary way (a recorded repair *claims* them: ordinary `--submit` skips them and `--resume` neither retries nor marks them).
+   There is no override flag and `--max-tokens` is refused with it.
+   - **Recording.** An `rt_runs` estimate cannot be changed, so the repair's estimate and cap are their own row `rt-s2-pilot-20261207-repair`
+     (`params.repair.keys` = the requests, `estimate.total_worst_usd` = every repair response at 64,000 + its input, no retries). It holds the repair
+     batch ids once submitted, so the money in flight counts as committed (`runCommitmentUsd`), and is closed (`completed`, `actual_cost_usd` 0,
+     `actual_usage.repair_cost_usd`) once collected: the repair's spend is in the **run's** own `actual_cost_usd` (it sums every raw response of the
+     run), so it is never counted twice. While the repair row is open, the run row itself still counts at `max(its cap, actual)`: conservative.
+   - **Gates.** `--estimate`: transcripts re-verified, fingerprint of all requests equal to the run's, worst case within the cap, cap within the
+     $100 study budget with every other run's commitment (the run itself included). `--submit`: the cap equal to the recorded cap, worst case within
+     it, cap + others within $100, no other submit in flight, pending markers settled, every earlier batch collected, same fingerprints, and the
+     requests to repair NOW equal to the recorded ones (so a second repair is impossible: after the first one they carry a repair attempt). Same
+     `submitGuarded` pending marker, same raw-response-before-parse storage, same seeded order of everything else.
+   - **Recognising a repair attempt.** Its `custom_id` pass is `s2r` (`<run>_<video>_s2r_<attempt>`), and its stored `request` has
+     `repair_truncated: true`. Raw responses are append-only; earlier attempt rows are never touched.
+   - **After the repair.** The run is read by the latest attempt per telling: a good repair replaces `retry_allowance_exhausted`; a repair cut off
+     again stays excluded as `truncated_at_cap` and is not retried (there is no third attempt). An unbilled repair attempt (expired) is re-sent as a
+     repair attempt at 64,000 by the ordinary `--submit`. A repair attempt is not counted on the retry allowance.
+
+Commands (`R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"`; cap `<CAP>` in USD, the same in both steps):
+
+```
+$R/s2/segment.ts --pilot --repair-truncated --estimate --dry-run --budget-usd <CAP>   # offline: no API call, no write
+$R/s2/segment.ts --pilot --repair-truncated --estimate --budget-usd <CAP>             # free countTokens; records rt-s2-pilot-20261207-repair
+$R/s2/segment.ts --pilot --repair-truncated --submit   --budget-usd <CAP>             # SPENDS MONEY (the cap must equal the estimate's)
+$R/s2/segment.ts --pilot --resume                                                      # collects, stores raw first, then rows; settles the repair record
+```
+
 ## Database objects
 
 `supabase/migrations/20261207_001_retelling_study.sql` creates `rt_snapshot`, `rt_runs`,

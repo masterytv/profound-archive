@@ -105,8 +105,11 @@ export function estimateItems(model: string, items: readonly EstItem[], floorMax
     maxTotal += maxTokens;
     expected += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: out });
     worst += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: maxTokens });
+    // A retry exists only after a truncation that a larger max_tokens can cure: a request that already has the output cap is never retried
+    // (outcomeOf fails it as truncated at the cap), so it adds nothing here (S2, whose floor is the cap, would otherwise be overstated by ~20%).
     let again = 0;
-    for (let k = 1; k < RT_MAX_ATTEMPTS; k++) again += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: raisedMaxTokens(maxTokens, k) });
+    let m = maxTokens;
+    for (let k = 1; k < RT_MAX_ATTEMPTS && m < cap; k++) { m = raisedMaxTokens(m, 1); again += requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: m }); }
     retryCosts.push(again);
     if (it.promptTokens > LONG_CONTEXT_GUARD_TOKENS) oversize.push(it.key);
     if (it.outputTokens > cap) overCap.push(it.key);
@@ -118,6 +121,15 @@ export function estimateItems(model: string, items: readonly EstItem[], floorMax
     firstAttemptWorstUsd: worst, retryAllowanceRequests: allowance, retryAllowanceWorstUsd: allowanceWorst, totalWorstUsd: worst + allowanceWorst, maxTokens: floorMaxTokens, maxTokensTotal: maxTotal,
     meanPromptTokens: items.length ? input / items.length : 0, oversize, overCap,
   };
+}
+
+/**
+ * The estimate of a REPAIR batch (lib/engine.ts estimateRepair): every item is a single re-submission at `maxTokens` (the cap), once, with no
+ * retries of its own, so the worst case is every response at max_tokens plus its input, and there is no retry allowance.
+ */
+export function estimateRepairItems(model: string, items: readonly EstItem[], cap = MAX_TOKENS_CAP): StageEstimate {
+  const e = estimateItems(model, items, cap, cap);
+  return { ...e, retryAllowanceRequests: 0, retryAllowanceWorstUsd: 0, totalWorstUsd: e.firstAttemptWorstUsd };
 }
 
 /** Worst-case cost of queued retry requests, each priced on its OWN counted prompt tokens. */

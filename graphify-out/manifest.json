@@ -6810,9 +6810,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/config.ts": {
-    "mtime": 1796684514.2387903,
-    "seen": 1796684798.4623082,
-    "ast_hash": "24b904aaab2f9d9434c70204fa552a02",
+    "mtime": 1796736241.068692,
+    "seen": 1796736482.2067735,
+    "ast_hash": "8e514b26bc3c9dca4f2575770e712a34",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/csv.ts": {
@@ -7020,9 +7020,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/README.md": {
-    "mtime": 1796685194.0309534,
-    "seen": 1796685224.9470425,
-    "ast_hash": "8abf3c5af5650e06f5ba254965a1ecf0",
+    "mtime": 1796736472.3552608,
+    "seen": 1796736482.2276905,
+    "ast_hash": "e0a7a1186a843d19000c6470ef80c400",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s0/personmap.ts": {
@@ -7146,21 +7146,21 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/cohort.ts": {
-    "mtime": 1796685216.131811,
-    "seen": 1796685224.913134,
-    "ast_hash": "bcd84301c64fac6984dbc362acbcd5a6",
+    "mtime": 1796736241.068692,
+    "seen": 1796736482.2067707,
+    "ast_hash": "6c83eb8eddd7f62647f3e878547b7ac0",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/engine.ts": {
-    "mtime": 1796684514.2393262,
-    "seen": 1796684798.4624038,
-    "ast_hash": "168e7a5bbf817d9cfc8488dd6df8b8a8",
+    "mtime": 1796736440.3759289,
+    "seen": 1796736482.206899,
+    "ast_hash": "a60f2d586b2a11177be268e89caba413",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/estimate.ts": {
-    "mtime": 1796684443.0775902,
-    "seen": 1796684798.462427,
-    "ast_hash": "30c873f8b809838328cca0ef37f8dcbe",
+    "mtime": 1796736241.068692,
+    "seen": 1796736482.2069216,
+    "ast_hash": "3b99be566d6f6e3449f658dee1790c74",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/model.ts": {
@@ -7182,9 +7182,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/stage-cli.ts": {
-    "mtime": 1796684503.6873987,
-    "seen": 1796684798.4627123,
-    "ast_hash": "b45d62b4405d0fd9f6844032eb5d47b6",
+    "mtime": 1796736241.068692,
+    "seen": 1796736482.2072074,
+    "ast_hash": "06265b64fd208fe3a088e3475e8cb110",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/stage-common.ts": {
@@ -7212,9 +7212,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s2/logic.ts": {
-    "mtime": 1796685115.4231045,
-    "seen": 1796685224.9143767,
-    "ast_hash": "21aad45b232bcb8057c080f752034a52",
+    "mtime": 1796736241.068692,
+    "seen": 1796736482.2075222,
+    "ast_hash": "4cd305b8dbfd1d0694bb2fd8adaa9e1d",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s2/segment.ts": {
@@ -7266,9 +7266,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/engine.test.ts": {
-    "mtime": 1796684722.694876,
-    "seen": 1796684798.4633186,
-    "ast_hash": "fcd69cfa53dcc7fa7ddbd1b1e92f2c6a",
+    "mtime": 1796736290.3873198,
+    "seen": 1796736482.2077773,
+    "ast_hash": "e8977fa865407ccda82847f835765f62",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/estimate-cohort.test.ts": {
@@ -7380,9 +7380,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/budget-gates.test.ts": {
-    "mtime": 1796684748.0808563,
-    "seen": 1796684798.463287,
-    "ast_hash": "e170e83dcecb8c29666381be412ff2db",
+    "mtime": 1796736290.3878927,
+    "seen": 1796736482.2077308,
+    "ast_hash": "3d1241b189236ac262886a29d936180b",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/study-decisions.test.ts": {
@@ -7401,6 +7401,18 @@
     "mtime": 1796685194.0303833,
     "seen": 1796685224.9147046,
     "ast_hash": "6625e778f12b87f0779176d67e6f5799",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/s2-repair.test.ts": {
+    "mtime": 1796736427.0452945,
+    "seen": 1796736482.2081974,
+    "ast_hash": "607d45775099a6df7ec0ddb84877efe7",
+    "semantic_hash": ""
+  },
+  "research/website-data-plan/PLAN.md": {
+    "mtime": 1796736273.403735,
+    "seen": 1796736482.2274225,
+    "ast_hash": "a5c11f5225f399948e8fec310e63539f",
     "semantic_hash": ""
   },
   "package-lock.json": {

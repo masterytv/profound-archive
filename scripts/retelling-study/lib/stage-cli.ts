@@ -12,6 +12,10 @@
  *   --recall-check (S4, pilot)      the contradiction recall check of PROTOCOL 8a: a separate run that re-aligns 15 seeded pilot
  *                                   pairs with the other model; --upstream-run is then the primary S4 pilot run
  *   --recall-report                 read-only: the disagreements of a recall run, for the owner
+ *   --repair-truncated (S2, --pilot) with --estimate / --submit: the ONE-TIME repair of the S2 pilot (owner decision 2026-12-08). Re-submits, as new
+ *                                   attempts of the same run, only the requests whose latest attempt was cut off at max_tokens below 64,000, each once,
+ *                                   at max_tokens 64,000. Same gates as any run: its own estimate and cap (recorded as rt_runs `<run>-repair`), then --submit
+ *                                   with the same cap. Collect with the ordinary --resume. There is no other way to raise max_tokens of an existing run.
  * Exactly one of --pilot / --full / --long-run picks the cohort. Nothing here ever updates or deletes an existing row.
  */
 import path from 'path';
@@ -20,7 +24,7 @@ import { PILOT_SAMPLE_RELATIVE_PATH, PILOT_SHA_RELATIVE_PATH, STUDY_BUDGET_USD, 
 import { CliError, gitSha, helpText, parseCli, str, type OptDef } from './cli';
 import { createAnthropicClient, requireEnv, type Env } from './env';
 import {
-  collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun,
+  collectRun, estimateLines, estimateRepair, estimateRun, fetchRun, recordEstimate, recordRepairEstimate, repairEstimateLines, repairRunIdOf, submitRepair, submitRun,
   type EngineCtx, type RunRow, type StageDef,
 } from './engine';
 import { formatProjection, projectFullFromPilot } from './estimate';
@@ -91,6 +95,7 @@ export const OPTIONS: Record<string, OptDef> = {
   'max-tokens': { type: 'string', help: 'FLOOR of max_tokens per request (default per stage); each request is sized up from its expected output, capped at 64,000; part of the estimate' },
   submit: { type: 'boolean', help: 'SPENDS MONEY: submit the estimated requests (needs --budget-usd equal to the estimate cap)' },
   'confirm-spend': { type: 'boolean', help: 'alias of --submit (the name PROTOCOL section 7 uses)' },
+  'repair-truncated': { type: 'boolean', help: 'S2 --pilot only, with --estimate or --submit: ONE-TIME repair: re-submit once, at max_tokens 64,000, the requests whose latest attempt was cut off at max_tokens below 64,000 (own estimate and cap; collect with --resume)' },
   'recall-check': { type: 'boolean', help: 'S4, with --pilot: the contradiction recall check (PROTOCOL 8a): 15 seeded pilot pairs re-aligned by the OTHER model; --upstream-run = the primary S4 run' },
   'recall-report': { type: 'boolean', help: 'read-only: print the recall run\'s disagreements with the primary run (ids only)' },
   resume: { type: 'boolean', help: 'collect finished batches and store the results (never submits)' },
@@ -139,6 +144,15 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), pollMs: pollSeconds * 1000,
   };
   log(`${hooks.stage} ${action} (${mode}), run ${runId}`);
+
+  if (v['repair-truncated'] === true) {
+    if (hooks.stage !== 'S2') throw new CliError('--repair-truncated belongs to the S2 script (s2/segment.ts) and is a one-time repair of the S2 pilot');
+    if (mode !== 'pilot') throw new CliError('--repair-truncated is the one-time repair of the S2 pilot: use --pilot');
+    if (action !== 'estimate' && action !== 'submit') throw new CliError('--repair-truncated goes with --estimate or --submit only; collect the repair with the ordinary --resume');
+    if (numOpt(v['max-tokens'], 'max-tokens') !== undefined) throw new CliError('--repair-truncated always uses max_tokens 64,000; --max-tokens is not accepted');
+    await runRepair(hooks, ctx, { action, runId, budgetUsd, dry: v['dry-run'] === true, env, adoptBatch: str(v['adopt-batch']) });
+    return;
+  }
 
   if (action === 'estimate') {
     if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
@@ -203,9 +217,37 @@ export async function runStage(hooks: StageHooks, argv: string[], deps: CliDeps 
   }
   // resume
   const res = await collectRun(ctx, def, run, { noWait: v['no-wait'] === true, adoptBatch: str(v['adopt-batch']) });
-  log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry)`);
+  log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry${res.repairPending ? `, ${res.repairPending} waiting for the recorded repair` : ''})`);
+  if (res.repairPending > 0) log(`  ${res.repairPending} request(s) are claimed by the recorded repair (${repairRunIdOf(runId)}): not retried here; ${hooks.script} --pilot --repair-truncated --submit --budget-usd <the repair cap> sends them`);
   log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
   if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
   if (res.allowanceExhausted.length > 0) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (error retry_allowance_exhausted): they are excluded and counted in the flow. If many are excluded, STOP and report to the owner before anything else`);
   if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${hooks.script} --${mode === 'long_run' ? 'long-run' : mode} --submit --budget-usd ${run.budget_usd} (retries stay within the cap; there is no flag to go beyond it)`);
+}
+
+/** `--repair-truncated`: estimate or submit the one-time repair of a run's truncated requests (lib/engine.ts estimateRepair / submitRepair). */
+async function runRepair(
+  hooks: StageHooks, ctx: EngineCtx,
+  o: { action: 'estimate' | 'submit'; runId: string; budgetUsd: number | undefined; dry: boolean; env: Env; adoptBatch: string | undefined },
+): Promise<void> {
+  const { log, db } = ctx;
+  if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
+  const run = await fetchRun(db, o.runId);
+  if (!run) throw new CliError(`no rt_runs row ${o.runId}; there is nothing to repair`);
+  if (run.stage !== hooks.stage) throw new CliError(`run ${o.runId} is stage ${run.stage}, not ${hooks.stage}`);
+  if (run.model !== modelFor(hooks.stage, o.env)) throw new CliError(`the model in the environment differs from the one run ${o.runId} was estimated with; refusing (a model change needs a new estimate)`);
+  const def = await hooks.fromRun(ctx, run, o.env);
+  priceFor(def.model);
+  const script = hooks.script;
+  if (o.action === 'submit') {
+    const r = await submitRepair(ctx, def, run, { budgetUsd: o.budgetUsd, adoptBatch: o.adoptBatch });
+    log(`submitted ${r.requests} repair requests in ${r.batches} batch(es). Collect with: ${script} --pilot --resume`);
+    return;
+  }
+  const outcome = await estimateRepair(ctx, def, run, { client: o.dry ? null : ctx.makeClient(), dryRun: o.dry, budgetUsd: o.budgetUsd });
+  for (const l of repairEstimateLines(def, outcome)) log(l);
+  if (o.dry) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
+  const res = await recordRepairEstimate(ctx, { def, run, outcome, budgetUsd: o.budgetUsd!, script, gitSha: gitSha() });
+  log(res === 'inserted' ? `recorded rt_runs ${repairRunIdOf(o.runId)} (status 'estimated')` : `rt_runs ${repairRunIdOf(o.runId)} already records exactly these requests and this cap; nothing written`);
+  log(`To submit: ${script} --pilot --repair-truncated --submit --budget-usd ${o.budgetUsd}${o.runId !== defaultRunId(hooks.stage, 'pilot') ? ` --run-id ${o.runId}` : ''}`);
 }

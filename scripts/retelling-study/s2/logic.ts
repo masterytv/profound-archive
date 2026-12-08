@@ -18,6 +18,7 @@
 import { validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import { normalize, quoteEnd, verifyQuote, verifyQuoteInRange, type NormalizedTranscript } from '../lib/quotes';
 import { failedForGoodReason, type ExclusionReason } from '../lib/cohort';
+import { TRUNCATED_AT_CAP_ERROR } from '../lib/config';
 
 export const SEGMENT_SPEAKERS = ['EXPERIENCER', 'INTERVIEWER', 'OTHER'] as const;
 export const SEGMENT_TYPES = ['NDE', 'BACKSTORY', 'AFTER', 'OTHER'] as const;
@@ -167,6 +168,8 @@ export function classifyTelling(rows: ReadonlyArray<StoredSegment>): ExclusionRe
   const gone = failedForGoodReason(cur.map((r) => r.error));
   if (gone) return gone;
   if (cur.some((r) => r.error === 'narrated_reading')) return 'narrated_reading';
+  // cut off at the output cap (also a repair attempt cut off again): its own flow step, not a generic segmentation failure
+  if (cur.some((r) => r.error === TRUNCATED_AT_CAP_ERROR)) return 'truncated_at_cap';
   if (cur.every((r) => !r.valid) && cur.some((r) => r.speaker === null)) return 'segmentation_failed';
   if (cur.some((r) => r.target_person_confident === false)) return 'target_not_confident';
   const valid = cur.filter((r) => r.valid);

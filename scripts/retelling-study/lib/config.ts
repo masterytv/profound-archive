@@ -126,6 +126,16 @@ export const RETRY_REFUSED_BY_CAP = 'retry_refused_by_cap';
  */
 export const RT_MAX_UNBILLED_ATTEMPTS = 5;
 export const UNBILLED_ATTEMPTS_EXHAUSTED = 'unbilled_attempts_exhausted';
+/**
+ * One-time repair of the S2 pilot (owner decision 2026-12-08, `s2/segment.ts --repair-truncated`): requests whose latest attempt was
+ * cut off at max_tokens BELOW the output cap are re-submitted as new attempts of the same run at REPAIR_MAX_TOKENS, once each.
+ *  - REPAIR_PASS_TAG: the pass of their custom_ids (`<run>_<key>_s2r_<attempt>`); it is how a repair attempt is recognised, forever, in
+ *    rt_raw_responses (nothing else marks it, and nothing is ever updated).
+ *  - REPAIR_RUN_SUFFIX: the estimate and its cap are recorded in their own rt_runs row `<run id>-repair` (an rt_runs estimate is immutable),
+ *    which also holds the repair batch ids so that the money in flight is counted. The raw responses and rows stay under the original run id.
+ */
+export const REPAIR_PASS_TAG = 's2r';
+export const REPAIR_RUN_SUFFIX = '-repair';
 /** Recorded seed (rt_runs.params.retry_order_seed) of the order in which first failures get the retry allowance. */
 export const RETRY_ORDER_SEED = 'rt-retry-order-v1';
 
@@ -146,11 +156,15 @@ export const STUDY_DATE_TAG = '20261207';
 /**
  * Per-stage request settings. `maxTokens` is the FLOOR of max_tokens per request (the stage's minimum); the real
  * per-request max_tokens is sized from the request's expected output with headroom (requestMaxTokens below).
- * Truncated requests are retried with a doubled max_tokens, capped at MAX_TOKENS_CAP. No temperature is sent: the 5.5
+ * Truncated requests are retried with a doubled max_tokens, capped at MAX_TOKENS_CAP.
+ * S2's floor is MAX_TOKENS_CAP itself (owner decision 2026-12-08, after the S2 pilot): 74 of its 114 answers were cut off at 16,000
+ * because the reasoning tokens count as output (finished answers averaged 7,083 output tokens, the longest 15,711), so every S2 first
+ * attempt (pilot, full, long-run) asks for 64,000. A request cut off even then is not retried: it is excluded as truncated_at_cap.
+ * S3 and S4 keep their floors. No temperature is sent: the 5.5
  * models reject non-default sampling parameters (book-tally README section 2); see the README.
  */
 export const STAGE_SETTINGS = {
-  S2: { maxTokens: 16_000, effort: 'medium' as const, tag: 's2', promptName: 'segment', modelEnv: 'RT_MODEL_SEGMENT' },
+  S2: { maxTokens: 64_000, effort: 'medium' as const, tag: 's2', promptName: 'segment', modelEnv: 'RT_MODEL_SEGMENT' },
   S3: { maxTokens: 24_000, effort: 'medium' as const, tag: 's3', promptName: 'extract', modelEnv: 'RT_MODEL_SEGMENT' },
   S4: { maxTokens: 16_000, effort: 'medium' as const, tag: 's4', promptName: 'align', modelEnv: 'RT_MODEL_ALIGN' },
 };
@@ -164,7 +178,11 @@ export type PaidStage = keyof typeof STAGE_SETTINGS;
  * S4: a unit is an alignment row (one per listed detail; units are counted from the detail lists, not words).
  */
 export const OUTPUT_ASSUMPTION = {
-  S2: { thinking: 1500, perUnit: 70, wordsPerUnit: 150 },
+  // S2 (owner decision 2026-12-08): a FLAT 7,083 tokens per request = the mean output of the 40 answers of the S2 pilot
+  // (rt-s2-pilot-20261207, Haiku 5.5, effort medium) that finished (end_turn). Most of it is hidden reasoning, which does not follow
+  // the telling's length, so perUnit is 0. This is a floor-biased mean: the 74 answers cut off at 16,000 are not in it (they needed more),
+  // so the expected cost is an under-estimate; the cost that matters is the worst case (every response at max_tokens).
+  S2: { thinking: 7083, perUnit: 0, wordsPerUnit: 150 },
   S3: { thinking: 2500, perUnit: 70, wordsPerUnit: 20 },
   S4: { thinking: 3000, perUnit: 110, wordsPerUnit: 1 },
 };
@@ -186,6 +204,13 @@ export const LONG_CONTEXT_GUARD_TOKENS = 100_000;
  * expected to be truncated: split it or raise this deliberately).
  */
 export const MAX_TOKENS_CAP = 64_000;
+/**
+ * The error stored for a request that was cut off at max_tokens although it already had the output cap (a retry cannot help), or a
+ * repair attempt (REPAIR_PASS_TAG) that was cut off again. S2 turns it into the exclusion `truncated_at_cap`.
+ */
+export const TRUNCATED_AT_CAP_ERROR = `truncated_at_output_cap_${MAX_TOKENS_CAP}`;
+/** max_tokens of a repair attempt: the cap. */
+export const REPAIR_MAX_TOKENS = MAX_TOKENS_CAP;
 /** max_tokens = expected output x this, between the stage floor and MAX_TOKENS_CAP (reasoning tokens vary a lot). */
 export const MAX_TOKENS_HEADROOM = 2;
 
