@@ -37,3 +37,27 @@ jobs:
 
       - name: Tests (blocking)
         run: npm test
+
+  # The code graph (graphify-out/) is rebuilt and committed only by the nightly "Code graph" workflow, on staging
+  # (Tom, 2026-12-08): PRs that committed their own rebuild kept conflicting there. Promotions from staging to main
+  # carry the nightly commits, so only PRs into staging are checked.
+  graph-untouched:
+    name: Code graph untouched
+    if: github.event_name == 'pull_request' && github.base_ref == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The PR leaves graphify-out/ as staging has it
+        run: |
+          # Removals (untracking local build files) are allowed; adding or changing files is not.
+          changed=$(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD" -- graphify-out/)
+          if [ -n "$changed" ]; then
+            echo "::error::This PR changes graphify-out/, which only the nightly Code graph workflow commits. Run: git checkout origin/staging -- graphify-out && git commit -m 'Leave the code graph to the nightly rebuild'"
+            echo "$changed"
+            exit 1
+          fi
+          echo "graphify-out/ untouched."
+
