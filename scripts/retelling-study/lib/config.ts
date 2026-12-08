@@ -160,14 +160,15 @@ export const STUDY_DATE_TAG = '20261207';
  * S2's floor is MAX_TOKENS_CAP itself (owner decision 2026-12-08, after the S2 pilot): 74 of its 114 answers were cut off at 16,000
  * because the reasoning tokens count as output (finished answers averaged 7,083 output tokens, the longest 15,711), so every S2 first
  * attempt (pilot, full, long-run) asks for 64,000. A request cut off even then is not retried: it is excluded as truncated_at_cap.
- * S3's floor is also MAX_TOKENS_CAP (owner decision 2026-12-08, after the S2 pilot); S4 keeps its floor. No temperature is sent: the 5.5
+ * S3's and S4's floors are also MAX_TOKENS_CAP (owner decisions 2026-12-08, after the S2 and S3 pilots). No temperature is sent: the 5.5
  * models reject non-default sampling parameters (book-tally README section 2); see the README.
  */
 export const STAGE_SETTINGS = {
   S2: { maxTokens: 64_000, effort: 'medium' as const, tag: 's2', promptName: 'segment', modelEnv: 'RT_MODEL_SEGMENT' },
   // S3 floor 64,000 (owner decision 2026-12-08, after the S2 pilot ran out of room at 16,000; PROTOCOL §13).
   S3: { maxTokens: 64_000, effort: 'medium' as const, tag: 's3', promptName: 'extract', modelEnv: 'RT_MODEL_SEGMENT' },
-  S4: { maxTokens: 16_000, effort: 'medium' as const, tag: 's4', promptName: 'align', modelEnv: 'RT_MODEL_ALIGN' },
+  // S4 floor 64,000 (owner decision 2026-12-08, after the S2 and S3 pilots; PROTOCOL §13).
+  S4: { maxTokens: 64_000, effort: 'medium' as const, tag: 's4', promptName: 'align', modelEnv: 'RT_MODEL_ALIGN' },
 };
 export type PaidStage = keyof typeof STAGE_SETTINGS;
 
@@ -224,6 +225,10 @@ export function s2OutputModelOfRun(params: Record<string, any> | null | undefine
  */
 export const S3_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 2500, perUnit: 70, wordsPerUnit: 20 });
 export const S3_OUTPUT_MODEL_ID = 's3-length-v1';
+
+/** S4 (primary and recall check) records its output model the same way from 2026-12-08 on; none recorded = these numbers. Never change them. */
+export const S4_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 3000, perUnit: 110, wordsPerUnit: 1 });
+export const S4_OUTPUT_MODEL_ID = 's4-rows-v1';
 
 /** The output model a stored run was estimated with: its recorded `params.output_model`, or `legacy` when it records none. */
 export function outputModelOfRun(params: Record<string, any> | null | undefined, legacy: Readonly<OutputModel>): OutputModel {

@@ -9,7 +9,7 @@ import path from 'path';
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { ALIGN_ORDER_SEED, RECALL_ORDER_SEED, RECALL_SEED, STAGE_SETTINGS } from '../lib/config';
+import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_SEED, STAGE_SETTINGS } from '../lib/config';
 import { collectRun, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx } from '../lib/engine';
 import { sha256Hex, wordCount } from '../lib/hash';
 import { loadStagePrompt } from '../lib/rt-prompts';
@@ -161,6 +161,8 @@ describe('S2 -> S3 -> S4', () => {
     expect(plan4.pairs.map((p) => `${p.a}>${p.b}:${p.kind}`)).toEqual(['a1>a2:consecutive', 'c1>c2:consecutive', 'c2>c3:consecutive', 'c1>c3:first_last']);
     expect(plan4.pairs[0].pair_id).toBe('P0001:a1:a2');
     expect(p4.params.pairs).toEqual({ consecutive: 3, first_last: 1 });
+    expect(p4.params.max_tokens).toBe(64_000);                                   // owner decision 2026-12-08
+    expect(p4.params.output_model).toEqual({ id: 's4-rows-v1', ...OUTPUT_ASSUMPTION.S4 });
     const out4 = await estimateRun(ctx, p4.def, { client: client.asClient(), dryRun: false, budgetUsd: cap });
     // the interviewer detail is not sent to S4: 3 alignable details per side
     expect(client.countCalls).toBeGreaterThan(0);

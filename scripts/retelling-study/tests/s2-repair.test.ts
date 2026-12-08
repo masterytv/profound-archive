@@ -137,12 +137,12 @@ async function pilotInMiniature(opts: { repair?: (customId: string) => Result; t
 const run = async (s: ReturnType<typeof setup>, id: string) => (await fetchRun(s.f.db, id))!;
 
 describe('S2 starts at max_tokens 64,000', () => {
-  it('the S2 and S3 floors are the cap (64,000); S4 keeps its floor; the cap itself is not raised', () => {
+  it('the S2, S3 and S4 floors are the cap (64,000); the cap itself is not raised', () => {
     expect(STAGE_SETTINGS.S2.maxTokens).toBe(64_000);
     expect(STAGE_SETTINGS.S2.maxTokens).toBe(MAX_TOKENS_CAP);
     expect(MAX_TOKENS_CAP).toBe(64_000);
     expect(STAGE_SETTINGS.S3.maxTokens).toBe(64_000);
-    expect(STAGE_SETTINGS.S4.maxTokens).toBe(16_000);
+    expect(STAGE_SETTINGS.S4.maxTokens).toBe(64_000);
   });
   it('every S2 first attempt is sent with max_tokens 64,000, whatever the length of the telling; the estimate prices that worst case and keeps an expected cost', async () => {
     const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i % 97}`).join(' ');

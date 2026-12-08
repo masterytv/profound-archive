@@ -1,7 +1,7 @@
 /**
  * S4 stage definition: plan (the pairs of tellings), request building, response storage (PROTOCOL sections 5 to 7).
  */
-import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, type StudyMode } from '../lib/config';
+import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, outputModelOfRun, recordedOutputModel, S4_LEGACY_OUTPUT_MODEL, S4_OUTPUT_MODEL_ID, type OutputModel, type StudyMode } from '../lib/config';
 import { groupByRun, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, failedForGoodReason, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, customIdFor, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -131,6 +131,8 @@ export interface S4StageInput {
   plan: S4Plan;
   /** Seed of the A/B assignment (which telling the model sees as A). Recorded in rt_runs.params. */
   orderSeed?: string;
+  /** Output model the requests are sized with; a new plan records it in params.output_model, a stored run is rebuilt with it. */
+  outputModel?: OutputModel;
   /** 'recall_check' for the second model's re-alignment of sampled pilot pairs (PROTOCOL 8a); default 'primary'. */
   checkRole?: CheckRole;
   /** Code-only report once every request of a run is resolved (the recall check prints its disagreements here). */
@@ -153,7 +155,7 @@ export function makeS4Stage(i: S4StageInput): StageDef {
   };
   const pairs = new Map(i.plan.pairs.map((p) => [pairKey(p.a, p.b), p]));
   const keys = [...pairs.keys()];
-  const a = OUTPUT_ASSUMPTION.S4;
+  const a = i.outputModel ?? OUTPUT_ASSUMPTION.S4;
   const role: CheckRole = i.checkRole ?? 'primary';
   const orderSeed = i.orderSeed ?? ALIGN_ORDER_SEED;
 
@@ -321,11 +323,13 @@ export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planne
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S4.maxTokens;
   const effort = STAGE_SETTINGS.S4.effort;
   const plan: S4Plan = { s3_run_id: s3.id, s2_run_id: s3Plan.s2_run_id, people: ex.people, pairs, ...(s3Plan.reuse ? { reuse: s3Plan.reuse } : {}) };
-  const def = makeS4Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, orderSeed: ALIGN_ORDER_SEED, finalize: async () => sameEventFlowLines(await readSameEventFlow(ctx.db, runId, pairs)) });
+  const outputModel = { ...OUTPUT_ASSUMPTION.S4 };
+  const def = makeS4Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel, orderSeed: ALIGN_ORDER_SEED, finalize: async () => sameEventFlowLines(await readSameEventFlow(ctx.db, runId, pairs)) });
   const kinds = { consecutive: pairs.filter((p) => p.kind === 'consecutive').length, first_last: pairs.filter((p) => p.kind === 'first_last').length };
   const params = stageParams({
     stage: 'S4', mode: o.mode, prompt, maxTokens, effort, snapshotRunId, s1RunId: String(s3.params.s1_run_id), plan,
     extra: {
+      output_model: recordedOutputModel(outputModel, S4_OUTPUT_MODEL_ID),
       upstream_run_id: s3.id, upstream_plan_sha256: s3.params.plan_sha256, pairs: kinds, order_seed: ALIGN_ORDER_SEED,
       ...(s3.params.pilot_sample_sha256 ? { pilot_sample_sha256: s3.params.pilot_sample_sha256 } : {}),
       exclusions: { tellings_in: ex.tellingsIn, tellings_out: ex.tellingsOut, people_dropped: ex.droppedPeople.length, excluded_video_ids: ex.excluded },
@@ -372,10 +376,12 @@ export async function planS4Recall(ctx: EngineCtx, o: PlanS4Options & { primaryR
   const pairIds = sampled.map((p) => p.pair_id);
   const primaryId = primary.id;
   const finalize = async () => recallReportLines(await readRecallComparison(ctx.db, runId, primaryId, pairIds));
-  const def = makeS4Stage({ db: ctx.db, runId, model: other.model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, checkRole: 'recall_check', finalize, orderSeed: RECALL_ORDER_SEED });
+  const outputModel = { ...OUTPUT_ASSUMPTION.S4 };
+  const def = makeS4Stage({ db: ctx.db, runId, model: other.model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel, checkRole: 'recall_check', finalize, orderSeed: RECALL_ORDER_SEED });
   const params = stageParams({
     stage: 'S4', mode: 'pilot', prompt, maxTokens, effort, snapshotRunId, s1RunId: String(primary.params.s1_run_id), plan,
     extra: {
+      output_model: recordedOutputModel(outputModel, S4_OUTPUT_MODEL_ID),
       upstream_run_id: primary.params.upstream_run_id, upstream_plan_sha256: primary.params.upstream_plan_sha256, order_seed: RECALL_ORDER_SEED,
       ...(primary.params.pilot_sample_sha256 ? { pilot_sample_sha256: primary.params.pilot_sample_sha256 } : {}),
       recall_check: recallParams({ primaryRunId: primary.id, primaryModel: primary.model, modelEnv: other.envName, seed, sampleSize: sampled.length, poolSize: (primary.params.plan as S4Plan).pairs.length, pairIds }),
@@ -398,6 +404,7 @@ export async function s4FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> 
   return makeS4Stage({
     db: ctx.db, runId: run.id, model: run.model, effort: run.effort as 'medium', maxTokens: Number(run.params.max_tokens), prompt,
     snapshotRunId, snapshotRows: rows, plan: run.params.plan as S4Plan, orderSeed: String(run.params.order_seed ?? ALIGN_ORDER_SEED),
+    outputModel: outputModelOfRun(run.params, S4_LEGACY_OUTPUT_MODEL),
     ...(recall ? {
       checkRole: 'recall_check' as const,
       finalize: async () => recallReportLines(await readRecallComparison(ctx.db, run.id, recall.primary_run_id, recall.pair_ids)),

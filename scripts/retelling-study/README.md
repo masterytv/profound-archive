@@ -534,3 +534,10 @@ the output model its requests were sized with in `params.output_model` (id `s3-l
 (none recorded = `S3_LEGACY_OUTPUT_MODEL`), so a later change to `OUTPUT_ASSUMPTION.S3` cannot break a recorded S3 run's
 fingerprints. `OUTPUT_ASSUMPTION.S3` (2,500 + 70 per 20 words) is not updated from S2: S3's own pilot supplies its actual output sizes, and
 the expected cost it prints is likely an under-estimate (the cap is checked against the worst case, not the expected cost).
+
+### S4 floor 64,000 and a recorded output model (owner decision 2026-12-08)
+
+After the S3 pilot (answers averaged 11,100 output tokens, 95th percentile 22,900, longest 33,100), S4's floor was raised from 16,000 to
+64,000 (`STAGE_SETTINGS.S4.maxTokens`) before any S4 run was recorded. The primary S4 run and the recall check record their output model in
+`params.output_model` (id `s4-rows-v1`), and `s4FromRun` rebuilds a stored run with it (none recorded = `S4_LEGACY_OUTPUT_MODEL`). S4 keeps
+its content retries (unverified same-event evidence, invalid answers), so its estimate still prices the retry allowance at the cap.
