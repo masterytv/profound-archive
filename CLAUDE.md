@@ -47,8 +47,8 @@ Rules:
 - When graphify-out/graph.json exists, run `graphify query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
-- A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+- After modifying code, run `graphify update .` to refresh your own local copy (AST-only, no API cost), but **never commit `graphify-out/`**: leave it as staging has it (`git checkout origin/staging -- graphify-out` before committing). The nightly "Code graph" workflow (`.github/workflows/graph.yml`) rebuilds and commits it on staging, and CI's "Code graph untouched" check fails a PR into staging that changes it (Tom, 2026-12-08: PRs that committed their own rebuild conflicted with staging within a day).
+- The nightly commit rewrites graphify-out/graph.json whole, so a large diff to it in a staging → main promotion is expected. Do not flag it as churn or suggest skipping the nightly rebuild or the graphify hooks.
 
 ## Claude model ids
 Read the Claude model from the `CLAUDE_MODEL` env var (see `BLOG_CLAUDE_MODEL` in

@@ -1,0 +1,56 @@
+# The code graph (graphify-out/: graph.json, graph.html, GRAPH_REPORT.md, manifest.json), rebuilt here, on staging,
+# once a night, and nowhere else (Tom, 2026-12-08). When every PR committed its own rebuild, staging moved on daily
+# and every open PR conflicted in graphify-out/ within a day. Now PRs leave graphify-out/ as staging has it (CI's
+# "Code graph untouched" check), agents rebuild it locally only to read it, and this job commits the shared copy.
+# AST-only: no API keys, about 15 seconds. A night with no code change commits nothing. Run it by hand from the
+# Actions tab after a big merge.
+name: Code graph (nightly, staging)
+
+on:
+  schedule:
+    - cron: '17 8 * * *'   # 08:17 UTC (3:17 am EST, 4:17 am EDT)
+  workflow_dispatch: {}
+
+concurrency:
+  group: code-graph
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: staging
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      # Pinned: the version that built the committed graph. Bump it here when the team upgrades graphify.
+      - name: Install graphify
+        run: pip install --quiet graphifyy==0.9.112
+
+      - name: Rebuild the graph
+        run: graphify update .
+
+      - name: Commit it to staging if it changed
+        run: |
+          git add -A graphify-out
+          if git diff --cached --quiet; then
+            echo "The graph is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Rebuild the code graph (nightly)"
+          for i in 1 2 3; do
+            git pull --rebase -q origin staging && git push -q origin HEAD:staging && exit 0
+            sleep 10
+          done
+          echo "::error::Could not push the rebuilt graph to staging"
+          exit 1
