@@ -3738,9 +3738,9 @@
     "semantic_hash": "eb406327cfeb453d06db423953c535f8"
   },
   "src/lib/ai/pricing.ts": {
-    "mtime": 1796682895.3426325,
-    "seen": 1796682928.2917101,
-    "ast_hash": "4409b70b87b932983963d460448a409b",
+    "mtime": 1796837515.9550226,
+    "seen": 1796837559.5817852,
+    "ast_hash": "9ae076238ce7173bdd50f6e437874781",
     "semantic_hash": ""
   },
   "src/lib/ai/transformation.ts": {
@@ -7278,9 +7278,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/paid-stage-guards.test.ts": {
-    "mtime": 1796683871.6769502,
-    "seen": 1796684085.3662066,
-    "ast_hash": "1165c603485b7e40da8ac57d18a16e49",
+    "mtime": 1796837515.9615555,
+    "seen": 1796837559.5700557,
+    "ast_hash": "79856803aa15bd2f9038c1c469a99a88",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/pipeline.test.ts": {
@@ -7707,6 +7707,42 @@
     "mtime": 1796832069.6195269,
     "seen": 1796832144.8019915,
     "ast_hash": "cc7893c5fcb2d5816cb454457f61de55",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/mt/core.ts": {
+    "mtime": 1796837515.9604895,
+    "seen": 1796837559.5689743,
+    "ast_hash": "85ed9dfeceac61996860eeed9fd7f106",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/mt/providers.ts": {
+    "mtime": 1796837315.0499635,
+    "seen": 1796837559.568977,
+    "ast_hash": "25cfda3bec89de233ee8d813c565e7bd",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/mt/run.ts": {
+    "mtime": 1796837528.692392,
+    "seen": 1796837559.5689788,
+    "ast_hash": "97d80ad90874c930f705d600fbfb48e0",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/mt.test.ts": {
+    "mtime": 1796837531.9849253,
+    "seen": 1796837559.5700538,
+    "ast_hash": "065aa797947748d738a16c096a7bfe2e",
+    "semantic_hash": ""
+  },
+  "research/retelling-study/S3-MODEL-TEST.md": {
+    "mtime": 1796836877.1939478,
+    "seen": 1796837559.5866964,
+    "ast_hash": "0e5d851ebb84d9c129935d402ba29ef1",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/mt/model-test-marking.html": {
+    "mtime": 1796837400.674081,
+    "seen": 1796837559.5869849,
+    "ast_hash": "2ebb0ae64ab702420468cf9ad9cbfaf4",
     "semantic_hash": ""
   },
   "package-lock.json": {

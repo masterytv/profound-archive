@@ -35,7 +35,10 @@ describe('requests carry no sampling parameter (the 5.5 models reject them; docu
 
 describe('the only calls that can spend are Message Batches creation; everything else is free or read-only', () => {
   it('no direct messages.create / messages.stream / completions call', () => {
-    const offenders = code.filter((f) => /\.messages\s*\.\s*(?:create|stream)\s*\(|\bcompletions\b/.test(strip(readFileSync(f, 'utf8')))).map(rel);
+    // The one exception: mt/providers.ts, the S3 model test (research/retelling-study/S3-MODEL-TEST.md). It asks three providers the
+    // same 20 short passages one at a time, outside the rt_* tables, under its own cap (mt/run.ts refuses a worst case over --budget-usd
+    // and stops before any call that could pass it). Study stages still spend only through lib/batch-rt.ts.
+    const offenders = code.filter((f) => rel(f) !== path.join('mt', 'providers.ts') && /\.messages\s*\.\s*(?:create|stream)\s*\(|\bcompletions\b/.test(strip(readFileSync(f, 'utf8')))).map(rel);
     expect(offenders).toEqual([]);
   });
   it('batches.create is called only from lib/batch-rt.ts (the guarded, marker-first submission)', () => {

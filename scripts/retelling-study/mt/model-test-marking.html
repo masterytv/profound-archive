@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which AI splits facts best</title>
+<meta name="claude:search" content="A blind marking sheet for the Retelling Study: three AI programs each picked out the facts in the same short passages of near-death-experience transcripts, and the marker checks, without knowing which program wrote which line, whether each line is one single fact and is said in the highlighted words.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Design intent. CODE ONLY: no transcript, line or key lives in this file; it loads items.json from its own folder.
+   One card per passage: the highlighted words with a little before and after, then every line the AI programs gave for it,
+   in a shuffled order and without saying which program gave it. Two questions per line, three answers each.
+   Answers save to the page's database (collection mtmarks) and to this browser; a copy box at the bottom is the backup. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111615);--panel:light-dark(#f4f7f6,#182020);--ink:light-dark(#16201e,#e4ebe9);--muted:light-dark(#5a6764,#9aa8a4);
+--line:light-dark(#dbe3e1,#2a3533);--acc:light-dark(#1f6b62,#71c2b4);--acc-ink:light-dark(#fff,#0c1514);
+--ok:light-dark(#2d7a4c,#6fcf95);--bad:light-dark(#a8432f,#ee9a86);--hl:light-dark(#ffe58a,#5c4a0e)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:980px;margin:0 auto;padding:0 max(4vw,14px) 64px}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.1;margin:28px 0 10px;font-weight:600}
+.lede{color:var(--muted);max-width:75ch;margin:0 0 10px}.lede b{color:var(--ink);font-weight:500}
+ol.steps{margin:6px 0 12px;padding-left:22px}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 0;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.bar input{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+#status{color:var(--muted);font-size:14px}#status.warn{color:var(--bad)}
+details.box{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:0 16px;margin:12px 0}
+details.box summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500}
+.rules{font-size:14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:6px 0 12px}.rules p{margin:4px 0}.rules table{border-collapse:collapse;margin:4px 0;width:100%}.rules td,.rules th{border-top:1px solid var(--line);padding:3px 6px;vertical-align:top;text-align:left}
+.card{border:1px solid var(--line);border-radius:12px;margin:18px 0;overflow:hidden}
+.chead{display:flex;justify-content:space-between;gap:10px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
+.passage{padding:14px 16px;font-family:Georgia,serif;font-size:17px;border-bottom:1px solid var(--line)}
+mark{background:var(--hl);color:inherit;padding:0 2px;border-radius:3px}
+.line{padding:12px 16px;border-top:1px solid var(--line);display:grid;gap:8px}
+.line:first-of-type{border-top:0}
+.ltext{font-weight:500;font-size:17px}
+.q{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.q span{min-width:16ch;color:var(--muted);font-size:14px}
+.q button{font:inherit;min-height:44px;min-width:44px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.q button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.q button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.done{color:var(--ok)}
+textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Which AI splits facts best</h1>
+<p class="lede">Three AI programs each read the same short passages you saw on the marking sheet and wrote out the facts in the <b>highlighted words</b>. You check every line they wrote. You are not told which program wrote which line, and lines that read the same appear once.</p>
+<details class="box" open><summary>What you do here</summary>
+<ol class="steps">
+<li>Read the passage; the highlighted words are the ones the AI was asked about.</li>
+<li>For each line below it, answer <b>Is this one single fact?</b> using the rules in the box (the same rules as the marking sheet).</li>
+<li>Then answer <b>Is it said in the highlighted words?</b> No if the line adds something the highlighted words don't say, or comes only from the words around them.</li>
+</ol>
+<p>Made-up example (not from any transcript): highlighted words "the cat napped eight metres from the stove". The line "The cat was eight metres from the stove" is one single fact, and it is said there. The line "The cat was hungry" is one fact but is <b>not</b> said there.</p>
+</details>
+<details class="box"><summary>How to decide "one single fact" (the rules)</summary><div id="rules"></div></details>
+<div class="bar"><label>Your name <input id="who" type="text" autocomplete="name"></label><span id="progress"></span><span id="status" role="status" aria-live="polite"></span></div>
+<main id="cards"></main>
+<details class="box"><summary>Copy of your answers (backup)</summary><p>If saving to the page fails, copy this text and send it.</p><textarea id="dump" readonly aria-label="Copy of your answers"></textarea></details>
+</div>
+<script>
+{
+const ONE_FACT_RULES=/*ONE_FACT_RULES*/``;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ANS=[['yes','Yes'],['no','No'],['cannot_tell',"Can't tell"]];
+const QS=[['one_fact','Is this one single fact?'],['stated','Is it said in the highlighted words?']];
+const S={DATA:null,db:null,uid:null,marks:{}};
+const who=$('#who'),status=$('#status');
+const say=(t,warn)=>{status.textContent=t;status.classList.toggle('warn',!!warn)};
+const lsk=()=>'mtmarks.'+S.DATA.build_id;
+const complete=m=>!!(m&&m.one_fact&&m.stated);
+try{who.value=localStorage.getItem('mtmarks.who')||''}catch(e){}
+who.addEventListener('change',()=>{try{localStorage.setItem('mtmarks.who',who.value.trim())}catch(e){}});
+function lineHtml(l){
+ const m=S.marks[l.id]||{};
+ return `<div class="line" data-id="${esc(l.id)}"><div class="ltext">${esc(l.text)} ${complete(m)?'<span class="done" aria-label="answered">✓</span>':''}</div>`+
+  QS.map(([f,label])=>`<div class="q" role="group" aria-label="${esc(label)}"><span>${esc(label)}</span>`+ANS.map(([v,t])=>`<button type="button" data-f="${f}" data-v="${v}" aria-pressed="${m[f]===v}">${t}</button>`).join('')+'</div>').join('')+'</div>'}
+function render(){
+ const items=S.DATA.items;
+ $('#cards').innerHTML=items.map(i=>`<section class="card" aria-label="Passage ${i.n}"><div class="chead"><span>Passage ${i.n} of ${items.length}</span><span>${i.lines.filter(l=>complete(S.marks[l.id])).length} of ${i.lines.length} lines answered</span></div>`+
+  `<div class="passage">${esc(i.before)} <mark>${esc(i.quote)}</mark> ${esc(i.after)}</div>`+
+  (i.lines.length?i.lines.map(lineHtml).join(''):'<div class="line">No line was given for this passage.</div>')+'</section>').join('');
+ chrome()}
+function chrome(){
+ const all=S.DATA.items.flatMap(i=>i.lines);
+ $('#progress').textContent=`${all.filter(l=>complete(S.marks[l.id])).length} of ${all.length} lines answered`;
+ $('#dump').value=Object.values(S.marks).map(m=>JSON.stringify(m)).join('\n')}
+async function save(id,f,v){
+ if(!who.value.trim()){say('Please enter your name first.',true);who.focus();return}
+ const prev=S.marks[id]||{};
+ const r={...prev,build_id:S.DATA.build_id,line_id:id,[f]:v,marker_name:who.value.trim(),marker_uid:S.uid,updated_at:new Date().toISOString()};
+ S.marks[id]=r;
+ try{localStorage.setItem(lsk(),JSON.stringify(S.marks))}catch(e){}
+ const el=document.querySelector(`.line[data-id="${CSS.escape(id)}"]`);
+ const line=S.DATA.items.flatMap(i=>i.lines).find(l=>l.id===id);
+ if(el&&line){const t=document.createElement('template');t.innerHTML=lineHtml(line).trim();el.replaceWith(t.content.firstElementChild)}
+ chrome();
+ if(!S.db){say('Saved in this browser only: copy your answers at the bottom.',true);return}
+ try{await S.db.collection(S.DATA.collection).doc(S.uid+'__'+id).set(r);say('Saved.')}
+ catch(e){say('Could not save to the page; your answers are kept in this browser.',true)}}
+$('#cards').addEventListener('click',e=>{const b=e.target.closest('button[data-f]');if(!b)return;const id=b.closest('.line').dataset.id;save(id,b.dataset.f,b.dataset.v)});
+(async()=>{
+ $('#rules').innerHTML=ONE_FACT_RULES;
+ try{const r=await fetch('items.json');S.DATA=await r.json()}catch(e){say('The passages could not be loaded.',true);return}
+ try{S.marks=JSON.parse(localStorage.getItem(lsk())||'{}')}catch(e){S.marks={}}
+ render();say('Connecting to saved answers…');
+ try{
+  S.db=await window.claude?.use?.('db');const user=await window.claude?.use?.('user');S.uid=user?await user.id():null;
+  if(!S.db||!S.uid){S.db=null;say('Saving to the page is unavailable here; answers are kept in this browser.',true);return}
+  const snap=await S.db.collection(S.DATA.collection).get();
+  for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||x.build_id!==S.DATA.build_id)continue;const p=S.marks[x.line_id];if(!p||!(p.updated_at>x.updated_at))S.marks[x.line_id]=x}
+  render();say('Saved answers loaded.');
+ }catch(e){S.db=null;say('Could not reach saved answers; answers are kept in this browser.',true)}
+})();
+}
+</script>
+</body>
+</html>

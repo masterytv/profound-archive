@@ -57,6 +57,11 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     'gpt-5-5': GPT_55,
     'gpt-5-mini': { inputPerM: 0.25, outputPerM: 2 },
     'gpt-5-nano': { inputPerM: 0.05, outputPerM: 0.4 },
+    // Read on developers.openai.com/api/docs/pricing 2026-12-09 (retelling-study S3 model test).
+    'gpt-5.4-nano': { inputPerM: 0.20, outputPerM: 1.25 },
+    // Direct Google (Gemini API). From a summary of aistudio.google.com/docs/pricing 2026-12-09, not its verbatim text
+    // (retelling-study S3 model test); text/image/video input rate.
+    'gemini-3.1-flash-lite': { inputPerM: 0.25, outputPerM: 1.50 },
     // RETIRED alias, kept so historical api_usage_log rows still price. OpenAI
     // has been removing the `*-chat-latest` aliases (gpt-5.2/5.3 on 2026-08-10).
     // This rate predates that and was never re-verified — treat rows priced
