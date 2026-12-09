@@ -221,7 +221,7 @@ describe('S7 exploratory calculations', () => {
   });
 
   it('relations(): the E2, E4 and E6 rows exist and carry n', () => {
-    const ppl = [0, 1, 2, 3, 4].map((k) => person(`p${k}`, [pair({ C: 1, O: k }, { C: 2 }, { lengthDiffWords: 50 * k, yearsAll: k, yearsStated: k })], { nTellings: 2 + (k % 3), setPieceShare: 0.01 * k }));
+    const ppl = [0, 1, 2, 3, 4].map((k) => person(`p${k}`, [pair({ C: 1, O: k }, { C: 2 }, { lengthDiffWords: 50 * k, yearsAll: k, yearsStated: k })], { snapshotVideos: 2 + (k % 3), setPieceShare: 0.01 * k }));
     const rows = relations(ppl);
     expect(rows.filter((r) => r.expectation === 'E2').map((r) => r.outcome).sort()).toEqual(['CONTRADICTORY_CONFIRMED', 'NEW', 'OMITTED']);
     expect(rows.filter((r) => r.expectation === 'E4').map((r) => `${r.covariate}:${r.part}`).sort()).toEqual([

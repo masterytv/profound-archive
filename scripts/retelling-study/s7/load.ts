@@ -7,7 +7,7 @@
  *   rt_alignments      check_role 'primary' rows of the run (every attempt)
  *   rt_details         the details and telling codes of the S3 run the plan names (and the reused run of a long run), via s4/stage.ts
  *   rt_snapshot        dates, titles and descriptions of the run's snapshot (through readSnapshot, which refuses an incomplete snapshot), and each person's
- *                      total number of tellings in it (PROTOCOL 4.6)
+ *                      number of videos in it, before de-duplication (PROTOCOL 4.6)
  *   rt_segments        S2 spans, to measure each telling's experiencer word count
  *   rt_latest_marks    the owner's s4_contradiction_review rulings, only for the run's own CONTRADICTORY alignment ids (latest owner mark per id)
  *   nde_vids           transcripts, ONLY to count the experiencer's words; each page is checked against the frozen SHA-256 first, the text is
@@ -111,9 +111,9 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
   const allSnapshot = await readSnapshot(db, snapshotRunId);
   const wanted = new Set(videos);
   const snapRows = allSnapshot.filter((r) => wanted.has(r.video_id));
-  // PROTOCOL 4.6: a person's total number of tellings in the snapshot = their rt_snapshot rows (read from the frozen snapshot itself; nothing from S1 is needed)
-  const snapshotTellings = new Map<string, number>();
-  for (const r of allSnapshot) snapshotTellings.set(r.person_code, (snapshotTellings.get(r.person_code) ?? 0) + 1);
+  // PROTOCOL 4.6: a person's number of videos in the snapshot = their raw rt_snapshot rows (before de-duplication, the language check and the 1,000-word minimum) (read from the frozen snapshot itself; nothing from S1 is needed)
+  const snapshotVideos = new Map<string, number>();
+  for (const r of allSnapshot) snapshotVideos.set(r.person_code, (snapshotVideos.get(r.person_code) ?? 0) + 1);
   const cutoff = snapRows[0]?.cutoff_ts ?? null;
 
   // ---- experiencer word counts (transcripts are hash-checked, counted, and dropped) ----
@@ -143,7 +143,7 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
     plan: { people: plan.people.map((p) => ({ person_code: p.person_code, videos: p.videos })), pairs: plan.pairs },
     alignments, details,
     snapshot: snapRows.map((r) => ({ video_id: r.video_id, upload_date: r.upload_date, created_at_source: r.created_at_source, title: r.title, description: r.description })),
-    reviews, experiencerWords, snapshotTellings,
+    reviews, experiencerWords, snapshotVideos,
   };
   const isLong = run.params.mode === 'long_run' || plan.reuse !== undefined;
   const notConfirmatoryReason = isLong ? 'a long-run run (exploratory, never pooled into C1 or C2)' : run.scope !== 'full' ? `scope ${run.scope ?? 'none'}, not the full run` : null;

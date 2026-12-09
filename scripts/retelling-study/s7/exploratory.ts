@@ -48,7 +48,7 @@ export function codeShares(persons: readonly PersonData[], seed?: string): Share
 
 // ---- Spearman relations (E2, E4, E6, and the rest of PROTOCOL 9's first bullet) ---------------------------------------------
 
-export type Covariate = 'length_difference_words' | 'years_between_upload' | 'years_between_stated' | 'number_of_tellings' | 'set_piece_share';
+export type Covariate = 'length_difference_words' | 'years_between_upload' | 'years_between_stated' | 'videos_in_snapshot' | 'set_piece_share';
 
 export interface RelationRow {
   /** The PREREGISTRATION expectation this row speaks to ('-' when it is a plain exploratory row). */
@@ -67,7 +67,7 @@ const COVARIATES: Array<{ id: Covariate; of: PairNum }> = [
   { id: 'length_difference_words', of: (_p, pr) => pr.lengthDiffWords },
   { id: 'years_between_upload', of: (_p, pr) => pr.yearsAll },
   { id: 'years_between_stated', of: (_p, pr) => pr.yearsStated },
-  { id: 'number_of_tellings', of: (p) => p.nTellings },
+  { id: 'videos_in_snapshot', of: (p) => p.snapshotVideos },
   { id: 'set_piece_share', of: (p) => p.setPieceShare },
 ];
 
@@ -109,9 +109,9 @@ export function relations(persons: readonly PersonData[], seed?: string): Relati
       }
     }
   }
-  // E6: SET_PIECE repetition against the number of tellings
-  const e6 = relation(persons, (p) => p.nTellings, (p) => p.setPieceShare, 'rel:number_of_tellings:set_piece_share', seed);
-  rows.push({ expectation: 'E6', covariate: 'number_of_tellings', outcome: 'SET_PIECE_SHARE', part: '-', people: e6.people, pairs: e6.pairs, rho: e6.rho });
+  // E6: SET_PIECE repetition against the number of videos in the frozen snapshot (before de-duplication)
+  const e6 = relation(persons, (p) => p.snapshotVideos, (p) => p.setPieceShare, 'rel:videos_in_snapshot:set_piece_share', seed);
+  rows.push({ expectation: 'E6', covariate: 'videos_in_snapshot', outcome: 'SET_PIECE_SHARE', part: '-', people: e6.people, pairs: e6.pairs, rho: e6.rho });
   return rows;
 }
 

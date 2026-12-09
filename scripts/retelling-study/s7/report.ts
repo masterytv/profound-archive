@@ -109,6 +109,19 @@ export function assertNoIdentifiers(texts: Readonly<Record<string, string>>, ids
 const SMALL_CSV = '<5';
 const peopleCell = (n: number): number | string => (isSmall(n) ? SMALL_CSV : n);
 
+/**
+ * Complementary suppression (PROTOCOL 11). The two rehearsal groups partition the people of C1 / C2, so a shown total with one shown group would give the
+ * other by subtraction (12 people split 11 / 1: 12 x difference of all - 11 x difference of the large group = the small group's value). If EITHER group is
+ * under MIN_PEOPLE, BOTH are hidden (people, pairs, figures, decisions), in the report and in the tables.
+ */
+/**
+ * Complementary suppression (PROTOCOL 11). The all-people row is shown, and all people = below + above + unknown share. So if either group,
+ * or a non-zero unknown count, is under the small-cell limit, the others would give it away by subtraction: both groups are then hidden
+ * (figures and people counts, in the report, the table and the log) and the unknown count is shown only as "fewer than 5 people".
+ */
+export const rehearsalGroupsHidden = (split: RehearsalSplit): boolean =>
+  isSmall(split.below.c1.people) || isSmall(split.above.c1.people) || (split.unknown > 0 && isSmall(split.unknown));
+
 function groupRows(split: RehearsalSplit): Array<[string, ConfResult, ConfResult]> {
   return [['at or below the median set-piece share', split.below.c1, split.below.c2], ['above the median set-piece share', split.above.c1, split.above.c2]];
 }
@@ -135,14 +148,14 @@ export function buildTables(r: S7Results, flow: FlowRow[]): Record<string, strin
   t['flow.csv'] = tbl(['step', 'removed', 'remaining', 'people', 'reason'], flow.map((f) => (f.people !== null && isSmall(f.people) ? [f.step, SMALL_CSV, SMALL_CSV, SMALL_CSV, f.reason] : [f.step, f.removed ?? '', f.remaining, f.people ?? '', f.reason])));
   t['row_flow.csv'] = tbl(['step', 'nde', 'backstory', 'neither_or_unknown', 'total'], ROW_FLOW_STEPS(r.assembled.rows).map(([step, v]) => { const c3 = partCells(v); return [step, ...c3, c3[0] + c3[1] + c3[2]]; }));
 
-  const confRow = (label: string, x: ConfResult) => {
+  const confRow = (label: string, x: ConfResult, hide = false) => {
     const d = shownDecision(x.id, x, r.gate);
-    if (isSmall(x.people)) return [x.id, label, SMALL_CSV, SMALL_CSV, '', '', '', '', '', '', '', '', '', x.margin, '', SMALL];
+    if (hide || isSmall(x.people)) return [x.id, label, SMALL_CSV, SMALL_CSV, '', '', '', '', '', '', '', '', '', x.margin, '', SMALL];
     return [x.id, label, x.people, x.pairs, ...csvCi(x.nde), ...csvCi(x.backstory), ...csvCi(x.diff), x.margin, d.decision ?? '', d.decision ? '' : d.text];
   };
   t['confirmatory.csv'] = tbl(['analysis', 'group', 'people', 'pairs', 'nde', 'nde_lo', 'nde_hi', 'backstory', 'backstory_lo', 'backstory_hi', 'diff_nde_minus_backstory', 'diff_lo', 'diff_hi', 'margin', 'decision', 'decision_note'], [
     confRow('all people', c.c1), confRow('all people', c.c2),
-    ...groupRows(c.rehearsal).flatMap(([g, a, b]) => [confRow(g, a), confRow(g, b)]),
+    ...groupRows(c.rehearsal).flatMap(([g, a, b]) => [confRow(g, a, rehearsalGroupsHidden(c.rehearsal)), confRow(g, b, rehearsalGroupsHidden(c.rehearsal))]),
   ]);
   t['code_shares.csv'] = tbl(['part', 'code', 'people', 'pairs', 'details', 'mean_share', 'lo', 'hi'], r.shares.map((s) => (isSmall(s.people)
     ? [s.part, s.key, SMALL_CSV, SMALL_CSV, SMALL_CSV, '', '', '']
@@ -248,7 +261,7 @@ export function buildReport(r: S7Results, meta: ReportMeta, flow: FlowRow[]): st
   L.push(mdTable(['Step', 'NDE', 'Backstory', 'Neither or unknown', 'Total'], ROW_FLOW_STEPS(a.rows).map(([step, v]) => { const c3 = partCells(v); return [step, ...c3, c3[0] + c3[1] + c3[2]]; })), '');
   L.push(`Tellings with no measurable experiencer word count (skipped by the length results): ${a.tellingsWithoutWords} of ${a.tellingsTotal}.`, '');
   L.push(`Tellings with no upload date, dated from their ingestion time instead (nde_vids.created_at; the date is later than the real upload): ${a.tellingsDatedFromIngestion} of ${a.tellingsTotal}; aligned pairs in which either telling is dated that way: ${a.pairsDatedFromIngestion}. Their years-between-tellings are approximate.`, '');
-  L.push(`People with an unknown total number of snapshot tellings (left out of the number-of-tellings results): ${a.peopleWithoutSnapshotCount}.`, '');
+  L.push(`People with an unknown number of videos in the frozen snapshot (left out of the videos-in-snapshot results): ${a.peopleWithoutSnapshotCount}.`, '');
 
   L.push('## Confirmatory results', '');
   L.push('Only these two results are confirmatory (PREREGISTRATION.md). Only details the experiencer volunteered are used. Each person\'s difference is averaged over their pairs; the figure is the mean across people. Both results are reported whichever way they come out.', '');
@@ -261,11 +274,14 @@ export function buildReport(r: S7Results, meta: ReportMeta, flow: FlowRow[]): st
   const rs = c.rehearsal;
   L.push('### Rival explanation: heavy rehearsal', '');
   L.push('The NDE part may be more stable simply because it is the part people rehearse most. C1 and C2 again, separately for people at or below and above the median set-piece share (words in passages of 12 or more words repeated almost word for word, over the person\'s experiencer words). These are the same two measures shown by group, not extra tests.', '');
-  L.push(rs.median === null || isSmall(c.c1.people) ? 'The median set-piece share is not shown.' : `Median set-piece share among the people in C1 and C2: ${pct(rs.median)}. People with an unknown share: ${rs.unknown}.`, '');
-  const grp = (x: ConfResult, id: 'C1' | 'C2') => (isSmall(x.people) ? [SMALL, '-'] : [ciPts(x.diff), shownDecision(id, x, g).text]);
+  L.push(rs.median === null || isSmall(c.c1.people) ? 'The median set-piece share is not shown.' : `Median set-piece share among the people in C1 and C2: ${pct(rs.median)}. People with an unknown share: ${rs.unknown === 0 ? 0 : isSmall(rs.unknown) ? SMALL : rs.unknown}.`, '');
+  const hideGroups = rehearsalGroupsHidden(rs);
+  const tiny = (x: ConfResult) => hideGroups || isSmall(x.people);
+  const grp = (x: ConfResult, id: 'C1' | 'C2') => (tiny(x) ? [SMALL, '-'] : [ciPts(x.diff), shownDecision(id, x, g).text]);
   L.push(mdTable(['Group', 'People', 'C1 difference (pts)', 'C1 reading', 'C2 difference (pts)', 'C2 reading'],
-    groupRows(rs).map(([name, x, y]) => [name, isSmall(x.people) ? SMALL : x.people, ...grp(x, 'C1'), ...grp(y, 'C2')])), '');
-  const readings = groupRows(rs).map(([, x, y]) => [isSmall(x.people) ? null : shownDecision('C1', x, g).decision, isSmall(y.people) ? null : shownDecision('C2', y, g).decision]);
+    groupRows(rs).map(([name, x, y]) => [name, tiny(x) ? SMALL : x.people, ...grp(x, 'C1'), ...grp(y, 'C2')])), '');
+  if (hideGroups) L.push(`Both groups are hidden because one of the groups, or the people with an unknown share, is ${SMALL}: showing the others would give it away by subtraction from the all-people row (PROTOCOL 11).`, '');
+  const readings = groupRows(rs).map(([, x, y]) => [tiny(x) ? null : shownDecision('C1', x, g).decision, tiny(y) ? null : shownDecision('C2', y, g).decision]);
   if (readings.some((rd) => rd[0] === null && rd[1] === null)) L.push('A group is too small to be shown, or no decision is given, so the two groups cannot be compared here.', '');
   else L.push(readings[0][0] !== readings[1][0] || readings[0][1] !== readings[1][1]
     ? 'The reading differs between the two rehearsal groups. If the NDE advantage appears only among heavy rehearsers, that is what these rows show.'
@@ -280,7 +296,7 @@ export function buildReport(r: S7Results, meta: ReportMeta, flow: FlowRow[]): st
   L.push('CONTRADICTORY is split: "confirmed" is what the owner confirmed; "not confirmed" is AI-reported and rejected, undecided or not yet ruled on.', '');
 
   L.push('### E2, E4, E6 and other relations (Spearman rank correlation across people)', '');
-  L.push('Each person contributes one value per variable (the mean over their pairs). The code shares use volunteered details of both parts unless a part is named. "Years between" uses upload dates (an upper bound on the recording date); the "stated" rows use only pairs where both tellings have a stated recording date. "Number of tellings" is the person\'s total number of tellings in the frozen snapshot (PROTOCOL 4.6), not the capped number coded. A correlation across people is undefined in a resample where a variable is constant; the number of valid resamples is shown, and the interval is not shown when fewer than 95% of them are valid.', '');
+  L.push('Each person contributes one value per variable (the mean over their pairs). The code shares use volunteered details of both parts unless a part is named. "Years between" uses upload dates (an upper bound on the recording date); the "stated" rows use only pairs where both tellings have a stated recording date. "Videos in snapshot" is the person\'s number of videos in the frozen snapshot (before de-duplication; one recording posted on several channels counts more than once) (PROTOCOL 4.6); it is a count of videos, not of tellings, and not the capped number coded. A correlation across people is undefined in a resample where a variable is constant; the number of valid resamples is shown, and the interval is not shown when fewer than 95% of them are valid.', '');
   L.push(mdTable(['Expectation', 'Variable', 'Outcome', 'Part', 'People', 'Pairs', 'rho (95% interval)', 'Valid resamples'],
     r.relations.map((x) => (isSmall(x.people) ? [x.expectation, x.covariate, x.outcome, x.part, SMALL, '-', '-', '-'] : [x.expectation, x.covariate, x.outcome, x.part, x.people, x.pairs, x.rho.estimate === null ? 'n/a' : ciNum(x.rho), `${x.rho.validResamples} of ${x.rho.resamples}`]))), '');
 

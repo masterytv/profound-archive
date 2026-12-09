@@ -79,7 +79,7 @@ function rawWorld(): RawS7Data {
     ],
     reviews: new Map([[contra.id, 'agree']]),
     experiencerWords: new Map([['v1a', 1000], ['v1b', 600], ['v1c', null], ['v2a', 200], ['v2b', 300]]),
-    snapshotTellings: new Map([['P0001', 5], ['P0002', 2]]),       // the snapshot holds more tellings of P0001 than the 3 coded
+    snapshotVideos: new Map([['P0001', 5], ['P0002', 2]]),       // the snapshot holds more tellings of P0001 than the 3 coded
   };
 }
 
@@ -151,9 +151,9 @@ describe('S7 assemble: the rules of the loader-to-model step, on a small raw wor
   });
 
   it('telling-level codes: valid rows only, per telling in time order; terms are normalised; the set-piece share is words in runs over experiencer words', () => {
-    expect(p1.nTellings).toBe(5);               // the person's total in the snapshot (PROTOCOL 4.6), not the 3 coded
+    expect(p1.snapshotVideos).toBe(5);               // the person's total in the snapshot (PROTOCOL 4.6), not the 3 coded
     expect(p1.tellings.length).toBe(3);
-    expect(p2.nTellings).toBe(2);
+    expect(p2.snapshotVideos).toBe(2);
     expect(p1.tellings.map((t) => t.order)).toEqual([0, 1, 2]);
     expect(p1.tellings[0].counts).toEqual({ MEANING: 1, CERTAINTY: 0, TEMPLATE_TERM: 1 });      // the invalid CERTAINTY row is not counted
     expect(p1.tellings[1].counts).toEqual({ MEANING: 2, CERTAINTY: 0, TEMPLATE_TERM: 2 });

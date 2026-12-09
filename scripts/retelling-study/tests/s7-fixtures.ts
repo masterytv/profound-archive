@@ -32,5 +32,5 @@ export function pair(nde: Spec, bs: Spec, extra: Partial<PairData> = {}): PairDa
 }
 
 export function person(key: string, pairs: PairData[], extra: Partial<PersonData> = {}): PersonData {
-  return { key, nTellings: 2, setPieceShare: null, pairs, tellings: [], ...extra };
+  return { key, snapshotVideos: 2, setPieceShare: null, pairs, tellings: [], ...extra };
 }

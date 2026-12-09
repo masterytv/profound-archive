@@ -72,8 +72,8 @@ export interface TellingData {
 export interface PersonData {
   /** Opaque in-memory key (the person code). It is NEVER written to an output. */
   key: string;
-  /** The person's TOTAL number of tellings in the frozen snapshot (PROTOCOL 4.6), not the capped number coded; null when unknown. */
-  nTellings: number | null;
+  /** The person's number of videos in the frozen snapshot (before de-duplication; one recording posted on several channels counts more than once) (PROTOCOL 4.6); raw rt_snapshot rows, so videos and not tellings, and not the capped number coded; null when unknown. */
+  snapshotVideos: number | null;
   /** SET_PIECE words / experiencer words over the person's tellings (the rehearsal measure); null when unknown. */
   setPieceShare: number | null;
   pairs: PairData[];

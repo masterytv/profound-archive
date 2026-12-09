@@ -1,4 +1,4 @@
-/** S7 review fixes: SET_PIECE attempts, the confirmatory gate, small cells, number of tellings, rows by part, resamples, read-only client. Synthetic data only. */
+/** S7 review fixes: SET_PIECE attempts, the confirmatory gate, small cells, videos in the snapshot, rows by part, resamples, read-only client. Synthetic data only. */
 import { mkdtempSync, readFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -11,7 +11,7 @@ import { gateOf, NOT_CONFIRMATORY_LABEL } from '../s7/gate';
 import { experiencerWordCount, loadS7 } from '../s7/load';
 import type { PersonData } from '../s7/model';
 import { readOnlyDb } from '../s7/readonly';
-import { buildFlow, buildReport, buildTables, intervalShown, SMALL, type ReportMeta } from '../s7/report';
+import { buildFlow, buildReport, buildTables, intervalShown, rehearsalGroupsHidden, SMALL, type ReportMeta } from '../s7/report';
 import { fakeDb, writeCount } from './fakes';
 import { pair, person } from './s7-fixtures';
 import { IDS, makeWorld } from './s6-world';
@@ -37,7 +37,7 @@ function tinyRaw(extraDetails: RawDetail[] = [], o: { uploadNullFor?: string } =
     details: [det(1, 'va1'), det(2, 'va2'), det(3, 'vb1'), det(4, 'vb2'), ...extraDetails],
     snapshot: [snap('va1', 2015), snap('va2', 2016), snap('vb1', 2017), snap('vb2', 2018)],
     reviews: new Map(), experiencerWords: new Map([['va1', 1000], ['va2', 1000], ['vb1', 200], ['vb2', 300]]),
-    snapshotTellings: new Map([['P0001', 2], ['P0002', 2]]),
+    snapshotVideos: new Map([['P0001', 2], ['P0002', 2]]),
   };
 }
 
@@ -99,7 +99,7 @@ describe('S7 fix 2, 3, 4: who gets a decision', () => {
   });
 
   // six people, each pair NDE all consistent (1.0), backstory consistent + 2 omitted (0.5): C1 difference +50 points, C2 difference 0
-  const six = (n = 6): PersonData[] => Array.from({ length: n }, (_, i) => person(`P000${i + 1}`, [pair({ C: 1 }, { C: 1, O: 2 })], { nTellings: 3, setPieceShare: i < 3 ? 0 : 0.1 }));
+  const six = (n = 6): PersonData[] => Array.from({ length: n }, (_, i) => person(`P000${i + 1}`, [pair({ C: 1 }, { C: 1, O: 2 })], { snapshotVideos: 3, setPieceShare: i < 3 ? 0 : 0.1 }));
   const meta = (confirmatory: boolean): ReportMeta => ({ run: { run_id: 'rt-s4-x', snapshot_run_id: 's', s3_run_id: 's3', s2_run_id: 's2', scope: confirmatory ? 'full' : 'pilot', model: 'm', model_version: null, prompt_sha256: null, span_rule: 'tiled-v1', cutoff_ts: null, git_sha: null, confirmatory, notConfirmatoryReason: confirmatory ? null : 'scope pilot, not the full run' }, frozen: { commit: FROZEN_PLAN_COMMIT, source: 'test' }, codeGitSha: null, seed: BOOTSTRAP_SEED, resamples: 2000 });
   const asm = (persons: PersonData[], unreviewed = 0): Assembled => ({
     persons, sameEvent: { pairs: { total: persons.length, yes: persons.length, no: 0, unclear: 0, unverified: 0, not_retried_allowance: 0, not_retried_cap: 0, no_api_answer: 0, no_answer: 0, aligned: persons.length }, unverifiedAttempts: {}, people: { total: persons.length, withAlignedPair: persons.length, dropped: 0 }, alignedPairIds: [], droppedPeople: [] },
@@ -173,6 +173,58 @@ describe('S7 fix 2, 3, 4: who gets a decision', () => {
     expect(r2.md).not.toContain('NDE minus backstory | Margin\n| --- | --- | --- | --- | --- | --- | --- |\n| consistency | 4');
   });
 
+  it('complementary suppression: an 11 against 1 rehearsal split shows neither group (no number, no people count) so nothing can be got by subtraction', () => {
+    // 12 people; 11 at share 0 (median 0 -> "at or below") and 1 above. The one above has a different backstory so that its figures differ from the rest.
+    const ppl = Array.from({ length: 12 }, (_, i) => person(`P${String(i + 1).padStart(4, '0')}`, [i === 11 ? pair({ C: 1 }, { C: 1, O: 1 }) : pair({ C: 1 }, { C: 1, O: 2 })], { setPieceShare: i === 11 ? 0.2 : 0 }));
+    const res = analyse(asm(ppl), FULL);
+    const rh = res.confirmatory.rehearsal;
+    expect([rh.below.c1.people, rh.above.c1.people]).toEqual([11, 1]);       // the split is what the test says it is
+    expect(rehearsalGroupsHidden(rh)).toBe(true);
+    const { md, csv } = render(res, true);
+    const lines = csv['confirmatory.csv'].trim().split('\n');
+    expect(lines).toHaveLength(1 + 2 + 4);
+    expect(lines[1]).toContain(',all people,12,');                            // the all-people row is shown
+    const groupLines = lines.filter((l) => l.includes('median set-piece share'));
+    expect(groupLines).toHaveLength(4);
+    for (const l of groupLines) {
+      const cells = l.split(',');
+      expect(cells.slice(2, 4)).toEqual(['<5', '<5']);                        // neither group's people nor pairs
+      expect(cells.slice(4, 13).every((x) => x === '')).toBe(true);           // no estimate, no interval
+      expect(l).not.toMatch(/,(11|1),/);
+      expect(l).not.toMatch(/,(supports|counts_against|inconclusive),/);
+    }
+    // the report: both group rows carry only the label, and the all-people row is the only place with the 12
+    const groupMd = md.split('\n').filter((l) => l.startsWith('| at or below the median set-piece share') || l.startsWith('| above the median set-piece share'));
+    expect(groupMd).toHaveLength(2);
+    for (const l of groupMd) expect(l).toMatch(/^\| [^|]+ \| fewer than 5 people \| fewer than 5 people \| - \| fewer than 5 people \| - \|$/);
+    expect(md).toContain('Both groups are hidden');
+    // the small group's own figure appears nowhere in the report or the table (checked in the rival-explanation section, where the groups are shown; the big group's own figure is close to the all-people figure, so it is checked through the group rows above)
+    const one = rh.above.c1.diff.estimate as number;
+    expect(Math.abs(one - (res.confirmatory.c1.diff.estimate as number))).toBeGreaterThan(0.05);   // the fixture does make the small group's figure distinctive
+    const rival = md.slice(md.indexOf('### Rival explanation'), md.indexOf('## Exploratory results'));
+    expect(rival).not.toContain((one * 100).toFixed(1));
+    expect(csv['confirmatory.csv']).not.toContain(String(one));
+    expect(md).not.toMatch(/\b11 people\b|\b1 person\b/);
+  });
+
+  it('complementary suppression: a small non-zero count of people with an unknown share also hides both groups, and zero does not', () => {
+    const mk = (n: number, unknown: number) => Array.from({ length: n }, (_, i) => person(`P${String(i + 1).padStart(4, '0')}`, [pair({ C: 1 }, { C: 1, O: 2 })], { setPieceShare: i < unknown ? null : (i % 2 === 0 ? 0 : 0.1) }));
+    // 13 people, 2 unknown: 11 known split 6 / 5 (both groups >= 5), but 13 - 6 - 5 = 2 would give the unknown count away
+    const hidden = analyse(asm(mk(13, 2)), FULL);
+    expect(hidden.confirmatory.rehearsal.unknown).toBe(2);
+    expect(Math.min(hidden.confirmatory.rehearsal.below.c1.people, hidden.confirmatory.rehearsal.above.c1.people)).toBeGreaterThanOrEqual(5);
+    expect(rehearsalGroupsHidden(hidden.confirmatory.rehearsal)).toBe(true);
+    const r = render(hidden, true);
+    expect(r.md).toContain(`People with an unknown share: ${SMALL}.`);
+    for (const l of r.csv['confirmatory.csv'].trim().split('\n').filter((x) => x.includes('median set-piece share'))) expect(l).toContain(',<5,<5,');
+    // 12 people, none unknown, 6 / 6: shown
+    const shown = analyse(asm(mk(12, 0)), FULL);
+    expect(rehearsalGroupsHidden(shown.confirmatory.rehearsal)).toBe(false);
+    const r2 = render(shown, true);
+    for (const l of r2.csv['confirmatory.csv'].trim().split('\n').filter((x) => x.includes('median set-piece share'))) expect(l).not.toContain('<5');
+    expect(r2.md).not.toContain('Both groups are hidden');
+  });
+
   it('per-telling-number rates: a telling number that fewer than 5 people have is not shown', () => {
     const tl = (order: number) => ({ order, experiencerWords: 1000, counts: { MEANING: 2, CERTAINTY: 0, TEMPLATE_TERM: 0 }, terms: [], setPieceWords: 0 });
     const ppl = Array.from({ length: 6 }, (_, i) => person(`P000${i + 1}`, [pair({ C: 1 }, { C: 1 })], { tellings: i < 3 ? [tl(0), tl(1), tl(2), tl(3)] : [tl(0), tl(1), tl(2)] }));
@@ -196,7 +248,7 @@ describe('S7 fix 2, 3, 4: who gets a decision', () => {
   });
 });
 
-describe('S7 fix 6: the number of tellings is the snapshot total', () => {
+describe('S7 fix 6: the videos in the snapshot is the snapshot total', () => {
   it('the loader counts each person\'s rows of the frozen snapshot; the model carries that, not the cap-limited plan count', async () => {
     const w = makeWorld({ people: 3, tellings: 3 });
     const run = w.f.tables.rt_runs.find((r) => r.id === IDS.s4)!;
@@ -206,17 +258,17 @@ describe('S7 fix 6: the number of tellings is the snapshot total', () => {
     (w.f.tables.rt_runs.find((r) => r.id === IDS.snap)!.params as any).summary.videos = w.f.tables.rt_snapshot.length;
     w.f.tables.rt_latest_marks = [];
     const { raw } = await loadS7(w.f.db, IDS.s4);
-    expect(raw.snapshotTellings.get('P0001')).toBe(5);
-    expect(raw.snapshotTellings.get('P0002')).toBe(3);
+    expect(raw.snapshotVideos.get('P0001')).toBe(5);
+    expect(raw.snapshotVideos.get('P0002')).toBe(3);
     const a = assemble(raw);
-    expect(a.persons.find((p) => p.key === 'P0001')!.nTellings).toBe(5);
+    expect(a.persons.find((p) => p.key === 'P0001')!.snapshotVideos).toBe(5);
     expect(a.persons.find((p) => p.key === 'P0001')!.tellings.length).toBe(3);
   });
 
-  it('a person with an unknown snapshot count has no number of tellings, and is counted', () => {
-    const raw = { ...tinyRaw(), snapshotTellings: new Map([['P0001', 4]]) };
+  it('a person with an unknown snapshot count has no videos in the snapshot, and is counted', () => {
+    const raw = { ...tinyRaw(), snapshotVideos: new Map([['P0001', 4]]) };
     const a = assemble(raw);
-    expect(a.persons.find((p) => p.key === 'P0002')!.nTellings).toBeNull();
+    expect(a.persons.find((p) => p.key === 'P0002')!.snapshotVideos).toBeNull();
     expect(a.peopleWithoutSnapshotCount).toBe(1);
   });
 });

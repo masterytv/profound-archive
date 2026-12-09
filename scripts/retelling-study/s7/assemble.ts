@@ -73,10 +73,10 @@ export interface RawS7Data {
   /** Experiencer word count per video (S2 spans, PROTOCOL 4.4); absent / null when it could not be measured. */
   experiencerWords: ReadonlyMap<string, number | null>;
   /**
-   * PROTOCOL 4.6: each person's total number of tellings in the frozen snapshot (rows of rt_snapshot per person code, before duplicates,
+   * PROTOCOL 4.6: each person's number of videos in the frozen snapshot (before de-duplication; one recording posted on several channels counts more than once) (raw rt_snapshot rows per person code, before duplicates,
    * the language check, the 1,000-word minimum and the cap of 4). A person absent from the map has an unknown count.
    */
-  snapshotTellings: ReadonlyMap<string, number>;
+  snapshotVideos: ReadonlyMap<string, number>;
 }
 
 /** Rows by the part they belong to; `neither` = no detail could be read for the row, or its two details are in different parts. */
@@ -121,7 +121,7 @@ export interface Assembled {
   /** Tellings with no upload date, dated from ingestion time (nde_vids.created_at) instead; and aligned pairs in which either telling is. */
   tellingsDatedFromIngestion: number;
   pairsDatedFromIngestion: number;
-  /** People whose total number of snapshot tellings is unknown (left out of the number-of-tellings results). */
+  /** People whose number of videos in the frozen snapshot is unknown (left out of the videos-in-snapshot results). */
   peopleWithoutSnapshotCount: number;
 }
 
@@ -280,10 +280,10 @@ export function assemble(raw: RawS7Data): Assembled {
     });
     const known = tellings.filter((t) => t.experiencerWords !== null && t.experiencerWords > 0);
     const wordsSum = known.reduce((s, t) => s + (t.experiencerWords as number), 0);
-    const snapCount = raw.snapshotTellings.get(pp.person_code) ?? null;
+    const snapCount = raw.snapshotVideos.get(pp.person_code) ?? null;
     if (snapCount === null) peopleWithoutSnapshotCount++;
     persons.push({
-      key: pp.person_code, nTellings: snapCount,
+      key: pp.person_code, snapshotVideos: snapCount,
       setPieceShare: wordsSum > 0 ? known.reduce((s, t) => s + t.setPieceWords, 0) / wordsSum : null,
       pairs, tellings,
     });
