@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { buildPilotMarking, main } from '../s6/build-pilot-marking';
+import { addCarry, buildPilotMarking, main } from '../s6/build-pilot-marking';
 import { ALIGN_ORDER_SEED } from '../lib/config';
 import { assignmentSwapped } from '../s4/logic';
 import { SEEDS, SHOWN_AI_ANSWER, TARGET_TABLE } from '../s6/pilot-config';
@@ -408,5 +408,38 @@ describe('build-pilot-marking: files', () => {
     expect(readdirSync(dir2).sort()).toEqual(['items-after.json', 'items.json', 'key.json']);
     expect(JSON.parse(readFileSync(path.join(dir2, 'items.json'), 'utf8')).has_transcripts).toBe(false);
     expect(writeCount(w.f)).toBe(0);
+  });
+});
+
+describe('addCarry: marks of unchanged items carry over from an earlier build', () => {
+  const pair = async () => {
+    const w = makeWorld({ people: 4, tellings: 3, rowsPerPair: 34 });
+    const prev = await buildPilotMarking(w.f.db, { ...opts, sizes: { s2: 10, s3: 10, s4: 40 }, minPerCode: 3 });
+    const next = JSON.parse(JSON.stringify(prev)) as typeof prev;
+    next.items.build_id = 'newbuild00000001'; next.key.build_id = 'newbuild00000001';
+    return { prev, next };
+  };
+  it('adds carry_from to items.json and key.json when every item of the kind is byte-identical', async () => {
+    const { prev, next } = await pair();
+    const c = addCarry(next, prev, ['s2_span']);
+    expect(c.n).toBe(10);
+    expect(next.items.carry_from).toEqual([{ build_id: prev.items.build_id, kinds: ['s2_span'] }]);
+    expect(next.key.carry_from).toEqual(next.items.carry_from);
+  });
+  it('refuses when an item of the kind changed (in items.json or in key.json), when the sample differs, for after-blind kinds, and for the same build', async () => {
+    const { prev, next } = await pair();
+    const items = next.items.items as Array<{ ref: string; kind: string; ai?: unknown }>;
+    const s3 = items.find((i) => i.kind === 's3_detail')!;
+    s3.ai = 'changed';
+    expect(() => addCarry(next, prev, ['s3_detail'])).toThrow(/differ between the builds/);
+    const k2 = items.find((i) => i.kind === 's2_span')!.ref;
+    (next.key.items as Record<string, Record<string, unknown>>)[k2].target_id = '999';
+    expect(() => addCarry(next, prev, ['s2_span'])).toThrow(/differ between the builds/);
+    const fewer = JSON.parse(JSON.stringify(prev)) as typeof prev;
+    fewer.items.build_id = 'newbuild00000002'; fewer.key.build_id = 'newbuild00000002';
+    fewer.items.items = (fewer.items.items as Array<{ kind: string }>).filter((i, n) => i.kind !== 's4_change_blind' || n % 2 === 0);
+    expect(() => addCarry(fewer, prev, ['s4_change_blind'])).toThrow(/other items/);
+    expect(() => addCarry(next, prev, ['recall_ruling'])).toThrow(/cannot carry over/);
+    expect(() => addCarry(prev, prev, ['s2_span'])).toThrow(/same build_id/);
   });
 });

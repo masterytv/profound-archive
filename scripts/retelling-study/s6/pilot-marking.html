@@ -332,6 +332,7 @@ try{if(localStorage.getItem('marks8a.gloss')==='closed')$('#gloss').open=false}c
 $('#gloss').addEventListener('toggle',()=>{try{localStorage.setItem('marks8a.gloss',$('#gloss').open?'open':'closed')}catch(e){}});
 const say=(t,warn)=>{status.textContent=t;status.classList.toggle('warn',!!warn)};
 const lsk=k=>'marks8a.'+(S.DATA?S.DATA.build_id:'x')+'.'+k;
+const carried=x=>!!(x&&x.kind!=='_unlock'&&S.DATA&&(S.DATA.carry_from||[]).some(c=>c.build_id===x.build_id&&c.kinds.includes(x.kind))&&S.DATA.items.some(i=>i.ref===x.ref&&i.kind===x.kind));
 const unlocked=()=>!!S.unlocks[role.value];
 const allItems=()=>S.DATA?S.DATA.items.concat(S.AFTER?S.AFTER.items:[]):[];
 const mine=kind=>itemsFor(allItems(),role.value).filter(i=>i.kind===kind).sort((a,b)=>a.n-b.n);
@@ -598,6 +599,8 @@ async function doUnlock(){
 (async()=>{
  try{const r=await fetch('items.json');S.DATA=await r.json()}catch(e){$('#list').innerHTML='<p class="empty">The items could not be loaded.</p>';say('Load failed.',true);return}
  try{S.marks=JSON.parse(localStorage.getItem(lsk('marks'))||'{}');S.unlocks=JSON.parse(localStorage.getItem(lsk('unlocks'))||'{}')}catch(e){S.marks={};S.unlocks={}}
+ // marks made on an earlier build of this page whose items did not change (data.carry_from, checked when the page was built) count here too
+ try{for(const c of (S.DATA.carry_from||[])){const old=JSON.parse(localStorage.getItem('marks8a.'+c.build_id+'.marks')||'{}');for(const k in old){const x=old[k];if(carried(x)&&!(S.marks[k]&&S.marks[k].updated_at>=x.updated_at))S.marks[k]=x}}}catch(e){}
  if(unlocked()){try{await loadAfter()}catch(e){say('Could not load the next sections: '+(e&&e.message||e),true)}}
  render();say('Connecting to saved answers…');
  const timer=setTimeout(()=>say('Saved answers are slow to load; answers you give are kept in this browser.',true),10000);
@@ -606,8 +609,8 @@ async function doUnlock(){
   S.uid=user?await user.id():null;
   if(!S.db||!S.uid){clearTimeout(timer);S.db=null;say('Saving to the page is unavailable here; answers are kept in this browser.',true);return}
   const snap=await S.db.collection(S.DATA.collection).get();clearTimeout(timer);
-  for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||x.build_id!==S.DATA.build_id)continue;
-   if(x.kind==='_unlock')S.unlocks[x.marker_role]=x;else S.marks[markKey(x.marker_role,x.ref)]=x}
+  for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||(x.build_id!==S.DATA.build_id&&!carried(x)))continue;
+   if(x.kind==='_unlock')S.unlocks[x.marker_role]=x;else{const k=markKey(x.marker_role,x.ref),p=S.marks[k];if(!(p&&p.build_id===S.DATA.build_id&&x.build_id!==S.DATA.build_id&&p.updated_at>=x.updated_at))S.marks[k]=x}}
   if(unlocked()){try{await loadAfter()}catch(e){}}
   render();say('Saved answers loaded.');
  }catch(e){clearTimeout(timer);S.db=null;say('Could not reach saved answers; answers are kept in this browser.',true)}

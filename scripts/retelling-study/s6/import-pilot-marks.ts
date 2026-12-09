@@ -80,7 +80,8 @@ export interface KeyItem {
   /** s4_change_blind: which sides of the card hold a detail, in the model's A / B (the card offers only the answers that fit). */
   shown_sides?: ShownSides;
 }
-export interface Key { format: string; build_id: string; items: Record<string, KeyItem> }
+/** carry_from: marks of these kinds made on these earlier builds count on this one (the builder checked the items are byte-identical). */
+export interface Key { format: string; build_id: string; items: Record<string, KeyItem>; carry_from?: Array<{ build_id: string; kinds: string[] }> }
 
 export interface Mark {
   ref: string; kind: string; target_id: string; build_id: string; marker_role: MarkerRole; marker_uid: string; marker_name?: string;
@@ -100,11 +101,14 @@ export function parseKey(text: string, profile: MarkProfile = PILOT_PROFILE): Ke
   let k: Key;
   try { k = JSON.parse(text) as Key; } catch { throw new CliError('key.json is not valid JSON'); }
   if (k.format !== profile.keyFormat || typeof k.build_id !== 'string' || !k.items || typeof k.items !== 'object') throw new CliError(`key.json is not a ${profile.keyFormat} file`);
+  if (k.carry_from !== undefined && (!Array.isArray(k.carry_from) || k.carry_from.some((c) => !c || typeof c.build_id !== 'string' || c.build_id === k.build_id || !Array.isArray(c.kinds) || c.kinds.some((x) => typeof x !== 'string' || x === '_unlock' || profile.afterBlindKinds.includes(x))))) throw new CliError('key.json has an invalid carry_from');
   return k;
 }
 
 /** Parses the export. Throws one CliError listing every bad line. Later answers of one marker for one ref replace earlier ones. */
-export function parseExport(text: string, key: Key, profile: MarkProfile = PILOT_PROFILE): { marks: Mark[]; unlocks: Unlock[]; superseded: number; problems: string[] } {
+export function parseExport(text: string, key: Key, profile: MarkProfile = PILOT_PROFILE): { marks: Mark[]; unlocks: Unlock[]; superseded: number; problems: string[]; earlierBuild: number } {
+  const carry = key.carry_from ?? [];
+  let earlierBuild = 0;
   const problems: string[] = [];
   const all: Mark[] = [];
   const unlocks: Unlock[] = [];
@@ -117,7 +121,12 @@ export function parseExport(text: string, key: Key, profile: MarkProfile = PILOT
     const d = o.data;
     if (!d || typeof d !== 'object') { problems.push(`${where}: no data object`); return; }
     const badFor: string[] = [];
-    if (d.build_id !== key.build_id) badFor.push(`build_id (the mark was made on another build than key.json ${key.build_id})`);
+    if (d.build_id !== key.build_id) {
+      const entry = carry.find((c) => c.build_id === d.build_id);
+      // a mark of an earlier build this key names: it counts when its kind carries over, otherwise it is left out and counted (never an error)
+      if (entry && !(d.kind !== '_unlock' && typeof d.kind === 'string' && entry.kinds.includes(d.kind))) { earlierBuild++; return; }
+    }
+    if (d.build_id !== key.build_id && !carry.some((c) => c.build_id === d.build_id)) badFor.push(`build_id (the mark was made on another build than key.json ${key.build_id})`);
     if (d.marker_role !== 'owner' && d.marker_role !== 'second_checker') badFor.push('marker_role');
     if (typeof d.marker_uid !== 'string' || d.marker_uid.trim() === '') badFor.push('marker_uid');
     if (typeof o.id !== 'string') badFor.push('id');
@@ -154,7 +163,7 @@ export function parseExport(text: string, key: Key, profile: MarkProfile = PILOT
     if (!prev || m.updated_at >= prev.updated_at) latest.set(k, m);
   }
   const marks = [...latest.values()].sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : a.marker_uid < b.marker_uid ? -1 : 1));
-  return { marks, unlocks, superseded: all.length - marks.length, problems };
+  return { marks, unlocks, superseded: all.length - marks.length, problems, earlierBuild };
 }
 
 /** The A / B code the owner gave, in the stored labelling (OMITTED / NEW; later relative to earlier). */
@@ -208,6 +217,8 @@ export interface Plan {
   rows: MarkRow[];
   incomplete: Mark[];
   superseded: number;
+  /** records made on an earlier build named in key.carry_from whose kind does not carry over (left out) */
+  earlierBuild: number;
   codes: Map<string, string>;
   /** per marker code: why its review / recall marks break the blind order */
   violations: Array<{ marker: string; violation: Violation; refs: string[] }>;
@@ -219,7 +230,7 @@ export interface Plan {
  */
 export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRole; allowViolations?: boolean; profile?: MarkProfile } = {}): Plan {
   const profile = opts.profile ?? PILOT_PROFILE;
-  const { marks, unlocks, superseded, problems } = parseExport(text, key, profile);
+  const { marks, unlocks, superseded, problems, earlierBuild } = parseExport(text, key, profile);
   if (problems.length) throw new CliError(`cannot import:\n  ${problems.join('\n  ')}`);
   const codes = markerCodes(marks);
   const codeOf = (m: { marker_role: MarkerRole; marker_uid: string }) => codes.get(markerKey(m.marker_role, m.marker_uid))!;
@@ -283,7 +294,7 @@ export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRo
     });
   }
   assertClean(rows, marks);
-  return { rows, incomplete: incomplete.filter((m) => opts.markerRole === undefined || m.marker_role === opts.markerRole), superseded, codes, violations };
+  return { rows, incomplete: incomplete.filter((m) => opts.markerRole === undefined || m.marker_role === opts.markerRole), superseded, earlierBuild, codes, violations };
 }
 
 /** No row may hold a marker's platform user id or the name typed on the page. Throws without naming either. */
@@ -353,7 +364,7 @@ export async function runImport(argv: string[], deps: Deps, cli: ImportCli): Pro
     for (const r of rs) answers.set(r.answer, (answers.get(r.answer) ?? 0) + 1);
     log(`  ${kind}: ${rs.length} rows${rs.length ? ` (${[...answers].sort(([a], [b]) => (a < b ? -1 : 1)).map(([a, n]) => `${a} ${n}`).join(', ')})` : ''}`);
   }
-  log(`  markers: ${[...new Set(plan.rows.map((r) => r.marker_id))].sort().join(', ') || 'none'}; incomplete drafts skipped: ${plan.incomplete.length}${plan.superseded ? `; ${plan.superseded} earlier answer(s) replaced by a later one in the export` : ''}`);
+  log(`  markers: ${[...new Set(plan.rows.map((r) => r.marker_id))].sort().join(', ') || 'none'}; incomplete drafts skipped: ${plan.incomplete.length}${plan.superseded ? `; ${plan.superseded} earlier answer(s) replaced by a later one in the export` : ''}${plan.earlierBuild ? `; ${plan.earlierBuild} record(s) of an earlier build left out (kind does not carry over)` : ''}`);
   for (const v of plan.violations) log(`  BLIND ORDER: ${v.marker}: ${v.violation} (${v.refs.length} item(s)); rows tagged because --allow-blind-order-violations was given`);
 
   if (!write && !checkDb) { log('\nDry run: the database was not consulted and nothing was written. Use --check-db to look for conflicts, --write to insert.'); return; }

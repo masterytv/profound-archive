@@ -293,3 +293,35 @@ describe('writing', () => {
     expect(c.toInsert).toEqual([]);
   });
 });
+
+describe('marks carried over from an earlier build (key.carry_from)', () => {
+  const OLD = 'oldbuild00000001';
+  const carriedKey = (): Key => ({ ...key, carry_from: [{ build_id: OLD, kinds: ['s2_span'] }] });
+  it('a mark of a carried kind made on the earlier build imports like one made on this build, and keeps its own build_id in fields', () => {
+    const ref = refsOf('s2_span')[0];
+    const plan = planImport(text([line({ ref, build: OLD })]), carriedKey());
+    expect(plan.rows).toHaveLength(1);
+    expect(plan.rows[0].fields.build_id).toBe(OLD);
+    expect(plan.earlierBuild).toBe(0);
+  });
+  it('a mark of another kind and an unlock record of the earlier build are left out and counted, not refused', () => {
+    const plan = planImport(text([line({ ref: refsOf('s2_span')[0], build: OLD }), line({ ref: refsOf('s3_detail')[0], build: OLD }), unlock('owner', undefined, UID, OLD)]), carriedKey());
+    expect(plan.rows.map((r) => r.mark_kind)).toEqual(['s2_span']);
+    expect(plan.earlierBuild).toBe(2);
+  });
+  it('the later answer wins when the same item was marked on both builds', () => {
+    const ref = refsOf('s2_span')[0];
+    const plan = planImport(text([
+      line({ ref, build: OLD, at: '2026-12-10T10:00:00.000Z', fields: { speaker_right: 'yes', type_right: 'yes' } }),
+      line({ ref, at: '2026-12-11T10:00:00.000Z' }),
+    ]), carriedKey());
+    expect(plan.rows).toHaveLength(1);
+    expect(plan.rows[0].fields.build_id).toBe(key.build_id);
+  });
+  it('a build not named in carry_from still refuses; a key whose carry_from names an after-blind kind or itself is refused', () => {
+    expect(() => planImport(text([line({ ref: refsOf('s2_span')[0], build: 'unknownbuild0001' })]), carriedKey())).toThrow(/build_id/);
+    expect(() => parseKey(JSON.stringify({ ...key, carry_from: [{ build_id: OLD, kinds: ['recall_ruling'] }] }))).toThrow(/carry_from/);
+    expect(() => parseKey(JSON.stringify({ ...key, carry_from: [{ build_id: key.build_id, kinds: ['s2_span'] }] }))).toThrow(/carry_from/);
+    expect(parseKey(JSON.stringify(carriedKey())).carry_from).toEqual([{ build_id: OLD, kinds: ['s2_span'] }]);
+  });
+});

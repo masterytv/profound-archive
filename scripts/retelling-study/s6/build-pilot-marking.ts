@@ -64,6 +64,8 @@ const OPTIONS: Record<string, OptDef> = {
   'allow-new-sample': { type: 'boolean', help: 'write even when the sampled items differ from the earlier files (without it the build refuses: the sample is fixed once published)' },
   'no-transcripts': { type: 'boolean', help: 'do not write transcripts.json (the page then offers no full-transcript view)' },
   'dry-run': { type: 'boolean', help: 'read and sample, print the counts, write no file' },
+  'carry-marks-from': { type: 'string', help: 'folder holding an earlier build whose marks of --carry-kinds stay valid on this one (the page shows them and the import accepts them); refused unless every item of those kinds is byte-identical in items.json and key.json' },
+  'carry-kinds': { type: 'string', help: 'comma-separated kinds whose marks carry over from --carry-marks-from (e.g. s2_span); blind kinds only' },
 };
 
 // ---- rows as read -----------------------------------------------------------------------------------------------------------
@@ -459,6 +461,45 @@ export function compareSample(prev: SampleSignature | null, now: SampleSignature
   return { none: false, same, added, removed, changed, line: (dir) => `sample: ${same ? `IDENTICAL to the files in ${dir}: the same ${now.size} items, with the same numbers and second-checker flags` : `DIFFERENT from the files in ${dir}: ${added} new, ${removed} no longer sampled, ${changed} with another number or second-checker flag`}` };
 }
 
+// ---- marks that carry over from an earlier build --------------------------------------------------------------------------------
+
+/** Kinds whose marks may carry over: blind kinds only (an after-blind mark depends on the unlock of its own build). */
+export const CARRYABLE_KINDS: readonly string[] = ['s2_span', 's3_detail', 's4_change_blind'];
+export interface CarryEntry { build_id: string; kinds: string[] }
+
+/**
+ * Lets the marks of `kinds` made on an earlier build count on this one. Refused (throws) unless, for each kind, the earlier and the new build
+ * hold the same refs and every such item is byte-identical in items.json and in key.json: a carried mark then answers exactly the card it was
+ * made on. Adds `carry_from` to items.json and key.json (the earlier build's own carry_from entries are kept, narrowed to `kinds`). Pure.
+ */
+export function addCarry(r: Pick<BuildResult, 'items' | 'key'>, prev: { items: Record<string, unknown>; key: Record<string, unknown> }, kinds: readonly string[]): { carry: CarryEntry[]; n: number } {
+  if (kinds.length === 0) throw new CliError('--carry-kinds is empty');
+  for (const k of kinds) if (!CARRYABLE_KINDS.includes(k)) throw new CliError(`marks of ${k} cannot carry over (only ${CARRYABLE_KINDS.join(', ')})`);
+  const prevId = String(prev.items.build_id), prevKeyId = String(prev.key.build_id);
+  if (prevId !== prevKeyId) throw new CliError(`the earlier items.json (${prevId}) and key.json (${prevKeyId}) are from different builds`);
+  if (prevId === String(r.items.build_id)) throw new CliError('the earlier build has the same build_id as this one; nothing to carry');
+  type It = { ref: string; kind: string };
+  const byRef = (xs: unknown) => new Map(((xs ?? []) as It[]).map((i) => [i.ref, i]));
+  const pItems = byRef(prev.items.items), nItems = byRef(r.items.items);
+  const pKey = (prev.key.items ?? {}) as Record<string, { kind: string }>, nKey = (r.key.items ?? {}) as Record<string, { kind: string }>;
+  let n = 0;
+  for (const k of kinds) {
+    const pRefs = [...pItems.values()].filter((i) => i.kind === k).map((i) => i.ref).sort(compareStr);
+    const nRefs = [...nItems.values()].filter((i) => i.kind === k).map((i) => i.ref).sort(compareStr);
+    if (pRefs.length === 0) throw new CliError(`the earlier build has no ${k} items`);
+    if (canonicalJson(pRefs) !== canonicalJson(nRefs)) throw new CliError(`${k}: the earlier build samples other items than this one; its marks cannot carry over`);
+    const same = (a: unknown, b: unknown) => a !== undefined && b !== undefined && canonicalJson(a) === canonicalJson(b);
+    const diff = pRefs.filter((ref) => !same(pItems.get(ref), nItems.get(ref)) || !same(pKey[ref], nKey[ref]));
+    if (diff.length) throw new CliError(`${k}: ${diff.length} item(s) differ between the builds (in items.json or key.json); their marks cannot carry over`);
+    n += pRefs.length;
+  }
+  const earlier = ((prev.items.carry_from ?? []) as CarryEntry[]).map((c) => ({ build_id: c.build_id, kinds: c.kinds.filter((k) => kinds.includes(k)) })).filter((c) => c.kinds.length);
+  const carry: CarryEntry[] = [{ build_id: prevId, kinds: [...kinds] }, ...earlier];
+  r.items.carry_from = carry;
+  r.key.carry_from = carry;
+  return { carry, n };
+}
+
 export interface Deps { db?: Db; log?: (line: string) => void }
 
 export async function main(argv: string[], deps: Deps = {}): Promise<void> {
@@ -476,6 +517,15 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const prevDir = path.resolve(str(parsed.values.previous) ?? outDir);
   const cmp = compareSample(readSample(prevDir), sampleOf(r.items, r.itemsAfter));
   log(cmp.line(prevDir));
+  const carryDir = str(parsed.values['carry-marks-from']);
+  const carryKinds = (str(parsed.values['carry-kinds']) ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (carryDir !== undefined || carryKinds.length) {
+    if (carryDir === undefined || carryKinds.length === 0) throw new CliError('--carry-marks-from and --carry-kinds go together');
+    const d = path.resolve(carryDir);
+    const read = (f: string) => { const p = path.join(d, f); if (!existsSync(p)) throw new CliError(`${p} not found`); return JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>; };
+    const c = addCarry(r, { items: read('items.json'), key: read('key.json') }, carryKinds);
+    log(`carry-over: the marks of ${carryKinds.join(', ')} made on build ${c.carry[0].build_id} count on this build (${c.n} items, byte-identical in both builds)${c.carry.length > 1 ? `; also from ${c.carry.slice(1).map((x) => x.build_id).join(', ')}` : ''}`);
+  }
   if (dry) { log('dry run: no file written'); return; }
   if (!cmp.same && !cmp.none && parsed.values['allow-new-sample'] !== true) throw new CliError(`the sampled items differ from the earlier files in ${prevDir}; nothing was written. The sample is fixed once published: restore the earlier files or pass --allow-new-sample if a new sample is intended.`);
   mkdirSync(outDir, { recursive: true });
