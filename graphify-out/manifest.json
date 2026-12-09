@@ -6810,9 +6810,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/config.ts": {
-    "mtime": 1796831708.5549917,
-    "seen": 1796831848.1559193,
-    "ast_hash": "2e48c3945bf68c9f1115a5c6fd21fa6f",
+    "mtime": 1796845507.674741,
+    "seen": 1796845799.4614878,
+    "ast_hash": "6a3fc2cce9f0ee970013c7d096a3de08",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/csv.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796841952.4001918,
-    "seen": 1796841955.7693217,
-    "ast_hash": "79ee1f1cc998614ba9584b3bb4244ddb",
+    "mtime": 1796845791.6724868,
+    "seen": 1796845799.4837713,
+    "ast_hash": "835de431979aab93273f1eb367d9945a",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7242,9 +7242,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s3/stage.ts": {
-    "mtime": 1796831708.555384,
-    "seen": 1796831848.1567101,
-    "ast_hash": "1d5c7e33894b7c9d5ee4de1457392bf8",
+    "mtime": 1796845602.0547445,
+    "seen": 1796845799.4626231,
+    "ast_hash": "0e1b00c3c374287a8d8539a456ecdc21",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/align.ts": {
@@ -7743,6 +7743,42 @@
     "mtime": 1796841924.0575373,
     "seen": 1796841955.7697823,
     "ast_hash": "18fb6959f257a6aace86a2f601fc8662",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/prompts/split-v1.schema.json": {
+    "mtime": 1796845495.5307407,
+    "seen": 1796845799.4621892,
+    "ast_hash": "9c5de59f191bb813aafbb195c3df1d67",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/s3/split-logic.ts": {
+    "mtime": 1796845543.4267423,
+    "seen": 1796845799.462614,
+    "ast_hash": "3117d8b2990381b82a3b4d613c79ac86",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/s3/split-stage.ts": {
+    "mtime": 1796845587.370744,
+    "seen": 1796845799.4626174,
+    "ast_hash": "3ebf6564828cdfe459dbfee7fdc43a3c",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/s3/split.ts": {
+    "mtime": 1796845599.2986295,
+    "seen": 1796845799.46262,
+    "ast_hash": "00678f53bd3018a9b864d5c7a3354221",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/s3-split.test.ts": {
+    "mtime": 1796845717.3910604,
+    "seen": 1796845799.4640422,
+    "ast_hash": "bf1cca3d2e753600fcce31a0815b57d0",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/prompts/split-v1.md": {
+    "mtime": 1796845495.5307407,
+    "seen": 1796845799.4843187,
+    "ast_hash": "1a2b1cf3e46d512b432f01f9732f30d3",
     "semantic_hash": ""
   },
   "package-lock.json": {

@@ -424,6 +424,7 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
 }
 
 export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<S3StageDef> {
+  if (run.params.split_of) throw new Error(`run ${run.id} is a split run (second pass); use s3/split.ts`);
   assertPlanIntact(run);
   const prompt = promptOfRun(run, STAGE_SETTINGS.S3.promptName);
   const snapshotRunId = String(run.params.snapshot_run_id);

@@ -244,6 +244,22 @@ export const S3_OUTPUT_MODEL_ID = 's3-length-v1';
 export const S3_V2_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 2500, perUnit: 70, wordsPerUnit: 8 });
 export const S3_V2_OUTPUT_MODEL_ID = 's3-length-v2';
 
+/**
+ * S3 second pass, the split (owner decision 2026-12-09, after the model test; PROTOCOL §13). Pass 1 (extract-v2, whole telling) finds the
+ * details, their quotes and their origin; the split pass then gives each alignable pass-1 detail's quote, with about 60 words around it,
+ * to the same model in its own request (prompt split-v1, byte-identical to the model test's mt-extract-v1) and stores the details it
+ * lists as the detail rows S4 aligns. The run is stage 'S3' (rt_runs allows no other name) with its own pass tag, prompt and run id.
+ *
+ *   maxTokens: the max_tokens floor. The model test's 20 Haiku answers used 45 to 629 output tokens (reasoning included).
+ *   expectedOutputTokens: the modelled output per request (on the high side; the pilot's actuals should replace it).
+ *   seqBase: a split row's seq is parentSeq * seqBase + k (k = the line's place in the answer); a copied pass-1 detail keeps parentSeq * seqBase.
+ *   contextWords: the words shown around the marked words, as the marking page and the model test (s6/text-view.ts quoteContext).
+ */
+export const S3_SPLIT = Object.freeze({
+  tag: 's3x', promptName: 'split', promptVersion: 'v1', maxTokens: 4000, expectedOutputTokens: 1000, seqBase: 1000, contextWords: 60,
+  outputModelId: 's3-split-flat-v1',
+});
+
 /** The output model a NEW S3 plan is estimated with, by its prompt version: extract-v1 keeps OUTPUT_ASSUMPTION.S3 (id s3-length-v1), later versions use S3_V2_OUTPUT_MODEL. */
 export function s3OutputModelFor(promptVersion: string): { id: string; model: OutputModel } {
   return promptVersion === 'v1'
