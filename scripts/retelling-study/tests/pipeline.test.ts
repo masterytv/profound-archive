@@ -158,7 +158,7 @@ describe('S2 -> S3 -> S4', () => {
     expect((await fetchRun(f.db, p3.def.runId))!.status).toBe('completed');
 
     // ---- S4: pairs
-    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE , promptVersion: 'v1' });
     const plan4 = p4.params.plan as { pairs: Array<{ pair_id: string; person_code: string; kind: string; a: string; b: string }> };
     expect(plan4.pairs.map((p) => `${p.a}>${p.b}:${p.kind}`)).toEqual(['a1>a2:consecutive', 'c1>c2:consecutive', 'c2>c3:consecutive', 'c1>c3:first_last']);
     expect(plan4.pairs[0].pair_id).toBe('P0001:a1:a2');
@@ -315,7 +315,7 @@ describe('S2 -> S3 -> S4', () => {
     expect(errors.filter((e) => e === 'term_missing')).toHaveLength(5);
     expect(det.filter((r) => r.valid === true && r.row_kind === 'detail')).toHaveLength(10);
     expect(det.filter((r) => r.quote_verified === false).every((r) => r.valid === false && r.quote_norm_offset === null)).toBe(true);
-    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE , promptVersion: 'v1' });
     expect(await cycle(p4.def as never, p4.params)).toBe('completed');
     const al = f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId);
     // two alignable details per telling (the invented and the unknown-segment details never reach S4); per pair: A1/B1 has an unverified quote, A2/B9 an unknown id, B2 is left out
@@ -356,7 +356,7 @@ describe('S2 -> S3 -> S4', () => {
     };
     turn('c1', 'retry_allowance_exhausted');
     turn('c2', 'retry_refused_by_cap');
-    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE , promptVersion: 'v1' });
     const ex = (p4.params.exclusions as { excluded_video_ids: Record<string, string[]> }).excluded_video_ids;
     expect(ex.not_retried_allowance).toEqual(['c1']);
     expect(ex.not_retried_cap).toEqual(['c2']);
@@ -381,6 +381,84 @@ describe('S2 -> S3 -> S4', () => {
     const pairs = (p4.params.plan as { pairs: Array<{ pair_id: string; person_code: string }> }).pairs;
     const flow = await readSameEventFlow(f.db, runId, pairs);
     expect(flow.pairs).toMatchObject({ total: 1, not_retried_cap: 1, unverified: 0, yes: 0, no_answer: 0, aligned: 0 });
+  });
+
+  // align-v2 (owner decision 2026-12-09): experiencer-only transcripts, no per-detail quotes, incomplete answers retried
+  const v2Pair = (o: Record<string, unknown> = {}) => ({ a_id: 'A1', b_id: 'B1', story_part: 'the accident night', covered: true, change_code: 'CONSISTENT', similar_subtype: null, ...o });
+  const v2Answer = (alignments: unknown[]) => JSON.stringify({
+    same_event: 'yes', event_quote_a: 'The doctors said my heart stopped on the table', event_quote_b: 'I went through a tunnel toward a bright light', alignments,
+  });
+  const v2Full = v2Answer([v2Pair(), v2Pair({ a_id: 'A2', b_id: 'B2', story_part: 'heart stopped' }), v2Pair({ a_id: 'A3', b_id: 'B3', story_part: 'tunnel and light', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' })]);
+  const upToS3 = async (answers: { s4?: string }) => {
+    const w = build(answers);
+    const cap = 5;
+    const cycle = async (def: ReturnType<typeof makeS2Stage>, params: Record<string, unknown>) => {
+      const out = await estimateRun(w.ctx, def, { client: w.client.asClient(), dryRun: false, budgetUsd: cap });
+      await recordEstimate(w.ctx, { def, scope: 'pilot', snapshotRunId: SNAP, params, outcome: out, budgetUsd: cap, script: 't', gitSha: null });
+      await submitRun(w.ctx, def, (await fetchRun(w.f.db, def.runId))!, { budgetUsd: cap });
+      return (await collectRun(w.ctx, def, (await fetchRun(w.f.db, def.runId))!, { noWait: false })).status;
+    };
+    const prompt2 = loadStagePrompt('segment');
+    const def2 = makeS2Stage({ db: w.f.db, runId: 'rt-s2-pilot-20261207', model: MODEL, effort: STAGE_SETTINGS.S2.effort, maxTokens: 8000, prompt: prompt2, snapshotRunId: SNAP, snapshotRows: w.snap, plan: { people } });
+    expect(await cycle(def2, stageParams({ stage: 'S2', mode: 'pilot', prompt: prompt2, maxTokens: 8000, effort: def2.effort, snapshotRunId: SNAP, s1RunId: S1, plan: { people }, extra: { pilot_sample_sha256: PSHA } }))).toBe('completed');
+    const p3 = await planS3(w.ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    expect(await cycle(p3.def as never, p3.params)).toBe('completed');
+    return { ...w, cycle };
+  };
+
+  it('align-v2: the model sees only the experiencer\'s words; rows carry each detail\'s own quote, verified in the experiencer spans', async () => {
+    const w = await upToS3({ s4: v2Full });
+    const p4 = await planS4(w.ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    expect((p4.params.prompt as { name: string; version: string }).version).toBe('v2');
+    expect(await w.cycle(p4.def as never, p4.params)).toBe('completed');
+    const sent = w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.includes('_s4_'));
+    expect(sent).toHaveLength(4);
+    for (const q of sent) {
+      const user = String(q.params.messages[0].content);
+      expect(user).not.toContain('Tell us what happened to you that night please');      // the interviewer's words are not shown
+      expect(user).toContain('[another speaker]\n\nSo the accident happened on a rainy night');
+      expect(user).toContain('bright light and felt peace.');
+    }
+    const al = w.f.tables.rt_alignments.filter((r) => r.run_id === p4.def.runId);
+    const aligned = al.filter((r) => r.valid === true);
+    expect(aligned).toHaveLength(12);
+    const quoteOf = new Map(w.f.tables.rt_details.map((d) => [d.id, d.quote]));
+    expect(aligned.every((r) => r.quote_a === quoteOf.get(r.detail_id_a) && r.quote_b === quoteOf.get(r.detail_id_b) && r.quote_a_verified === true && r.quote_b_verified === true)).toBe(true);
+    expect(await p4.def.retryableAnswers!()).toEqual([]);
+    // a stored v2 run is rebuilt with align-v2 (as --resume does)
+    const s4Def = await s4FromRun(w.ctx, (await fetchRun(w.f.db, p4.def.runId))!);
+    expect(s4Def.prompt.version).toBe('v2');
+  });
+
+  it('align-v2: an answer that leaves out more than 20% of the details is retried; not retried, it keeps its rows and the pair stays in', async () => {
+    const w = await upToS3({ s4: v2Answer([v2Pair()]) });                       // 2 of 3 details per side left out
+    const p4 = await planS4(w.ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE });
+    const runId = p4.def.runId;
+    let status = await w.cycle(p4.def as never, p4.params);
+    for (let n = 0; status === 'collecting' && n < 4; n++) {                       // as --submit then --resume would, for the retries
+      await submitRun(w.ctx, p4.def, (await fetchRun(w.f.db, runId))!, { budgetUsd: 5 });
+      status = (await collectRun(w.ctx, p4.def, (await fetchRun(w.f.db, runId))!, { noWait: false })).status;
+    }
+    expect(status).toBe('completed');
+    const al = w.f.tables.rt_alignments.filter((r) => r.run_id === runId);
+    // the allowance (10% of 4, rounded up: 1) retried one pair; the others carry the suffixed marker, once each
+    expect(new Set(al.filter((r) => Number(r.attempt) > 1).map((r) => r.pair_id)).size).toBe(1);
+    const markers = al.filter((r) => r.error === 'retry_allowance_exhausted_incomplete');
+    expect(markers).toHaveLength(3);
+    expect(al.filter((r) => r.error === 'retry_allowance_exhausted')).toHaveLength(0);
+    expect(await p4.def.retryableAnswers!()).toEqual(expect.not.arrayContaining(markers.map((m) => ({ key: `${m.video_id_a}_${m.video_id_b}`, attempt: m.attempt }))));
+    // the partial answers stand: every pair is "yes" with its one valid alignment, none is excluded
+    const pairs = (p4.params.plan as { pairs: Array<{ pair_id: string; person_code: string }> }).pairs;
+    const flow = await readSameEventFlow(w.f.db, runId, pairs);
+    expect(flow.pairs).toMatchObject({ total: 4, yes: 4, not_retried_allowance: 0, aligned: 4 });
+    // an align-v1 run never retries an incomplete answer (unchanged behaviour of the runs before this change)
+    const v1 = JSON.parse(s4Answer) as { alignments: unknown[] };
+    const w1 = await upToS3({ s4: JSON.stringify({ ...v1, alignments: v1.alignments.slice(0, 1) }) });
+    const p41 = await planS4(w1.ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, promptVersion: 'v1' });
+    expect(await w1.cycle(p41.def as never, p41.params)).toBe('completed');
+    const al1 = w1.f.tables.rt_alignments.filter((r) => r.run_id === p41.def.runId);
+    expect(al1.filter((r) => r.error === 'detail_not_aligned')).toHaveLength(16);                   // 4 pairs x 4 left out
+    expect(al1.every((r) => r.attempt === 1 && !String(r.error).startsWith('retry_'))).toBe(true);
   });
 
   it('S3 refuses to plan from an S2 run that has not completed, or from a different mode', async () => {

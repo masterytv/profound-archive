@@ -5,7 +5,8 @@ import { prepareTranscript } from '../lib/quotes';
 import {
   SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, labelDetails, parseAlignment, shapeError, storedCode, storedError, storedSubtype, verifyQuoteInSpans, type AlignDetail,
 } from '../s4/logic';
-import { alignUserMessage } from '../s4/stage';
+import { alignUserMessage, incompleteAnswers } from '../s4/stage';
+import { OTHER_SPEAKER_LINE, experiencerText } from '../s4/logic';
 import { checkRow } from './rt-checks';
 
 const TA = 'I was driving home on the highway in the rain when the truck hit me and I saw a bright light above the road.';
@@ -293,5 +294,37 @@ describe('alignmentRows: rt_alignments constraints', () => {
     const good = alignmentRows(ctx, parse([al()]))[1];
     expect(checkRow('rt_alignments', { ...good, change_code: 'SIMILAR' }, tables)).toBe('rt_alignments_subtype');
     expect(checkRow('rt_alignments', { ...good, change_code: 'NOT_COVERED', detail_id_b: null }, tables)).toBe('rt_alignments_not_covered_flag');
+  });
+});
+
+describe('align-v2: experiencerText', () => {
+  const T = 'Host: Welcome to the show. I was driving home in the rain, when the truck hit me! Host: wow. Then I saw a light above the road.';
+  const nt = prepareTranscript(T);
+  const at = (q: string) => { const v = verifyQuoteInSpans(q, nt, [{ start: 0, endExcl: nt.normalized.length }]); return { start: v.offset!, endExcl: v.offset! + v.normalizedQuote.length }; };
+  it('keeps the original words of the spans, marks every gap, and joins spans that touch', () => {
+    const s1 = at('I was driving home in the rain when the truck hit me'), s2 = at('Then I saw a light above the road');
+    expect(experiencerText(T, [s2, s1])).toBe(`${OTHER_SPEAKER_LINE}\n\nI was driving home in the rain, when the truck hit me!\n\n${OTHER_SPEAKER_LINE}\n\nThen I saw a light above the road.`);
+    const half = at('I was driving home in the rain'), rest = at('when the truck hit me');
+    expect(experiencerText(T, [half, rest, s2])).toBe(`${OTHER_SPEAKER_LINE}\n\nI was driving home in the rain, when the truck hit me!\n\n${OTHER_SPEAKER_LINE}\n\nThen I saw a light above the road.`);
+  });
+  it('a quote copied from the shown text verifies in the spans; one across a gap does not', () => {
+    const spans = [at('I was driving home in the rain when the truck hit me'), at('Then I saw a light above the road')];
+    expect(verifyQuoteInSpans('driving home in the rain, when the truck', nt, spans).verified).toBe(true);
+    expect(verifyQuoteInSpans('the truck hit me! Host: wow. Then I saw', nt, spans).verified).toBe(false);
+  });
+  it('refuses a telling without experiencer words', () => {
+    expect(() => experiencerText(T, [])).toThrow(/no experiencer span/);
+  });
+});
+
+describe('align-v2: incompleteAnswers', () => {
+  const r = (attempt: number, error: string | null, a: number | null, b: number | null) => ({ video_id_a: 'x', video_id_b: 'y', attempt, error, detail_id_a: a, detail_id_b: b });
+  it('more than 20% of the listed details left out, with a yes verdict', () => {
+    const ok = [r(1, 'same_event_yes', null, null), r(1, null, 1, 2), r(1, null, 3, 4), r(1, 'detail_not_aligned', 5, null)];   // 1 of 5 = 20%: not incomplete
+    expect(incompleteAnswers(ok).size).toBe(0);
+    const bad = [...ok, r(1, 'detail_not_aligned', null, 6)];                                                                // 2 of 6
+    expect([...incompleteAnswers(bad).values()]).toEqual([{ key: 'x_y', attempt: 1 }]);
+    expect(incompleteAnswers(bad.map((x) => (x.error === 'same_event_yes' ? { ...x, error: 'same_event_no' } : x))).size).toBe(0);
+    expect([...incompleteAnswers([...bad, r(2, 'same_event_yes', null, null), r(2, null, 1, 2)]).keys()]).toEqual(['x_y|1']);  // per attempt
   });
 });

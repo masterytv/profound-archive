@@ -157,6 +157,23 @@ export const PROMPT_VERSION = 'v1';
  */
 export const S3_PROMPT_VERSION = 'v2';
 
+/**
+ * The prompt version NEW S4 runs (primary) are planned with (owner decision 2026-12-09, after the S4 pilot on the split S3 run
+ * rt-s4-pilot-20261209-x: 22 of 88 same-event verdicts quoted the host or narrator, and on the largest pairs the model left most details out).
+ * align-v2 shows the model only the experiencer's words (s4/logic.ts experiencerText; "[another speaker]" where anyone else spoke) and asks
+ * for no per-detail quotes (code takes each detail's own S3 quote). A recall check keeps its primary's prompt; stored runs are rebuilt with
+ * the version they recorded (align-v1 for every S4 run before this change).
+ */
+export const S4_PROMPT_VERSION = 'v2';
+
+/**
+ * align-v2 runs only: an answer with same_event yes that leaves out MORE than this share of the listed details (rows 'detail_not_aligned')
+ * is incomplete and asked again within the retry allowance. Not retried, it keeps its partial rows (the marker below does not exclude the pair).
+ */
+export const S4_INCOMPLETE_SHARE = 0.2;
+/** Suffix of the "not retried" marker of an incomplete answer ('retry_allowance_exhausted_incomplete', ...): final, but not an exclusion. */
+export const INCOMPLETE_MARKER_SUFFIX = '_incomplete';
+
 /** Default stage run ids per mode (must match ^[A-Za-z0-9_-]{1,32}$; embedded in batch custom_ids). */
 export const MODE_TAG = { pilot: 'pilot', full: 'full', long_run: 'long' } as const;
 export type StudyMode = keyof typeof MODE_TAG;

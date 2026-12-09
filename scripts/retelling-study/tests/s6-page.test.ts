@@ -330,7 +330,7 @@ describe('the s6 folder', () => {
   const files = readdirSync(S6);
   it('holds code and the page only: no data, key, transcript or json', () => {
     expect(files.filter((f) => !/\.(ts|html)$/.test(f))).toEqual([]);
-    expect(files.sort()).toEqual(['build-pilot-marking.ts', 'import-pilot-marks.ts', 'pilot-config.ts', 'pilot-marking.html', 'sampling.ts', 'score-pilot.ts', 'text-view.ts']);
+    expect(files.sort()).toEqual(['build-pilot-marking.ts', 'import-pilot-marks.ts', 'pilot-config.ts', 'pilot-marking.html', 's3-cards.ts', 'sampling.ts', 'score-pilot.ts', 'text-view.ts']);
   });
   it('never uses the words the study avoids, in the code, the page or the tests', () => {
     const banned = [['cred', 'ible'], ['embel', 'lished'], ['inconsistent', ' witness']].map((p) => new RegExp(p.join(''), 'i'));

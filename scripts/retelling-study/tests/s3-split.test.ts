@@ -260,7 +260,7 @@ describe('split run on the in-memory database', () => {
     expect(f.tables.rt_details.length).toBe(before);
 
     // ---- S4 reads the split run as its S3 run: 6 split details per telling are sent (the door line is invalid, the interviewer's not alignable)
-    const p4 = await planS4(ctx, { mode: 'pilot', s3RunId: SPLIT, env: ENV, pilotShaFile: SHAFILE });
+    const p4 = await planS4(ctx, { mode: 'pilot', s3RunId: SPLIT, env: ENV, pilotShaFile: SHAFILE , promptVersion: 'v1' });
     await run(p4.def, p4.params);
     const s4req = client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.includes('_s4_'));
     expect(s4req).toHaveLength(1);

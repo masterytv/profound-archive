@@ -427,7 +427,7 @@ describe('re-parse run (zero API spend)', () => {
     const rec = (await fetchRun(f.db, NEW))!;
     await reparseRun(ctx, await s3FromRun(ctx, rec), (await fetchRun(f.db, SRC))!, rec);
     const { planS4 } = await import('../s4/stage');
-    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-pilot-20261207-r', s3RunId: NEW });
+    const p4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-pilot-20261207-r', s3RunId: NEW , promptVersion: 'v1' });
     expect(p4.params).toMatchObject({ span_rule: 'tiled-v1', upstream_run_id: NEW, pilot_sample_sha256: PSHA });
     expect(p4.params.detail_segment_rule).toBeUndefined();
   });

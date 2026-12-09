@@ -1,7 +1,7 @@
 /**
  * S4 stage definition: plan (the pairs of tellings), request building, response storage (PROTOCOL sections 5 to 7).
  */
-import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, outputModelOfRun, recordedOutputModel, S4_LEGACY_OUTPUT_MODEL, S4_OUTPUT_MODEL_ID, spanRuleOfRun, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
+import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, S4_PROMPT_VERSION, S4_INCOMPLETE_SHARE, INCOMPLETE_MARKER_SUFFIX, outputModelOfRun, recordedOutputModel, S4_LEGACY_OUTPUT_MODEL, S4_OUTPUT_MODEL_ID, spanRuleOfRun, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
 import { groupByRun, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, failedForGoodReason, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, customIdFor, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -18,7 +18,7 @@ import type { StoredSegment } from '../s2/logic';
 import { isAlignable } from '../s3/logic';
 import { readSameEventFlow, sameEventFlowLines } from './flow';
 import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
-import { SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, labelDetails, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
+import { SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, experiencerText, labelDetails, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
 
 export interface PlannedPair {
   pair_id: string;
@@ -120,6 +120,25 @@ export function notRetriedReason(rows: ReadonlyArray<Pick<StoredDetail, 'attempt
 
 export const pairKey = (a: string, b: string) => `${a}_${b}`;
 
+/**
+ * align-v2: answers (pair and attempt) with a same_event_yes judgement that left out MORE than S4_INCOMPLETE_SHARE of the listed details.
+ * Listed = the distinct details named by the answer's rows (every listed detail has a row: aligned, invalid or 'detail_not_aligned').
+ */
+export function incompleteAnswers(rows: ReadonlyArray<{ video_id_a: string; video_id_b: string; attempt: number; error: string | null; detail_id_a: number | null; detail_id_b: number | null }>): Map<string, { key: string; attempt: number }> {
+  const by = new Map<string, { key: string; attempt: number; yes: boolean; listed: Set<string>; missing: number }>();
+  for (const r of rows) {
+    const k = `${pairKey(r.video_id_a, r.video_id_b)}|${r.attempt}`;
+    const g = by.get(k) ?? by.set(k, { key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt, yes: false, listed: new Set(), missing: 0 }).get(k)!;
+    if (r.error === 'same_event_yes') g.yes = true;
+    if (r.detail_id_a !== null) g.listed.add(`a${r.detail_id_a}`);
+    if (r.detail_id_b !== null) g.listed.add(`b${r.detail_id_b}`);
+    if (r.error === 'detail_not_aligned') g.missing++;
+  }
+  const out = new Map<string, { key: string; attempt: number }>();
+  for (const [k, g] of by) if (g.yes && g.listed.size > 0 && g.missing / g.listed.size > S4_INCOMPLETE_SHARE) out.set(k, { key: g.key, attempt: g.attempt });
+  return out;
+}
+
 export interface S4StageInput {
   db: Db;
   runId: string;
@@ -166,6 +185,8 @@ export function makeS4Stage(i: S4StageInput): StageDef {
   const a = i.outputModel ?? OUTPUT_ASSUMPTION.S4;
   const role: CheckRole = i.checkRole ?? 'primary';
   const orderSeed = i.orderSeed ?? ALIGN_ORDER_SEED;
+  /** align-v2 and later: experiencer-only transcripts, and incomplete answers are retried (S4_INCOMPLETE_SHARE). */
+  const experiencerOnly = i.prompt.version !== 'v1';
 
   /** Texts and labelled detail lists of the videos in `vids` (verified transcripts; details and events from S3 / S2). */
   async function load(vids: readonly string[]) {
@@ -190,7 +211,7 @@ export function makeS4Stage(i: S4StageInput): StageDef {
     async *build(overrides?: ReadonlyMap<string, Overrides>): AsyncGenerator<BuiltRequest> {
       for (const page of chunk(keys, 10)) {
         const vids = page.flatMap((k) => [pairs.get(k)!.a, pairs.get(k)!.b]);
-        const { texts, details, eventOf } = await load(vids);
+        const { texts, details, eventOf, spans } = await load(vids);
         for (const key of page) {
           const p = pairs.get(key)!;
           const ta = texts.get(p.a), tb = texts.get(p.b);
@@ -202,8 +223,11 @@ export function makeS4Stage(i: S4StageInput): StageDef {
           const listB = labelDetails('B', alignableOf(details.get(mvb) ?? [], eventOf));
           if (listA.length + listB.length === 0) throw new Error(`pair ${key} has no alignable details`);
           const units = Math.ceil(0.75 * (listA.length + listB.length));
+          // align-v2: the model sees only the experiencer's words (PROTOCOL 13, 2026-12-09); align-v1 runs are rebuilt as they were sent
+          const shown = (v: string, t: string) => (experiencerOnly ? experiencerText(t, spans.get(v) ?? []) : t);
+          const sa = shown(mva, swapped ? tb : ta), sb = shown(mvb, swapped ? ta : tb);
           yield makeRequest({
-            def, key, person_code: p.person_code, user: alignUserMessage(swapped ? tb : ta, swapped ? ta : tb, listA, listB), words: wordCount(ta) + wordCount(tb),
+            def, key, person_code: p.person_code, user: alignUserMessage(sa, sb, listA, listB), words: wordCount(sa) + wordCount(sb),
             expectedOutputTokens: Math.ceil(a.thinking + units * a.perUnit), overrides,
           });
         }
@@ -253,26 +277,39 @@ export function makeS4Stage(i: S4StageInput): StageDef {
     },
     rowCountsByRaw: () => rowCountsByRaw(i.db, 'rt_alignments', i.runId),
     async retryableAnswers() {
-      // unverified-evidence answers, minus those already marked "not retried" (allowance used / refused by the cap): those are final
-      const rows = await selectAllKeyset<{ id: number; video_id_a: string; video_id_b: string; attempt: number; error: string }>(
-        i.db, 'rt_alignments', 'id, video_id_a, video_id_b, attempt, error', 'id',
-        (q) => q.eq('run_id', i.runId).in('error', [SAME_EVENT_UNVERIFIED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP]),
+      // unverified-evidence answers, and (align-v2) incomplete ones, minus those already marked "not retried" (allowance used / refused by
+      // the cap; an incomplete answer's marker carries INCOMPLETE_MARKER_SUFFIX): those are final
+      const markers = [RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP];
+      const rows = await selectAllKeyset<{ id: number; video_id_a: string; video_id_b: string; attempt: number; error: string | null; detail_id_a: number | null; detail_id_b: number | null }>(
+        i.db, 'rt_alignments', 'id, video_id_a, video_id_b, attempt, error, detail_id_a, detail_id_b', 'id',
+        (q) => experiencerOnly ? q.eq('run_id', i.runId) : q.eq('run_id', i.runId).in('error', [SAME_EVENT_UNVERIFIED, ...markers]),
       );
       const id = (r: { video_id_a: string; video_id_b: string; attempt: number }) => `${pairKey(r.video_id_a, r.video_id_b)}|${r.attempt}`;
-      const final = new Set(rows.filter((r) => r.error !== SAME_EVENT_UNVERIFIED).map(id));
-      return rows.filter((r) => r.error === SAME_EVENT_UNVERIFIED && !final.has(id(r))).map((r) => ({ key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt }));
+      const isMarker = (e: string | null) => e !== null && markers.some((m) => e === m || e === m + INCOMPLETE_MARKER_SUFFIX);
+      const final = new Set(rows.filter((r) => isMarker(r.error)).map(id));
+      const want = new Map<string, { key: string; attempt: number }>();
+      for (const r of rows) if (r.error === SAME_EVENT_UNVERIFIED) want.set(id(r), { key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt });
+      if (experiencerOnly) {
+        for (const [k, a] of incompleteAnswers(rows)) want.set(k, a);
+      }
+      return [...want].filter(([k]) => !final.has(k)).map(([, a]) => a);
     },
     async markNotRetried(input) {
       const p = pairs.get(input.key);
       if (!p) throw new Error(`unknown pair ${input.key}`);
-      const { count, error } = await i.db.from('rt_alignments').select('id', { count: 'exact', head: true }).eq('run_id', i.runId).eq('raw_response_id', input.rawId).eq('error', input.reason);
+      // an incomplete answer (it has a same_event_yes judgement; an unverified one has none) keeps its partial rows: its marker is suffixed,
+      // so the flow (s4/flow.ts judgementOf) does not read it as an exclusion
+      const { count: yes, error: e1 } = await i.db.from('rt_alignments').select('id', { count: 'exact', head: true }).eq('run_id', i.runId).eq('raw_response_id', input.rawId).eq('error', 'same_event_yes');
+      if (e1) throw new Error(`read rt_alignments failed: ${e1.message}`);
+      const reason = (yes ?? 0) > 0 ? input.reason + INCOMPLETE_MARKER_SUFFIX : input.reason;
+      const { count, error } = await i.db.from('rt_alignments').select('id', { count: 'exact', head: true }).eq('run_id', i.runId).eq('raw_response_id', input.rawId).eq('error', reason);
       if (error) throw new Error(`read rt_alignments failed: ${error.message}`);
       if ((count ?? 0) > 0) return;
       const c = {
         run_id: i.runId, snapshot_run_id: i.snapshotRunId, pair_id: p.pair_id, person_code: p.person_code, pair_kind: p.kind,
         video_id_a: p.a, video_id_b: p.b, attempt: input.attempt, raw_response_id: input.rawId, model: i.model, model_version: input.modelVersion, prompt_hash: i.prompt.sha256,
       };
-      await rtInsert(i.db, 'rt_alignments', alignmentRows(c, { kind: 'failed', error: input.reason }, role), { validateRefs: false, chunkSize: 100_000 });
+      await rtInsert(i.db, 'rt_alignments', alignmentRows(c, { kind: 'failed', error: reason }, role), { validateRefs: false, chunkSize: 100_000 });
     },
     ...(i.finalize ? { finalize: i.finalize } : {}),
   };
@@ -292,6 +329,8 @@ export interface PlanS4Options {
   spanRule?: SpanRule;
   /** Committed pilot record; when given (the CLI always gives it) the S3 run must descend from exactly that sample. */
   pilotShaFile?: string;
+  /** Prompt version of a NEW primary run; default S4_PROMPT_VERSION. Not a CLI option: tests use it to keep checking align-v1 runs. */
+  promptVersion?: string;
   env: Env;
 }
 
@@ -340,7 +379,7 @@ export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planne
       pairs.push({ pair_id: pairId(p.person_code, pr), person_code: p.person_code, a: pr.a, b: pr.b, kind: pr.kind });
     }
   }
-  const prompt = loadStagePrompt(STAGE_SETTINGS.S4.promptName);
+  const prompt = loadStagePrompt(STAGE_SETTINGS.S4.promptName, o.promptVersion ?? S4_PROMPT_VERSION);
   const model = modelFor('S4', o.env);
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S4.maxTokens;
   const effort = STAGE_SETTINGS.S4.effort;

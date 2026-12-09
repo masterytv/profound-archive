@@ -14,7 +14,8 @@
  * not changed. A row with such an error is a JUDGEMENT, not a failure; see s4/flow.ts.
  *
  * Code then:
- *   - validates the whole answer against prompts/align-v1.schema.json (a bad answer becomes ONE invalid row);
+ *   - validates the whole answer against the run's prompt schema (align-v1 or align-v2; a bad answer becomes ONE invalid row);
+ *   - align-v2 answers give no per-detail quotes: each row carries the detail's own S3 quote, verified the same way;
  *   - maps the ids the model used (A1, B3, ...) back to rt_details ids; unknown ids are errors;
  *   - checks the shape rules of rt_alignments (CONSISTENT / SIMILAR / CONTRADICTORY need both details, OMITTED only
  *     the earlier telling's, NEW only the later's, NOT_COVERED exactly one and covered = false, subtype exactly when SIMILAR, ...);
@@ -26,6 +27,40 @@
 import { seedRank } from '../lib/hash';
 import { validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import { verifyQuote, verifyQuoteInRange, type NormalizedTranscript, type QuoteVerification } from '../lib/quotes';
+import { buildView, spanText } from '../s6/text-view';
+
+/** Stands where anyone but the experiencer spoke, in the transcripts align-v2 shows (prompts/align-v2.md). */
+export const OTHER_SPEAKER_LINE = '[another speaker]';
+
+/**
+ * align-v2: the transcript as the model sees it, the experiencer's own words only. Each experiencer span (normalised offsets, as
+ * experiencerSpans gives them) becomes its original words; spans that touch are joined, and a line OTHER_SPEAKER_LINE stands for every gap
+ * (before the first span, between spans, after the last) where other words were left out. Every quote the model can copy from this text
+ * lies inside one span, so it verifies with verifyQuoteInSpans exactly as before; a quote across a gap does not.
+ */
+export function experiencerText(text: string, spans: ReadonlyArray<Span>): string {
+  const v = buildView(text);
+  const sorted = [...spans].filter((x) => x.endExcl > x.start).sort((x, y) => x.start - y.start);
+  const merged: Span[] = [];
+  for (const x of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && x.start <= last.endExcl + 1) last.endExcl = Math.max(last.endExcl, x.endExcl);
+    else merged.push({ ...x });
+  }
+  if (merged.length === 0) throw new Error('experiencerText: no experiencer span');
+  const parts: string[] = [];
+  let tokAt = 0;
+  for (const x of merged) {
+    const t = spanText(v, x.start, x.endExcl, { maxWords: Number.POSITIVE_INFINITY, contextWords: 0 });
+    if (t.tokCount === 0) continue;
+    if (t.tokFrom > tokAt) parts.push(OTHER_SPEAKER_LINE);
+    parts.push(t.head);
+    tokAt = t.tokFrom + t.tokCount;
+  }
+  if (parts.length === 0) throw new Error('experiencerText: the experiencer spans hold no words');
+  if (tokAt < v.tokens.length) parts.push(OTHER_SPEAKER_LINE);
+  return parts.join('\n\n');
+}
 
 /** Stored codes (rt_alignments.change_code). */
 export const CHANGE_CODES = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'OMITTED', 'NEW', 'OTHER', 'NOT_COVERED'] as const;
@@ -224,7 +259,8 @@ export function parseAlignment(
     const row = blank();
     const errs = validateSchema(itemSchema, raw);
     if (errs.length) { rows.push(toStored({ ...row, error: `schema: ${errs[0]}` }, swapped)); continue; }
-    const r = raw as { a_id: string | null; b_id: string | null; story_part: string; covered: boolean; change_code: ModelCode; similar_subtype: SimilarSubtype | null; quote_a: string | null; quote_b: string | null };
+    // align-v1 answers carry quote_a / quote_b (required by its schema); align-v2 answers carry none: each detail's own S3 quote is used
+    const r = raw as { a_id: string | null; b_id: string | null; story_part: string; covered: boolean; change_code: ModelCode; similar_subtype: SimilarSubtype | null; quote_a?: string | null; quote_b?: string | null };
     const da = r.a_id === null ? null : mapA.get(r.a_id) ?? null;
     const db = r.b_id === null ? null : mapB.get(r.b_id) ?? null;
     row.detail_id_a = da?.id ?? null;
@@ -245,14 +281,14 @@ export function parseAlignment(
     if (error === null && (r.similar_subtype !== null) !== (r.change_code === 'SIMILAR')) error = 'subtype_mismatch';
     // quotes, each against the transcript of its own telling and only where the experiencer speaks
     if (da) {
-      row.quote_a = r.quote_a;
-      const v = verifyQuoteInSpans(r.quote_a, ntA, spansA);
+      row.quote_a = r.quote_a === undefined ? da.quote : r.quote_a;
+      const v = verifyQuoteInSpans(row.quote_a, ntA, spansA);
       row.quote_a_verified = v.verified; row.quote_a_norm_offset = v.verified ? v.offset : null;
       if (error === null && !v.verified) error = `quote_a_${v.reason}`;
     }
     if (db) {
-      row.quote_b = r.quote_b;
-      const v = verifyQuoteInSpans(r.quote_b, ntB, spansB);
+      row.quote_b = r.quote_b === undefined ? db.quote : r.quote_b;
+      const v = verifyQuoteInSpans(row.quote_b, ntB, spansB);
       row.quote_b_verified = v.verified; row.quote_b_norm_offset = v.verified ? v.offset : null;
       if (error === null && !v.verified) error = `quote_b_${v.reason}`;
     }
