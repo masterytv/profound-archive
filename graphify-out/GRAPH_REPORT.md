@@ -1,7 +1,7 @@
 # Graph Report - profound-archive  (2026-12-09)
 
 ## Corpus Check
-- 1282 files · ~1,610,394 words
+- 1282 files · ~1,610,884 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 9, .csv 2, .nix 1)
 
@@ -11,7 +11,7 @@
 - Token cost: 2,268,391 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `28315da0`
+- Built from commit: `6baf2c6f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -452,12 +452,12 @@
   directives/ARCHITECTURE-SHARE-YOUR-EXPERIENCE.md → src/lib/auth/cron-auth.ts
 - `Read-only corpus access (RPC POST and GET selects only)` --semantically_similar_to--> `Sensitivity and accuracy checklist`  [INFERRED] [semantically similar]
   scripts/corpus-atlas/README.md → research/video-scripts/who-meets-you-script.md
-- `How it works` --references--> `useSiteId()`  [INFERRED]
-  docs/UFO_SITE.md → src/components/site/use-site.ts
 - `How it works` --references--> `publicUrl()`  [INFERRED]
   docs/UFO_SITE.md → src/lib/site/sites.ts
 - `Known follow-ups` --references--> `cleanUapLinks()`  [INFERRED]
   docs/UFO_SITE.md → src/lib/site/sites.ts
+- `How it works` --references--> `useSiteId()`  [INFERRED]
+  docs/UFO_SITE.md → src/components/site/use-site.ts
 
 ## Import Cycles
 - None detected.
@@ -2351,13 +2351,13 @@ Nodes (5): abort(), [(_AssistantStream_events = /* @__PURE__ */ new WeakMap(), _
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `@supabase/supabase-js` connect `@supabase/supabase-js` to `react`, `isAdminUser`, `UAP Entity Detail Pages`, `app/page.tsx`, `experiencer/route.tsx`, `intake-uap.ts`, `blog-generate-panel.tsx`, `[handle]/page.tsx`, `UAP Knowledge-Base Directories`, `build-case.ts`, `weekly-draft/route.ts`, `share/config.ts`, `hasValidCronSecret`, `uap-knowledge-batch.ts`, `book-tally/lib/supabase.ts`, `blog-story.ts`, `subtitles-brightdata.ts`, `blog-article.ts`, `pipeline/presentation-stats.ts`, `entity-sync.ts`, `manage-subs/route.ts`, `lib/config.ts`, `job3-codebook.test.ts`, `uap-blog-article.ts`, `stats.ts`, `cron/route.ts`, `uap-program-intel.ts`, `checkRateLimit`, `nde-batch-analysis.ts`, `checkRateLimit`, `dependencies`, `dotenv`, `uap-reanalyze-batch.mjs`, `DashboardView.tsx`, `cross-domain-data.ts`, `compute-channel-scores.ts`, `components.tsx`, `extract-names.ts`, `admin/uap/blog/page.tsx`, `rapid-process.ts`, `rebuild-viz-caches.ts`, `uap-phenomenology.ts`, `ChannelUniverseMap.tsx`, `unified-site-header.tsx`, `normalize-entities.ts`, `generate-penny-audio.ts`, `uap-generate-facts.mjs`, `blog-research.ts`, `greyson.ts`, `sites.ts`, `shortmaker-uap.test.ts`, `experiencer-profile.ts`, `cross-domain/page.tsx`, `resend.ts`, `app/questions/[slug]/page.tsx`, `ces/page.tsx`, `uap/blog/[slug]/page.tsx`, `quiz-lead/route.ts`, `logQuota`, `uap-contactee-dedup.ts`, `uap-build-canonical-persons.mjs`, `package.json`, `archetypes.ts`, `ces-feedback/route.ts`, `chat-compassionate/route.ts`, `serializeJsonLd`, `next`, `uap-batch-knowledge.ts`, `blog-image.ts`, `operations/route.ts`, `00-dump-corpus.mjs`, `sanitizeMarkdownLinks`, `[slug]/route.ts`, `rate-limit.ts`, `people/[slug]/page.tsx`, `app/uap/channels/page.tsx`, `timeline/page.tsx`, `uap-seed-events.ts`, `wrapAiClient`, `uap/experiencer/[slug]/page.tsx`, `uap/video/[id]/page.tsx`, `enrich-channels.ts`, `uap-test-pipeline.ts`, `seed-questions-bulk.ts`, `wrapAiClient`, `admin/uap/page.tsx`, `pipeline.test.ts`?**
-  _High betweenness centrality (0.209) - this node is a cross-community bridge._
+  _High betweenness centrality (0.192) - this node is a cross-community bridge._
 - **What connects `RFC-6749`, `RFC-4180`, `RFC-4180` to the rest of the system?**
   _335 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Bundled Phenomenology Batch Script` be split into smaller, more focused modules?**
   _Cohesion score 0.009574597018543208 - nodes in this community are weakly interconnected._
-- **Why does `vitest` connect `logic.ts` to `pipeline.test.ts`, `react`, `s8b-page.test.ts`, `flags.ts`, `isAdminUser`, `claudeChat`, `contacts.ts`, `batch.ts`, `serializeJsonLd`, `next`, `experiencer/route.tsx`, `devDependencies`, `greyson.ts`, `sites.ts`, `export-review.ts`, `weekly-draft/route.ts`, `shortmaker-research.test.ts`, `lib/config.ts`, `hasValidCronSecret`, `execute.ts`, `pilot-report.ts`, `shortmaker-uap.test.ts`, `s4/logic.ts`, `detail-rule.test.ts`, `book-tally/lib/supabase.ts`, `engine.ts`, `s4/stage.ts`, `import-pilot-marks.ts`, `audit-config.ts`, `resend.ts`, `[slug]/route.ts`, `rate-limit.ts`, `subtitles-brightdata.ts`, `sanitizeMarkdownLinks`, `app/questions/[slug]/page.tsx`, `confirmatory.ts`, `wrapAiClient`, `validate-stance.ts`, `manage-subs/route.ts`, `lib/config.ts`, `job3-codebook.test.ts`, `job3/gold-sheet.ts`, `s7-review.test.ts`, `uap/blog/[slug]/page.tsx`, `score-pilot.ts`, `isShareEnabled`, `job2-pipeline.test.ts`, `uap-program-intel.ts`, `plan.ts`, `nde-batch-analysis.ts`, `stories.ts`, `s7/model.ts`, `job2-stats.test.ts`, `package.json`, `cost.ts`, `build-audit.ts`, `ces-feedback/route.ts`, `personmap.ts`, `import-dup-marks.ts`, `extract-names.ts`, `components.tsx`, `chat-compassionate/route.ts`, `app/layout.tsx`?**
-  _High betweenness centrality (0.108) - this node is a cross-community bridge._
+- **Why does `next` connect `next` to `cn`, `react`, `isAdminUser`, `app/video/[id]/page.tsx`, `UAP Entity Detail Pages`, `contacts.ts`, `app/questions/page.tsx`, `app/page.tsx`, `experiencer/route.tsx`, `[channelId]/page.tsx`, `intake-uap.ts`, `blog-generate-panel.tsx`, `UAP Video Explorer`, `[handle]/page.tsx`, `UAP Knowledge-Base Directories`, `weekly-draft/route.ts`, `share/config.ts`, `hasValidCronSecret`, `jobs.ts`, `blog-article.ts`, `pipeline/presentation-stats.ts`, `manage-subs/route.ts`, `stats.ts`, `cron/route.ts`, `isShareEnabled`, `user-row.tsx`, `nde-batch-analysis.ts`, `stories.ts`, `app/channels/page.tsx`, `checkRateLimit`, `dependencies`, `DashboardView.tsx`, `app/share/actions.ts`, `compute-channel-scores.ts`, `components.tsx`, `admin/uap/blog/page.tsx`, `hynek-space-graph.tsx`, `rebuild-viz-caches.ts`, `ChannelUniverseMap.tsx`, `unified-site-header.tsx`, `normalize-entities.ts`, `greyson.ts`, `sites.ts`, `shortmaker-research.test.ts`, `afterlife-map.tsx`, `experience/[slug]/page.tsx`, `publicUrl`, `shortmaker-uap.test.ts`, `experiencer-profile.ts`, `cross-domain/page.tsx`, `resend.ts`, `app/questions/[slug]/page.tsx`, `app/video-explore/page.tsx`, `ces/page.tsx`, `uap/blog/[slug]/page.tsx`, `EmailCrmClient.tsx`, `quiz-lead/route.ts`, `experience/types.ts`, `logQuota`, `admin/share/actions.ts`, `unsubscribe/page.tsx`, `package.json`, `archetypes.ts`, `ces-feedback/route.ts`, `my-experiences/[id]/page.tsx`, `chat-compassionate/route.ts`, `app/layout.tsx`, `admin/analytics/route.ts`, `uap-timeline-graph.tsx`, `ces-feedback-widget.tsx`, `serializeJsonLd`, `[category]/page.tsx`, `ChatbotEditor`, `operations/route.ts`, `[slug]/route.ts`, `rate-limit.ts`, `people/[slug]/page.tsx`, `app/uap/channels/page.tsx`, `timeline/page.tsx`, `wrapAiClient`, `uap/experiencer/[slug]/page.tsx`, `uap/video/[id]/page.tsx`, `uap-phenomenology-graph.tsx`, `logo-preview/page.tsx`, `TriadScoresPanel.tsx`, `globe-graph.tsx`, `ChannelScorecard.tsx`, `admin/scanner/page.tsx`, `nde-element-graph.tsx`, `uap-intelligence-graph.tsx`, `AllTypesClient.tsx`, `UapDailyFactCard.tsx`, `countries/route.ts`, `wrapAiClient`, `admin/uap/page.tsx`, `@supabase/supabase-js`, `admin/uap/questions/page.tsx`?**
+  _High betweenness centrality (0.138) - this node is a cross-community bridge._
 - **Should `cn` be split into smaller, more focused modules?**
   _Cohesion score 0.025235849056603775 - nodes in this community are weakly interconnected._
 

@@ -30,14 +30,14 @@ Each of the following is a separate detail, with its own quote (the quotes may o
 - a description of a thing: size, colour, brightness, sound, or how something felt or looked;
 - a time: "yesterday", "last spring", "at night";
 - a reason: "because...", "so that...";
-- a place added on top of the event: a place that only says where it happened is a separate detail; a place that is the destination or the object of the action ("was taken to the hospital") belongs to the event;
+- a place added on top of the event: a place that only says where it happened is a separate detail; a place that is the destination or the object of the action ("was driven to the garage") belongs to the event;
 - how far, how long or how much (the extent);
 - a feeling or thought about it;
 - a second event or an outcome: "and then...", "starting with...", "and could not...";
 - each item of a list;
 - a comparison ("it was like..."), taken as a description of the thing compared.
 
-A word that says what a thing was like (its size, colour, brightness or sound: "a huge light", "a big white room") is a description and is a separate detail. A word that only adds weight or vagueness and says nothing you could check about the thing ("very", "really", "so", "big" in "big issues", "soon" in "go back soon") is emphasis: it is not a detail and is not split off. A vague time word that gives no point in time ("soon", "then", "now") is emphasis, not a time.
+A word that says what a thing was like (its size, colour, brightness or sound: "a huge tent", "a big yellow van") is a description and is a separate detail. A word that only adds weight or vagueness and says nothing you could check about the thing ("very", "really", "so", "big" in "big issues", "soon" in "come soon") is emphasis: it is not a detail and is not split off. A vague time word that gives no point in time ("soon", "then", "now") is emphasis, not a time.
 
 Quick test: take the extra part away. If a complete event is still left, the extra part is a separate detail. If nothing complete is left, it belongs to the event.
 

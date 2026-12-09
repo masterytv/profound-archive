@@ -59,7 +59,7 @@ const longestShared = (a: string, b: string, plain?: ReadonlySet<string>): numbe
   return best;
 };
 /** Words an example may share with the pilot lines: the rule's own vocabulary and a few everyday words. Anything else shared is a copied topic. */
-const SHARED_OK = new Set(['told', 'because', 'then', 'like', 'big', 'soon', 'really', 'starting', 'last', 'felt', 'the', 'a', 'an', 'and', 'to', 'of', 'in', 'was', 'were', 'that', 'she', 'he', 'it', 'her', 'his', 'for', 'at', 'on', 'did', 'not', 'up', 'one', 'by', 'had', 'with', 'i', 'we', 'my', 'our', 'us', 'as', 'is', 'are', 'be', 'about', 'off', 'out', 'from', 'but', 'so', 'who', 'what']);
+const SHARED_OK = new Set(['could', 'very', 'now', 'him', 'them', 'they', 'told', 'because', 'then', 'like', 'big', 'soon', 'really', 'starting', 'last', 'felt', 'the', 'a', 'an', 'and', 'to', 'of', 'in', 'was', 'were', 'that', 'she', 'he', 'it', 'her', 'his', 'for', 'at', 'on', 'did', 'not', 'up', 'one', 'by', 'had', 'with', 'i', 'we', 'my', 'our', 'us', 'as', 'is', 'are', 'be', 'about', 'off', 'out', 'from', 'but', 'so', 'who', 'what']);
 
 describe('extract-v2: selection and registration', () => {
   it('new S3 runs use v2; everything else (S2, S4, the default for a run that recorded no version) stays v1', () => {
@@ -116,11 +116,11 @@ describe('extract-v2: what the prompt says', () => {
   ])('lists %s as a separate detail', (_name, re) => expect(flat).toMatch(re));
   it('says features have their own quote (quotes may overlap), emphasis words are not split off, and gives the quick test', () => {
     expect(flat).toMatch(/each of the following is a separate detail, with its own quote \(the quotes may overlap/i);
-    expect(flat).toContain('A word that says what a thing was like (its size, colour, brightness or sound: "a huge light", "a big white room") is a description and is a separate detail.');
-    expect(flat).toContain('A word that only adds weight or vagueness and says nothing you could check about the thing ("very", "really", "so", "big" in "big issues", "soon" in "go back soon") is emphasis: it is not a detail and is not split off.');
+    expect(flat).toContain('A word that says what a thing was like (its size, colour, brightness or sound: "a huge tent", "a big yellow van") is a description and is a separate detail.');
+    expect(flat).toContain('A word that only adds weight or vagueness and says nothing you could check about the thing ("very", "really", "so", "big" in "big issues", "soon" in "come soon") is emphasis: it is not a detail and is not split off.');
     expect(flat).toContain('A vague time word that gives no point in time ("soon", "then", "now") is emphasis, not a time.');
     expect(flat).toContain('When you split a sentence into details, do not also list the whole sentence as a detail.');
-    expect(flat).toContain('a place that only says where it happened is a separate detail; a place that is the destination or the object of the action ("was taken to the hospital") belongs to the event');
+    expect(flat).toContain('a place that only says where it happened is a separate detail; a place that is the destination or the object of the action ("was driven to the garage") belongs to the event');
     expect(flat).toContain('only the detail the question asked about is SPECIFIC_Q; the other details in that answer are VOLUNTEERED.');
     expect(flat).not.toContain('only the first is SPECIFIC_Q');
     expect(flat).toMatch(/Quick test: take the extra part away\. If a complete event is still left, the extra part is a separate detail/);
@@ -180,10 +180,11 @@ describe('extract-v2: the examples are anchored, self-standing lines (the prompt
 
 describe.each([['prompt', () => loadStagePrompt('extract', 'v2').template], ['page box', () => BOX]] as const)('extract-v2: the examples are made up, not the pilot lines (%s)', (_label, get) => {
   const text = get();
-  const quoted = _label === 'prompt'
-    ? text.split('\n').filter((l) => /^- "/.test(l)).map((l) => /^- "([^"]*)"/.exec(l)![1])
-    : [...text.matchAll(/<td>"([^"]*)"<\/td>/g)].map((m) => m[1]);
-  it('has examples', () => expect(quoted.length).toBeGreaterThanOrEqual(_label === 'prompt' ? 14 : 9));
+  // the part written for v2: the unit section of the prompt (from "The unit rule" to the end of the examples), the whole page box
+  const section = _label === 'prompt' ? text.slice(text.indexOf('The unit rule'), text.indexOf('Do not lean toward listing more or fewer details than this rule gives')) : text.replace(/<[^>]+>/g, ' ');
+  // every quoted string in it: the examples, the emphasis phrases, the anchor line and the one-fact examples
+  const quoted = [...section.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  it('has examples', () => expect(quoted.length).toBeGreaterThanOrEqual(_label === 'prompt' ? 20 : 12));
   it.skipIf(!HAVE_PILOT)('no example shares 3 consecutive words, or a topic word, with ANY pilot S3 detail line or quote (needs out/pilot-marking/items.json; skipped on machines without it)', () => {
     const corpus = pilotS3Strings();
     expect(corpus.length).toBeGreaterThanOrEqual(100);
@@ -193,8 +194,8 @@ describe.each([['prompt', () => loadStagePrompt('extract', 'v2').template], ['pa
       const shared = words(e).filter((w) => corpusWords.has(w) && !SHARED_OK.has(w));
       expect(shared, `example "${e}" shares topic words with the pilot lines`).toEqual([]);
     }
-    // the whole prompt/page text too: no run of 6 or more words in common with any pilot line or quote
-    for (const c of corpus) expect(longestShared(text, c, SHARED_OK), 'the text shares a run of 6+ words with a pilot line').toBeLessThan(6);
+    // the whole v2 section too: no run of 3 or more words in common with any pilot line or quote
+    for (const c of corpus) expect(longestShared(section, c, SHARED_OK), 'the v2 section shares a run of 3+ words with a pilot line').toBeLessThan(3);
   });
 });
 
@@ -205,7 +206,7 @@ describe('extract-v2: the marking page box and the prompt state the same rule', 
     ['description', /a description of a thing: size, colour, brightness, sound, or how something felt or looked/, /<b>description<\/b> of a thing \(size, colour, brightness, sound, how it felt or looked\)/],
     ['time', /a time: "yesterday", "last spring", "at night"/, /<b>time<\/b> \(yesterday, months earlier, at night\)/],
     ['reason', /a reason: "because\.\.\.", "so that\.\.\."/, /<b>reason<\/b> \(because\.\.\., so that\.\.\.\)/],
-    ['place', /a place added on top of the event: a place that only says where it happened is a separate detail; a place that is the destination or the object of the action/, /<b>place<\/b> added on top \(a place that only says where it happened; a place the person was taken to belongs to the event\)/],
+    ['place', /a place added on top of the event: a place that only says where it happened is a separate detail; a place that is the destination or the object of the action/, /<b>place<\/b> added on top \(a place that only says where it happened; a place someone went to or was taken to belongs to the event\)/],
     ['extent', /how far, how long or how much/, /<b>far, how long or how much<\/b>/],
     ['feeling or thought', /a feeling or thought about it/, /<b>feeling or thought<\/b> about it/],
     ['second event or outcome', /a second event or an outcome: "and then\.\.\.", "starting with\.\.\.", "and could not\.\.\."/, /second <b>event or an outcome<\/b> \(and then\.\.\., starting with\.\.\., and could not\.\.\.\)/],
@@ -227,7 +228,7 @@ describe('extract-v2: the marking page box and the prompt state the same rule', 
     expect(box).toContain('who or what it was done to, and what was said');
     for (const s of [prompt, box]) {
       expect(s).toMatch(/Quick test/i);
-      for (const w of ['"very"', '"really"', '"big" in "big issues"', '"soon"', '"a huge light"', '"a big white room"']) expect(s, w).toContain(w);
+      for (const w of ['"very"', '"really"', '"big" in "big issues"', '"soon"', '"a huge tent"', '"a big yellow van"']) expect(s, w).toContain(w);
     }
     expect(box).toContain('the thing named is only its anchor');
     expect(prompt).toContain('names what it is about');
