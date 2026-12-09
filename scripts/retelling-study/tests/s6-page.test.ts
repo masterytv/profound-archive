@@ -286,7 +286,7 @@ describe('the words on the page are plain', () => {
   it('asks the questions in plain words', () => {
     for (const q of [
       'Who is talking for this whole segment?', 'This is about <b>who</b> is talking, not about spelling', 'Which part of the story is this segment about?',
-      'Are the highlighted words in the video, and do they back up the detail as the AI wrote it?', 'Is the blue line above right on <u>both</u> counts: <b>who</b> said it, <b>and</b> whether they were asked about it?', 'Is this one single fact (not two or more facts bundled together)?',
+      'Are the highlighted words in the video, and do they back up the detail as the AI wrote it?', 'Is the blue line above right on <u>both</u> counts: <b>who</b> said it, <b>and</b> whether they were asked about it?', 'Is this one single fact (not two or more facts bundled together)?', 'How to decide.</b> Judge the AI', 'Quick test:',
       'How do these two details compare?', 'How does B differ from A?', 'The AI found no matching detail in', 'One-sided match.', 'Check Telling ${other}\'s transcript',
       "The YouTube page shows each video's upload date. Please don't look at it: it would tell you which telling came first.",
       'Do you agree that these two details cannot both be true?', 'Which AI is right?', 'The first AI is right', 'The second AI is right', 'Both are wrong',

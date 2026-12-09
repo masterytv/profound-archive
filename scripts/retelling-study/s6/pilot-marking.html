@@ -84,6 +84,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .q{display:grid;gap:6px;padding-top:8px;border-top:1px dashed var(--line)}
 .ql{font-weight:600}.ql small{color:var(--muted);font-weight:400}
 .qnote{font-size:14px;color:var(--muted);margin:0}
+.rules{font-size:14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:6px 0 0}.rules p{margin:4px 0}.rules table{border-collapse:collapse;margin:4px 0;width:100%}.rules td,.rules th{border-top:1px solid var(--line);padding:3px 6px;vertical-align:top;text-align:left}
 .opts{display:flex;flex-wrap:wrap;gap:8px}
 .opts button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
 .opts .no[aria-pressed=true]{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
@@ -270,6 +271,19 @@ const PART_L={NDE:'the experience itself',BACKSTORY:'the medical or physical cir
 const PART_DEF={NDE:'the experience itself, from the first unusual perception to the return',BACKSTORY:'the medical or physical circumstances: the illness or accident, treatment, hospital, people present',AFTER:'recovery and after-effects',OTHER:'everything else: teaching, opinions, life before the event, introductions, sponsor reads, chat not about the story'};
 const WHO_L={EXPERIENCER:'The experiencer',INTERVIEWER:'The interviewer or host',OTHER:'Someone else',MIXED:'More than one person'};
 const WHO_AI={EXPERIENCER:'the experiencer',INTERVIEWER:'the interviewer or host',OTHER:'someone else (another guest, a narrator or an advert)'};
+const ONE_FACT_RULES=`<div class="rules" role="note" aria-label="How to decide what is one fact">
+<p><b>How to decide.</b> Judge the AI's detail (the line under "The detail the AI picked out"), not the quote. "Fact" and "detail" mean the same thing here.</p>
+<p><b>These belong to the event: keep them together as one fact.</b> Who did it, what they did, who or what it was done to, and what was said.</p>
+<p><b>These are extra facts: each one counts separately.</b></p>
+<table><tr><th>Extra part</th><th>Made-up example</th><th>Facts</th></tr>
+<tr><td>A <b>description</b> (size, colour, brightness, how it felt to look at)</td><td>"Saw a huge light that did not hurt to look at"</td><td>3: saw a light / huge / did not hurt to look at</td></tr>
+<tr><td>A <b>time</b> (yesterday, months earlier, at night)</td><td>"A new gate was put in at the farm last spring"</td><td>2: new gate put in / last spring</td></tr>
+<tr><td>A <b>reason</b> (because..., so that...)</td><td>"Was told to return because her daughter needed her"</td><td>2: told to return / because her daughter needed her</td></tr>
+<tr><td>A <b>place</b> added on top</td><td>"Her brother met her at the train station"</td><td>2: her brother met her / at the train station</td></tr>
+<tr><td>A <b>feeling or thought</b> about it</td><td>"Angels sang, and she felt calm"</td><td>2: angels sang / she felt calm</td></tr>
+<tr><td>A second <b>event</b> (and then..., first ... then...)</td><td>"Everything slowed down, starting with her breathing"</td><td>2: everything slowed down / her breathing went first</td></tr></table>
+<p><b>One fact (answer Yes):</b> "The clinic sent her father to drive her home" (who, did what, to whom, for what). "Spirits told him to forgive his brother" (who, the action, what was said).</p>
+<p><b>Quick test:</b> take the extra part away. If a complete event is still left, the extra part was a separate fact, so answer <b>No</b>. Small words of emphasis ("very", "big", "soon") don't count as facts. If you really can't decide, "Can't tell" is fine.</p></div>`;
 const ORIGIN_AI={VOLUNTEERED:'said by the experiencer, who was not asked about this detail (they brought it up on their own, or while answering a broad question such as "tell us what happened")',SPECIFIC_Q:'said by the experiencer in answer to a question about this detail (for example "was there a tunnel?")',INTERVIEWER:'said by the interviewer or host (a recap, a suggestion, or an assumption inside a question)',UNCLEAR:'unclear who said it'};
 const ORIGIN_PICK={VOLUNTEERED:'The experiencer, not asked about this detail',SPECIFIC_Q:'The experiencer, answering a question about this detail',INTERVIEWER:'The interviewer or host',OTHER_PERSON:'Someone else'};
 const CODE_PLAIN={CONSISTENT:'the same, maybe in different words',SIMILAR:'the same detail, changed in degree or exactness',CONTRADICTORY:'they cannot both be true',OMITTED:'in the earlier telling only',NEW:'in the later telling only',OTHER:'a repetition, correction or aside',NOT_COVERED:'the other telling does not cover that part of the story',NOT_SAME_DETAIL:'not the same detail'};
@@ -375,7 +389,7 @@ function detailBody(i,f){
  ${yn('quote_real','Are the highlighted words in the video, and do they back up the detail as the AI wrote it?',f.quote_real)}
  ${yn('speaker_right','Is the blue line above right on <u>both</u> counts: <b>who</b> said it, <b>and</b> whether they were asked about it?',f.speaker_right,'(Yes only if both are right. "Asked about it" means the question just before named or hinted at this detail, such as "was there a light?". An open question such as "tell us what happened" or "what happened next?" does not count as asking. If either part is wrong, choose No and then pick what really happened.)')}
  ${f.speaker_right==='no'?btnRow('correct_origin','Then who said it, and how did it come up?',['VOLUNTEERED','SPECIFIC_Q','INTERVIEWER','OTHER_PERSON'],f.correct_origin,v=>ORIGIN_PICK[v],i.ai.origin):''}
- ${yn('one_detail','Is this one single fact (not two or more facts bundled together)?',f.one_detail)}
+ ${yn('one_detail','Is this one single fact (not two or more facts bundled together)?',f.one_detail)}${ONE_FACT_RULES}
  ${trigger(i,'self')}</div>`}
 
 function trigger(i,side){
