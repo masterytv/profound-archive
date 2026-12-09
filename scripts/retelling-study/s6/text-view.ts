@@ -134,17 +134,29 @@ const PREFIX_TOKENS = 6;
 /** A prefix shorter than this is not matched (a short run of common words would match anywhere). */
 export const MIN_TIMING_TOKENS = MIN_QUOTE_TOKENS - 1;
 
-export interface CaptionIndex { tokens: string[]; start: number[] }
+export interface CaptionIndex { tokens: string[]; start: number[]; /** end second of each token's caption line (start + duration) */ end: number[] }
 
 /** The caption lines as one token list with, per token, the start second of its caption line. Malformed lines are skipped. */
 export function captionIndex(segments: ReadonlyArray<TimestampedSegment> | null | undefined): CaptionIndex | null {
   if (!segments || segments.length === 0) return null;
-  const tokens: string[] = [], start: number[] = [];
+  const tokens: string[] = [], start: number[] = [], end: number[] = [];
   for (const s of segments) {
     if (!s || typeof s.text !== 'string' || !Number.isFinite(s.start)) continue;
-    for (const t of tokenize(normalize(s.text))) { tokens.push(t); start.push(s.start); }
+    const e = s.start + (Number.isFinite(s.duration) && s.duration > 0 ? s.duration : 0);
+    for (const t of tokenize(normalize(s.text))) { tokens.push(t); start.push(s.start); end.push(e); }
   }
-  return tokens.length === 0 ? null : { tokens, start };
+  return tokens.length === 0 ? null : { tokens, start, end };
+}
+
+/** Index in the captions of the occurrence of `p` nearest (in relative position) to `want` (0..1); -1 when there is none. */
+function nearestOccurrence(idx: CaptionIndex, p: readonly string[], want: number): number {
+  let best = -1, bestGap = Infinity;
+  outer: for (let i = 0; i + p.length <= idx.tokens.length; i++) {
+    for (let j = 0; j < p.length; j++) if (idx.tokens[i + j] !== p[j]) continue outer;
+    const gap = Math.abs(i / idx.tokens.length - want);
+    if (gap < bestGap) { best = i; bestGap = gap; }
+  }
+  return best;
 }
 
 /**
@@ -154,20 +166,117 @@ export function captionIndex(segments: ReadonlyArray<TimestampedSegment> | null 
  */
 export function listenSeconds(idx: CaptionIndex | null, prefix: readonly string[], tokFrom: number, totalTokens: number): number | null {
   if (!idx || prefix.length < MIN_TIMING_TOKENS || totalTokens <= 0 || tokFrom < 0) return null;
-  const p = prefix.slice(0, PREFIX_TOKENS);
-  const want = tokFrom / totalTokens;
-  let best = -1, bestGap = Infinity;
-  outer: for (let i = 0; i + p.length <= idx.tokens.length; i++) {
-    for (let j = 0; j < p.length; j++) if (idx.tokens[i + j] !== p[j]) continue outer;
-    const gap = Math.abs(i / idx.tokens.length - want);
-    if (gap < bestGap) { best = i; bestGap = gap; }
-  }
+  const best = nearestOccurrence(idx, prefix.slice(0, PREFIX_TOKENS), tokFrom / totalTokens);
   if (best < 0) return null;
   return Math.max(0, Math.floor(idx.start[best]) - 3);
+}
+
+/**
+ * Seconds at which a passage of `tokCount` tokens starting at token `tokFrom` of the view ends: the end of the caption line holding the last
+ * words of it (the nearest occurrence of its last up to 6 tokens, as for the start). null when the captions are missing or the words are not found.
+ */
+export function listenEndSeconds(idx: CaptionIndex | null, v: TextView, tokFrom: number, tokCount: number): number | null {
+  if (!idx || tokFrom < 0 || tokCount <= 0 || tokFrom + tokCount > v.tokens.length) return null;
+  const n = Math.min(PREFIX_TOKENS, tokCount);
+  if (n < MIN_TIMING_TOKENS) return null;
+  const from = tokFrom + tokCount - n;
+  const best = nearestOccurrence(idx, v.tokens.slice(from, from + n), from / v.tokens.length);
+  if (best < 0) return null;
+  return Math.ceil(idx.end[best + n - 1]);
 }
 
 /** listenSeconds for a token range of a view. */
 export function listenAt(idx: CaptionIndex | null, v: TextView, tokFrom: number): number | null {
   if (tokFrom < 0 || tokFrom >= v.tokens.length) return null;
   return listenSeconds(idx, v.tokens.slice(tokFrom, tokFrom + PREFIX_TOKENS), tokFrom, v.tokens.length);
+}
+
+// ---- anchors, the fallback for a passage whose words are not found, and time codes for the full-transcript view -------------------------
+
+/** A caption line matched into the transcript: the token it starts at and its start second. */
+export interface Anchor { tok: number; sec: number }
+
+/**
+ * Caption lines placed in the transcript, about every `everySec` seconds: the first words of a caption line are matched against the transcript
+ * (nearest occurrence in relative position, never going backwards); a line whose words are not found is skipped, so no anchor is guessed.
+ */
+export function captionAnchors(idx: CaptionIndex | null, v: TextView, everySec = 30): Anchor[] {
+  if (!idx || v.tokens.length === 0) return [];
+  const positions = new Map<string, number[]>();
+  v.tokens.forEach((t, j) => { const l = positions.get(t); if (l) l.push(j); else positions.set(t, [j]); });
+  const out: Anchor[] = [];
+  let lastTok = -1, lastSec = -Infinity;
+  for (let i = 0; i < idx.tokens.length; i++) {
+    if (i > 0 && idx.start[i] === idx.start[i - 1]) continue;                         // only the first token of a caption line
+    if (lastTok >= 0 && idx.start[i] - lastSec < everySec) continue;
+    const p = idx.tokens.slice(i, i + PREFIX_TOKENS);
+    if (p.length < MIN_TIMING_TOKENS) break;
+    const want = (i / idx.tokens.length) * v.tokens.length;
+    let best = -1, bestGap = Infinity;
+    for (const j of positions.get(p[0]) ?? []) {
+      if (j <= lastTok || j + p.length > v.tokens.length) continue;
+      let ok = true;
+      for (let k = 1; k < p.length; k++) if (v.tokens[j + k] !== p[k]) { ok = false; break; }
+      if (ok && Math.abs(j - want) < bestGap) { best = j; bestGap = Math.abs(j - want); }
+    }
+    if (best < 0) continue;
+    out.push({ tok: best, sec: Math.max(0, Math.floor(idx.start[i])) });
+    lastTok = best; lastSec = idx.start[i];
+  }
+  return out;
+}
+
+/**
+ * Approximate "listen at" for a passage whose own words were not found in the captions: the nearest anchor at or before its first token,
+ * minus the same 3 seconds of lead-in, so the link lands before the passage, never after it (the passage starts at most one anchor gap later).
+ * Before the first anchor: second 0. null when there are no anchors, and null (no time code rather than a wrong one) when the anchor used
+ * carries a later second than the anchor after it: anchors out of order mean one was matched at the wrong place.
+ */
+export function approxStartSeconds(anchors: readonly Anchor[], tokFrom: number): number | null {
+  if (anchors.length === 0 || tokFrom < 0) return null;
+  let sec = 0, k = -1;
+  for (let i = 0; i < anchors.length; i++) { if (anchors[i].tok <= tokFrom) { sec = anchors[i].sec; k = i; } else break; }
+  if (k >= 0 && k + 1 < anchors.length && anchors[k].sec > anchors[k + 1].sec) return null;
+  return Math.max(0, sec - 3);
+}
+
+/**
+ * Approximate end of a passage whose last token is `tokLast`: the start of the first anchor after it (the passage ended before that line began,
+ * give or take the line itself), else `videoEnd` (the end of the last caption line). Never before the true end.
+ */
+export function approxEndSeconds(anchors: readonly Anchor[], tokLast: number, videoEnd: number | null): number | null {
+  for (const a of anchors) if (a.tok > tokLast) return a.sec;
+  return videoEnd === null ? null : Math.ceil(videoEnd);
+}
+
+/** The end second of the last caption line (null without captions). */
+export const captionsEnd = (idx: CaptionIndex | null): number | null => (idx ? idx.end[idx.end.length - 1] : null);
+
+/** [character offset in the readable text (chunks joined by one space), second | null]: where each paragraph of the transcript view starts. */
+export type TranscriptMark = [number, number | null];
+
+/**
+ * Paragraph starts for the full-transcript view. With captions: one at each anchor (about every `everySec` seconds). Without captions: a paragraph
+ * every `plainWords` words and no time.
+ */
+export function transcriptMarks(idx: CaptionIndex | null, v: TextView, opts: { everySec?: number; plainWords?: number } = {}): TranscriptMark[] {
+  const plainWords = opts.plainWords ?? 100;
+  const chunkAt: number[] = [];
+  let at = 0;
+  for (const c of v.chunks) { chunkAt.push(at); at += c.length + 1; }
+  if (v.chunks.length === 0) return [];
+  const marks: TranscriptMark[] = [];
+  if (!idx) {
+    for (let c = 0; c < v.chunks.length; c += plainWords) marks.push([chunkAt[c], null]);
+    return marks;
+  }
+  let lastOffset = -1;
+  for (const a of captionAnchors(idx, v, opts.everySec ?? 30)) {
+    const offset = chunkAt[v.tokChunk[a.tok]];
+    if (offset <= lastOffset) continue;
+    marks.push([offset, a.sec]);
+    lastOffset = offset;
+  }
+  if (marks.length === 0 || marks[0][0] > 0) marks.unshift([0, null]);                // text before the first matched caption line has no time
+  return marks;
 }

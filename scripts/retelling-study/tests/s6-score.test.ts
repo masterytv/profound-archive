@@ -116,8 +116,45 @@ describe('S3 quote validity and the speaker readings', () => {
     const all = scorePilot([...refs('s2_span').map((r) => mark(r, 'correct', { speaker_right: 'yes', type_right: 'yes' })), ...s3Marks(100, 0, 0, 100)], key);
     expect(all.speaker.allPass).toBe(true);
     const text = scoreLines(s).join('\n');
-    expect(text).toMatch(/pooled figure is for information only/);
+    expect(text).toMatch(/pooled figure and the whole-label figure are for information only/);
     expect(text).toMatch(/both S2 and S3 reach the threshold: NO/);
+  });
+  it('S3 speaker = WHO SPOKE: the AI label maps to a speaker, and naming another origin with the same speaker is still right; the whole label is printed for information', () => {
+    const s3 = refs('s3_detail');
+    const k2 = JSON.parse(JSON.stringify(key)) as Key;
+    // 40 VOLUNTEERED, 20 SPECIFIC_Q, 20 INTERVIEWER, 20 UNCLEAR
+    s3.forEach((r, i) => { (k2.items[r].ai as Record<string, unknown>).origin = i < 40 ? 'VOLUNTEERED' : i < 60 ? 'SPECIFIC_Q' : i < 80 ? 'INTERVIEWER' : 'UNCLEAR'; });
+    const m = (i: number, speaker: string, origin?: string) => mark(s3[i], 'x', { quote_real: 'yes', speaker_right: speaker, one_detail: 'yes', ...(origin ? { correct_origin: origin } : {}) });
+    const marks: LatestMark[] = [];
+    // VOLUNTEERED (0..39): 10 yes; 10 no -> SPECIFIC_Q (same speaker: right); 5 no -> INTERVIEWER; 5 no -> OTHER_PERSON; 5 no without an origin; 5 can't tell
+    for (let i = 0; i < 40; i++) marks.push(i < 10 ? m(i, 'yes') : i < 20 ? m(i, 'no', 'SPECIFIC_Q') : i < 25 ? m(i, 'no', 'INTERVIEWER') : i < 30 ? m(i, 'no', 'OTHER_PERSON') : i < 35 ? m(i, 'no') : m(i, 'cannot_tell'));
+    // SPECIFIC_Q (40..59): 10 yes; 5 no -> VOLUNTEERED (right); 5 no -> INTERVIEWER
+    for (let i = 40; i < 60; i++) marks.push(i < 50 ? m(i, 'yes') : i < 55 ? m(i, 'no', 'VOLUNTEERED') : m(i, 'no', 'INTERVIEWER'));
+    // INTERVIEWER (60..79): 10 yes; 5 no -> INTERVIEWER-equivalent cannot occur on the page but would be right; 5 no -> VOLUNTEERED
+    for (let i = 60; i < 80; i++) marks.push(i < 70 ? m(i, 'yes') : i < 75 ? m(i, 'no', 'INTERVIEWER') : m(i, 'no', 'VOLUNTEERED'));
+    // UNCLEAR (80..99): never right, whatever the owner says
+    for (let i = 80; i < 100; i++) marks.push(i < 90 ? m(i, 'yes') : i < 95 ? m(i, 'no', 'INTERVIEWER') : m(i, 'cannot_tell'));
+    const s2 = refs('s2_span').map((r) => mark(r, 'x', { speaker_right: 'yes', type_right: 'yes' }));
+    const sc = scorePilot([...s2, ...marks], k2);
+    // right: 10 + 10 (VOLUNTEERED) + 10 + 5 (SPECIFIC_Q) + 10 + 5 (INTERVIEWER) + 0 (UNCLEAR) = 50
+    expect(sc.speaker.s3).toMatchObject({ conservative: { k: 50, n: 100 }, pass: false, cannotTell: 10 });
+    // the whole label: only the owner's own "yes" counts: 10 + 10 + 10 + 10 = 40
+    expect(sc.speaker.s3Whole).toMatchObject({ conservative: { k: 40, n: 100 } });
+    expect(sc.speaker.s3Whole!.threshold).toBeUndefined();
+    expect(sc.speaker.pooled).toMatchObject({ conservative: { k: 60 + 50, n: 160 } });
+    expect(sc.speaker.allPass).toBe(false);
+    const text = scoreLines(sc).join('\n');
+    expect(text).toMatch(/speaker right, S3 details \(who spoke\): 50\/100/);
+    expect(text).toMatch(/S3 whole label right \(who spoke AND unprompted vs asked; for information, no threshold\): 40\/100/);
+    expect(text).toMatch(/UNCLEAR|unclear is never right/);
+    // an owner who answers "unprompted" -> "answering a question" everywhere does not lower the gate
+    const all = s3.map((_r, i) => (i < 50 ? m(i, 'no', 'SPECIFIC_Q') : m(i, 'yes')));
+    const k3 = JSON.parse(JSON.stringify(key)) as Key;
+    s3.forEach((r, i) => { (k3.items[r].ai as Record<string, unknown>).origin = i < 50 ? 'VOLUNTEERED' : 'SPECIFIC_Q'; });
+    const g = scorePilot([...s2, ...all], k3);
+    expect(g.speaker.s3).toMatchObject({ conservative: { k: 100, n: 100 }, pass: true });
+    expect(g.speaker.s3Whole).toMatchObject({ conservative: { k: 50, n: 100 } });
+    expect(g.speaker.allPass).toBe(true);
   });
   it('the other questions are reported without a threshold', () => {
     const s = scorePilot([...refs('s2_span').map((r, i) => mark(r, 'x', { speaker_right: 'yes', type_right: i < 50 ? 'yes' : 'no' })), ...s3Marks(100, 0, 0)], key);

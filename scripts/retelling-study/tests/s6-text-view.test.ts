@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalize } from '../lib/quotes';
-import { buildView, captionIndex, listenSeconds, quoteContext, spanText, tokenIndexAt } from '../s6/text-view';
+import { approxEndSeconds, approxStartSeconds, buildView, captionAnchors, captionIndex, captionsEnd, listenEndSeconds, listenSeconds, quoteContext, spanText, tokenIndexAt, transcriptMarks } from '../s6/text-view';
 
 const TEXT = "So I was in the car, and it didn't stop. The doctor said: well-known risk! Then I floated up above the bed and looked down at my own body lying there.";
 
@@ -87,5 +87,118 @@ describe('listen times', () => {
     expect(listenSeconds(idx, ['zz', 'yy', 'xx', 'ww', 'vv'], 1, 80)).toBeNull();
     expect(captionIndex([])).toBeNull();
     expect(captionIndex([{ start: NaN, duration: 1, text: 'a b c' }] as never)).toBeNull();
+  });
+});
+
+describe('end times and the paragraph marks of the transcript view', () => {
+  const words = Array.from({ length: 400 }, (_, i) => `w${i}`);
+  // 50 caption lines of 8 words, 5 seconds each, starting at second 100
+  const lines = Array.from({ length: 50 }, (_, k) => ({ start: 100 + 5 * k, duration: 5, text: words.slice(k * 8, k * 8 + 8).join(' ') }));
+  const text = words.map((w, i) => (i % 9 === 8 ? `${w}.` : w)).join(' ');
+  const v = buildView(text);
+  const idx = captionIndex(lines);
+  it('the caption index holds the end second of each line (start + duration)', () => {
+    expect(idx!.end.slice(0, 9)).toEqual([105, 105, 105, 105, 105, 105, 105, 105, 110]);
+    expect(captionIndex([{ start: 3, duration: NaN, text: 'a b c' }] as never)!.end).toEqual([3, 3, 3]);
+  });
+  it('a passage ends where the caption line holding its last words ends', () => {
+    // tokens 16..39 are lines 2..4 (starts 110, 115, 120); the last words w34..w39 are in line 4, which ends at 125
+    expect(listenEndSeconds(idx, v, 16, 24)).toBe(125);
+    expect(listenSeconds(idx, v.tokens.slice(16, 22), 16, 400)).toBe(107);          // starts 3 seconds before line 2
+    expect(listenEndSeconds(idx, v, 0, 8)).toBe(105);
+    expect(listenEndSeconds(idx, v, 392, 8)).toBe(350);
+  });
+  it('no end time without captions, for a passage too short to match, outside the text, or when the words are not in the captions', () => {
+    expect(listenEndSeconds(null, v, 0, 20)).toBeNull();
+    expect(listenEndSeconds(idx, v, 0, 3)).toBeNull();
+    expect(listenEndSeconds(idx, v, 395, 20)).toBeNull();
+    expect(listenEndSeconds(idx, buildView('zz yy xx ww vv uu tt ss'), 0, 8)).toBeNull();
+  });
+  it('marks a paragraph about every 30 seconds, each at the start of the matching text with its time, never going backwards', () => {
+    const marks = transcriptMarks(idx, v);
+    expect(marks[0]).toEqual([0, 100]);
+    const secs = marks.map((m) => m[1] as number);
+    expect(secs.slice(0, 4)).toEqual([100, 130, 160, 190]);
+    expect(marks.length).toBe(Math.ceil(250 / 30));
+    const joined = v.chunks.join(' ');
+    for (let k = 1; k < marks.length; k++) {
+      expect(marks[k][0]).toBeGreaterThan(marks[k - 1][0]);
+      // the paragraph begins with the word of the caption line that starts at that second
+      const lineStart = lines.find((l) => l.start === secs[k])!;
+      expect(joined.slice(marks[k][0]).startsWith(lineStart.text.split(' ')[0])).toBe(true);
+    }
+  });
+  it('a caption line whose words are not in the transcript is skipped, so no time code is guessed', () => {
+    const odd = lines.map((l, k) => (k === 6 ? { ...l, text: 'q1 q2 q3 q4 q5 q6 q7 q8' } : l));    // the line at 130 does not match
+    const marks = transcriptMarks(captionIndex(odd), v);
+    const secs = marks.map((m) => m[1]);
+    expect(secs).not.toContain(130);
+    expect(secs).toContain(135);                                                       // the next line takes over
+  });
+  it('text before the first matched line has no time; without captions the text is cut every 100 words with no time', () => {
+    const late = lines.slice(3);                                                       // captions start at word 24
+    const m = transcriptMarks(captionIndex(late), v);
+    expect(m[0]).toEqual([0, null]);
+    expect(m[1][1]).toBe(115);
+    const plain = transcriptMarks(null, v);
+    expect(plain.map((x) => x[1])).toEqual([null, null, null, null]);
+    expect(plain[0][0]).toBe(0);
+    expect(plain[1][0]).toBe(v.chunks.slice(0, 100).join(' ').length + 1);
+    expect(transcriptMarks(null, buildView(''))).toEqual([]);
+  });
+});
+
+describe('the fallback for a passage whose words are not found in the captions', () => {
+  const words = Array.from({ length: 400 }, (_, i) => `w${i}`);
+  const mk = (garble: (k: number) => boolean) => Array.from({ length: 50 }, (_, k) => ({ start: 100 + 5 * k, duration: 5, text: garble(k) ? words.slice(k * 8, k * 8 + 8).map((w) => `q${w}`).join(' ') : words.slice(k * 8, k * 8 + 8).join(' ') }));
+  const v = buildView(words.join(' '));
+  const trueStart = (tok: number) => 100 + 5 * Math.floor(tok / 8);
+  it('anchors are matched caption lines about every 30 seconds, each at the token where the line starts', () => {
+    const a = captionAnchors(captionIndex(mk(() => false)), v);
+    expect(a.slice(0, 4)).toEqual([{ tok: 0, sec: 100 }, { tok: 48, sec: 130 }, { tok: 96, sec: 160 }, { tok: 144, sec: 190 }]);
+    expect(captionAnchors(null, v)).toEqual([]);
+    expect(captionAnchors(captionIndex(mk(() => false)), buildView(''))).toEqual([]);
+  });
+  it('an approximate start is the nearest anchor at or before the passage, minus 3 seconds: never after the passage, at most one anchor gap before it, never going backwards', () => {
+    const a = captionAnchors(captionIndex(mk(() => false)), v);
+    expect(approxStartSeconds(a, 60)).toBe(127);                                    // anchor at token 48, second 130
+    expect(approxStartSeconds(a, 47)).toBe(97);                                     // still the anchor at token 0
+    expect(approxStartSeconds(a, 48)).toBe(127);
+    expect(approxStartSeconds(a, -1)).toBeNull();
+    expect(approxStartSeconds([], 5)).toBeNull();
+    expect(approxStartSeconds([{ tok: 40, sec: 50 }], 10)).toBe(0);                 // before the first anchor: the start of the video
+    expect(approxStartSeconds([{ tok: 0, sec: 10 }, { tok: 20, sec: 300 }, { tok: 40, sec: 200 }], 25)).toBeNull(); // anchors out of order: no time code
+    expect(approxStartSeconds([{ tok: 0, sec: 10 }, { tok: 20, sec: 300 }, { tok: 40, sec: 200 }], 45)).toBe(197);  // the last anchor has no later one to disagree with
+    let prev = -1;
+    for (let tok = 0; tok < 400; tok++) {
+      const t = approxStartSeconds(a, tok)!;
+      expect(t).toBeGreaterThanOrEqual(prev); prev = t;                             // monotonic
+      expect(t).toBeLessThanOrEqual(trueStart(tok));                                // never after the passage starts
+      expect(trueStart(tok) - t).toBeLessThanOrEqual(30 + 5 + 3);                   // anchor gap (30 s, up to one line more) and the lead-in
+    }
+  });
+  it('when caption lines are not found the nearest preceding matched anchor is used, so the gap grows only by the skipped lines', () => {
+    const garbled = mk((k) => k % 4 === 2);                                          // every 4th line (20 s) is not the transcript's words
+    const a = captionAnchors(captionIndex(garbled), v);
+    expect(a.length).toBeGreaterThan(5);
+    for (let k = 1; k < a.length; k++) { expect(a[k].tok).toBeGreaterThan(a[k - 1].tok); expect(a[k].sec).toBeGreaterThan(a[k - 1].sec); }
+    for (const x of a) expect(trueStart(x.tok)).toBe(x.sec);                        // an anchor is always an exactly matched line
+    let worst = 0, prev = -1;
+    for (let tok = 0; tok < 400; tok++) {
+      const t = approxStartSeconds(a, tok)!;
+      expect(t).toBeGreaterThanOrEqual(prev); prev = t;
+      expect(t).toBeLessThanOrEqual(trueStart(tok));
+      worst = Math.max(worst, trueStart(tok) - t);
+    }
+    expect(worst).toBeLessThanOrEqual(30 + 15 + 3);
+  });
+  it('an approximate end is the start of the first anchor after the passage, else the end of the captions: never before the true end', () => {
+    const idx = captionIndex(mk(() => false))!;
+    const a = captionAnchors(idx, v);
+    expect(approxEndSeconds(a, 50, captionsEnd(idx))).toBe(160);                    // next anchor after token 50 is at token 96
+    expect(approxEndSeconds(a, 399, captionsEnd(idx))).toBe(350);                   // after the last anchor: the end of the last caption line
+    expect(approxEndSeconds(a, 399, null)).toBeNull();
+    for (let tok = 0; tok < 400; tok++) expect(approxEndSeconds(a, tok, captionsEnd(idx))!).toBeGreaterThanOrEqual(trueStart(tok));
+    expect(captionsEnd(null)).toBeNull();
   });
 });

@@ -37,6 +37,8 @@ export interface WorldOptions {
   rowsPerPair?: number;
   /** drop the timestamps of this video index (no captions) */
   noCaptionsFor?: number[];
+  /** garble every n-th caption line (its words are not the transcript's, so a passage starting near it is not found in the captions) */
+  garbleEvery?: number;
 }
 
 const CYCLE = [
@@ -168,7 +170,7 @@ export function makeWorld(o: WorldOptions = {}): World {
   const vids: Row[] = videos.map((v, i) => {
     const words = texts.get(v)!.split(' ');
     const lines = [];
-    for (let k = 0; k < words.length; k += 8) lines.push({ start: 5 * (k / 8), duration: 5, text: words.slice(k, k + 8).join(' ') });
+    for (let k = 0; k < words.length; k += 8) lines.push({ start: 5 * (k / 8), duration: 5, text: o.garbleEvery && (k / 8) % o.garbleEvery === 1 ? words.slice(k, k + 8).map((_w, j) => `zz${k + j}`).join(' ') : words.slice(k, k + 8).join(' ') });
     return { videoId: v, subtitles_punctuated: texts.get(v)!, subtitles_cleaned: null, subtitles: null, raw_timestamped_subtitles: (o.noCaptionsFor ?? []).includes(i) ? null : { data: lines }, title: v };
   });
   const plan = (extra: Record<string, unknown>) => ({ people: people.map((p) => ({ ...p, group: 'g' })), ...extra });

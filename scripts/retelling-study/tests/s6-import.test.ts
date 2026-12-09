@@ -21,11 +21,11 @@ beforeAll(async () => {
 });
 
 /** An answer for an item, complete for its kind. */
-function answerFor(kind: Kind, aiCode?: string): Record<string, unknown> {
+function answerFor(kind: Kind, ref?: string): Record<string, unknown> {
   switch (kind) {
     case 's2_span': return { speaker_right: 'yes', type_right: 'no', correct_type: 'AFTER' };
     case 's3_detail': return { quote_real: 'yes', speaker_right: 'yes', one_detail: 'no' };
-    case 's4_change_blind': return { code: aiCode === 'SIMILAR' ? 'CONSISTENT' : 'CONSISTENT' };
+    case 's4_change_blind': return { code: key.items[ref!].shown_sides === 'ab' ? 'CONSISTENT' : 'NOT_COVERED' };   // an answer the card offers
     case 's4_contradiction_review': return { verdict: 'agree' };
     case 'recall_ruling': return { ruling: 'recall_right' };
   }
@@ -37,7 +37,7 @@ function line(l: L, prefix = false): string {
   const role = l.role ?? 'owner';
   const data = {
     build_id: l.build ?? key.build_id, ref: l.ref, kind: it.kind, target_id: it.target_id, n: it.n, marker_role: role, marker_name: NAME, marker_uid: uid,
-    presented_at: '2026-12-10T09:00:00.000Z', updated_at: l.at ?? '2026-12-10T09:30:00.000Z', complete: l.complete ?? true, fields: l.fields ?? answerFor(it.kind, it.ai?.code as string), ...(l.note ? { note: l.note } : {}),
+    presented_at: '2026-12-10T09:00:00.000Z', updated_at: l.at ?? '2026-12-10T09:30:00.000Z', complete: l.complete ?? true, fields: l.fields ?? answerFor(it.kind, l.ref), ...(l.note ? { note: l.note } : {}),
   };
   const obj = JSON.stringify({ id: `${uid}__${role}__${l.ref}`, data, version: l.version ?? 1, updatedAt: '2026-12-10T09:30:01.000000Z' });
   return prefix ? `${NOTICE} ${obj}` : obj;
@@ -47,10 +47,11 @@ function unlock(role = 'owner', at = '2026-12-10T12:00:00.000Z', uid = UID, buil
 }
 const refsOf = (kind: Kind) => Object.entries(key.items).filter(([, i]) => i.kind === kind).map(([r]) => r);
 const text = (ls: string[]) => ls.join('\n') + '\n';
+const blindWith = (shown: string, swapped?: boolean) => refsOf('s4_change_blind').find((r) => key.items[r].shown_sides === shown && (swapped === undefined || key.items[r].swapped === swapped))!;
 
 describe('mapping to rt_marks', () => {
   it('maps every kind: table, target, sample id, shown_ai_answer, summary answers, role code instead of names or user ids', () => {
-    const ls = [refsOf('s2_span')[0], refsOf('s3_detail')[0], refsOf('s4_change_blind')[0], refsOf('s4_contradiction_review')[0], refsOf('recall_ruling')[0]];
+    const ls = [refsOf('s2_span')[0], refsOf('s3_detail')[0], blindWith('ab'), refsOf('s4_contradiction_review')[0], refsOf('recall_ruling')[0]];
     const plan = planImport(text([...ls.map((r) => line({ ref: r })), unlock('owner', '2026-12-10T10:00:00.000Z')]), key, { allowViolations: true });
     expect(plan.rows).toHaveLength(5);
     const by = Object.fromEntries(plan.rows.map((r) => [r.mark_kind, r]));
@@ -88,8 +89,7 @@ describe('mapping to rt_marks', () => {
     expect(toStoredAnswer('ONLY_B', true)).toBe('OMITTED');
     expect(toStoredAnswer('CANNOT_TELL', true)).toBe('cannot_tell');
     expect(toStoredAnswer('NOT_SAME_DETAIL', true)).toBe('NOT_SAME_DETAIL');
-    const sw = refsOf('s4_change_blind').find((r) => key.items[r].swapped === true)!;
-    const st = refsOf('s4_change_blind').find((r) => key.items[r].swapped === false)!;
+    const sw = blindWith('ab', true), st = blindWith('a', false);
     const a = planImport(text([line({ ref: sw, fields: { code: 'SIMILAR', subtype: 'MORE_SPECIFIC' } }), line({ ref: st, fields: { code: 'ONLY_A' } })]), key).rows;
     const rs = a.find((r) => r.fields.ref === sw)!, rt = a.find((r) => r.fields.ref === st)!;
     expect(rs.answer).toBe('SIMILAR');
@@ -99,9 +99,42 @@ describe('mapping to rt_marks', () => {
   });
   it('a contradiction review with a disagreement stores the code the owner would give, in the stored labelling', () => {
     const ref = refsOf('s4_contradiction_review').find((r) => key.items[r].swapped === true)!;
-    const rows = planImport(text([line({ ref, fields: { verdict: 'disagree', code: 'ONLY_B' } }), unlock()]), key, { allowViolations: true }).rows;
+    const rows = planImport(text([line({ ref, fields: { verdict: 'disagree', code: 'NOT_SAME_DETAIL' } }), unlock()]), key, { allowViolations: true }).rows;
     expect(rows[0].answer).toBe('disagree');
-    expect(rows[0].fields).toMatchObject({ owner_code: 'OMITTED', code_as_marked: 'ONLY_B', model_telling_a: 'later' });
+    expect(rows[0].fields).toMatchObject({ owner_code: 'NOT_SAME_DETAIL', code_as_marked: 'NOT_SAME_DETAIL', model_telling_a: 'later' });
+    // the pair is two-sided, so "only in B" is not an answer it offers
+    expect(() => planImport(text([line({ ref, fields: { verdict: 'disagree', code: 'ONLY_B' } }), unlock()]), key, { allowViolations: true })).toThrow(/code missing|the code you would give/);
+  });
+  it('MISSED_MATCH (the AI missed a match) is stored as given, whichever telling was A; an answer the card does not offer is refused', () => {
+    for (const swapped of [true, false]) {
+      const one = blindWith('a', swapped), onlyB = blindWith('b', swapped);
+      const rows = planImport(text([line({ ref: one, fields: { code: 'MISSED_MATCH' } }), line({ ref: onlyB, fields: { code: 'ONLY_B' } })]), key).rows;
+      const r1 = rows.find((r) => r.fields.ref === one)!, r2 = rows.find((r) => r.fields.ref === onlyB)!;
+      expect(r1.answer).toBe('MISSED_MATCH');
+      expect(r1.shown_ai_answer).toBe(false);
+      expect(r2.answer).toBe(swapped ? 'OMITTED' : 'NEW');                          // B only: later-only unless the coin swapped the tellings
+    }
+    const ab = blindWith('ab'), a = blindWith('a'), b = blindWith('b');
+    for (const [ref, code] of [[ab, 'ONLY_A'], [ab, 'NOT_COVERED'], [ab, 'MISSED_MATCH'], [a, 'CONSISTENT'], [a, 'CONTRADICTORY'], [a, 'NOT_SAME_DETAIL'], [a, 'ONLY_B'], [b, 'ONLY_A'], [b, 'SIMILAR']] as const) {
+      expect(() => planImport(text([line({ ref, fields: code === 'SIMILAR' ? { code, subtype: 'MORE_SPECIFIC' } : { code } })]), key), `${ref} ${code}`).toThrow(/is not offered on a card/);
+    }
+    for (const [ref, code] of [[ab, 'CONSISTENT'], [ab, 'NOT_SAME_DETAIL'], [ab, 'OTHER'], [ab, 'CANNOT_TELL'], [a, 'ONLY_A'], [a, 'OTHER'], [a, 'CANNOT_TELL'], [b, 'ONLY_B'], [b, 'NOT_COVERED']] as const) {
+      expect(() => planImport(text([line({ ref, fields: { code } })]), key), `${ref} ${code}`).not.toThrow();
+    }
+  });
+  it('a segment can be answered "more than one person"; a wrong detail origin comes with the right one, which must differ from the AI\'s', () => {
+    const s2 = refsOf('s2_span')[0], s3 = refsOf('s3_detail')[0];
+    const mixed = planImport(text([line({ ref: s2, fields: { speaker_right: 'no', correct_speaker: 'MIXED', type_right: 'yes' } })]), key).rows[0];
+    expect(mixed.answer).toBe('incorrect');
+    expect(mixed.fields).toMatchObject({ speaker_right: 'no', correct_speaker: 'MIXED' });
+    const ai = key.items[s3].ai as { origin: string };
+    const other = ['VOLUNTEERED', 'SPECIFIC_Q', 'INTERVIEWER', 'OTHER_PERSON'].find((o) => o !== ai.origin)!;
+    const row = planImport(text([line({ ref: s3, fields: { quote_real: 'yes', speaker_right: 'no', correct_origin: other, one_detail: 'yes' } })]), key).rows[0];
+    expect(row.answer).toBe('incorrect');
+    expect(row.fields).toMatchObject({ speaker_right: 'no', correct_origin: other });
+    expect(() => planImport(text([line({ ref: s3, fields: { quote_real: 'yes', speaker_right: 'no', one_detail: 'yes' } })]), key)).toThrow(/correct_origin missing/);
+    expect(() => planImport(text([line({ ref: s3, fields: { quote_real: 'yes', speaker_right: 'no', correct_origin: ai.origin, one_detail: 'yes' } })]), key)).toThrow(/equals the AI/);
+    expect(() => planImport(text([line({ ref: s3, fields: { quote_real: 'yes', speaker_right: 'yes', correct_origin: 'INTERVIEWER', one_detail: 'yes' } })]), key)).toThrow(/correct_origin given/);
   });
   it('the artifact id carries the role code, not the platform user id; a second checker gets a numbered code', () => {
     const second = refsOf('s3_detail').find((r) => key.items[r].second_checker)!;

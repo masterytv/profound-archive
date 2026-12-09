@@ -3,103 +3,148 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pilot Gate Marking (PROTOCOL 8a)</title>
-<meta name="claude:search" content="A marking sheet for the Retelling Study pilot gate. The marker checks sampled AI segmentations (speaker and segment type), AI-extracted details (is the quote real, is the speaker right, is it one detail), classifies pairs of details blind with the change-code codebook, then reviews every AI-coded contradiction and rules on the disagreements of a second model. Progress is saved per marker. Like a gold-set review or inter-rater coding form.">
+<title>Checking the AI's work</title>
+<meta name="claude:search" content="A marking sheet for the Retelling Study pilot. The marker checks a sample of what an AI did to transcripts of near-death-experience videos: who is talking in each segment and what part of the story it is about, whether each extracted detail is backed by the quote it came from, and how two tellings of the same story compare (blind). Then the marker reviews the pairs the AI called contradictory and rules on disagreements with a second AI. Every item has time codes that open YouTube at the right second. Progress is saved per marker. Like a gold-set review or inter-rater coding form.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
 <style>
 /* Design intent. This file is CODE ONLY: no transcript, quote, title, person code or answer key. It loads items.json from its own folder
-   (the S2 spans, the S3 details, the blind S4 items) and, only after the marker has answered every blind item, items-after.json (the AI-coded
-   contradictions and the second model's disagreements, which show AI answers). transcripts.json is read only when a marker opens a full transcript.
-   VOICE: clinical and calm; a research coding form, nothing decorative.
-   IDEA: a coding sheet in five sections; the section that shows AI answers to a blind task stays closed until the blind work is done.
+   (the segments, the details, the blind comparisons) and, only after the marker has answered every blind item, items-after.json (the pairs the
+   AI called contradictory and the second AI's disagreements, which show AI answers). transcripts.json is read only when a marker opens a full transcript.
+   VOICE: plain and patient; every question is a literal question, every made-up word is defined in a glossary at the top and every section opens
+   with what the marker does, in numbered steps, and one made-up worked example. No internal names (no table, stage or code names) on the page.
+   IDEA: a coding sheet in five sections; each card carries time codes that open YouTube at the right second, so nobody listens to a whole video
+   to check three minutes; the section that shows AI answers to a blind task stays closed until the blind work is done.
    PICTURE: the item card: the text under check, the AI's answer in a tinted box, the marker's questions under it.
    COLOUR and TYPE: white ground, deep teal ink accent, verdict colours green and brick; Plex Sans, Source Serif for transcript text.
-   LAYOUT: title, sticky bar with progress and marker, section tabs, then the cards; two-column pairs stack below 700px.
+   LAYOUT: title, glossary, sticky bar with progress and marker, section tabs, then the cards; two-column pairs stack below 700px.
    SAVING: claude db and user capabilities (collection marks8a, doc id = uid + '__' + role + '__' + ref), localStorage fallback, copy-marks backup. */
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#111615);--panel:light-dark(#f4f7f6,#182020);--ink:light-dark(#16201e,#e4ebe9);--muted:light-dark(#5a6764,#9aa8a4);
 --line:light-dark(#dbe3e1,#2a3533);--acc:light-dark(#1f6b62,#71c2b4);--acc-ink:light-dark(#fff,#0c1514);
 --ok:light-dark(#2d7a4c,#6fcf95);--ok-soft:light-dark(#e2f2e8,#183326);--bad:light-dark(#a8432f,#ee9a86);--bad-soft:light-dark(#f8e5e0,#3a221c);
---ai:light-dark(#eef2fb,#1b2233);--ai-line:light-dark(#b9c6e6,#3a4a74);--hl:light-dark(#ffe58a,#5c4a0e)}
+--ai:light-dark(#eef2fb,#1b2233);--ai-line:light-dark(#b9c6e6,#3a4a74);--hl:light-dark(#ffe58a,#5c4a0e);--find:light-dark(#bfe3ff,#1f4a6b)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
 .wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,14px) 64px}
 header{padding:32px 0 8px}
 h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 10px;font-weight:600;text-wrap:balance}
-.lede{color:var(--muted);max-width:76ch;margin:0 0 6px}.lede b{color:var(--ink);font-weight:500}
-.bar{position:sticky;top:0;z-index:4;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0;display:grid;gap:10px}
+.lede{color:var(--muted);max-width:80ch;margin:0 0 8px}.lede b{color:var(--ink);font-weight:500}
+.gloss{margin:14px 0 0;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:0 16px}
+.gloss>summary{font-size:17px;font-weight:600;color:var(--ink)}
+.gloss dl{display:grid;grid-template-columns:minmax(130px,210px) minmax(0,1fr);gap:8px 16px;margin:0 0 16px}
+.gloss dt{font-weight:600}.gloss dd{margin:0;color:var(--ink)}
+.bar{position:sticky;top:0;z-index:4;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0;display:grid;gap:10px;margin-top:16px}
 .row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between}
 .count{font-variant-numeric:tabular-nums;font-size:15px}.count b{font-size:20px;font-weight:600}
 .meter{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
 .ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 label.sm{font-size:13px;color:var(--muted)}
 select,input[type=text],textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+input[type=search]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
 textarea{width:100%;min-height:44px;resize:vertical}
 button{font:inherit;cursor:pointer;min-height:44px;min-width:44px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 14px}
 button:disabled{cursor:not-allowed;opacity:.55}
+button[aria-pressed=true]:disabled{opacity:.92}
 button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .pill[aria-pressed=true],.tab[aria-selected=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
 .tabs{display:flex;flex-wrap:wrap;gap:8px}
 .tab{font-size:14px}.tab small{opacity:.85;font-variant-numeric:tabular-nums}
 .status{font-size:13px;color:var(--muted);min-height:1.3em}.status.warn,.warn{color:var(--bad)}
-.intro{margin:18px 0 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--muted);font-size:15px}
-.intro b{color:var(--ink);font-weight:500}
+.intro{margin:18px 0 0;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:16px}
+.intro h2{font-size:18px;margin:0 0 4px;font-weight:600}
+.intro p{margin:6px 0;color:var(--ink)}
+.steps{margin:6px 0 8px;padding-left:24px}.steps li{margin:5px 0}
+.ex{margin:10px 0 0}.ex>summary{color:var(--acc);font-weight:600}
+.exbox{border:2px dashed var(--ai-line);border-radius:12px;overflow:hidden;margin:10px 0;background:var(--bg)}
+.exlabel{background:var(--ai);padding:8px 16px;font-weight:600;font-size:14px;border-bottom:1px solid var(--ai-line)}
+.why{padding:10px 16px;background:var(--ok-soft);font-size:15px}
 .card{border:1px solid var(--line);border-radius:12px;margin:22px 0;overflow:hidden;background:var(--bg)}
+.exbox .card{border:0;margin:0;border-radius:0}
 .card.done{border-color:var(--ok)}
 .chead{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
 .chead b{color:var(--ink);font-weight:600}
 .body{padding:14px 16px;display:grid;gap:10px}
-.meta{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 12px}
-.meta a,.pt a{color:var(--acc);font-weight:500;font-size:14px}
-.ai{background:var(--ai);border:1px solid var(--ai-line);border-radius:8px;padding:8px 12px;font-size:14px}.ai b{font-weight:600}
+.meta{font-size:14px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center}
+.meta a,.pt a.lk,.tcl{color:var(--acc);font-weight:600;font-size:15px}
+.at{font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink);font-size:15px}
+.lk.off{color:var(--muted);font-weight:500}
+.notime{font-size:14px;color:var(--bad)}
+.cap{font-size:13px;color:var(--muted)}
+.ai{background:var(--ai);border:1px solid var(--ai-line);border-radius:8px;padding:8px 12px;font-size:15px}.ai b{font-weight:600}
 .txt{font-family:"Source Serif 4",Georgia,serif;font-size:16px;line-height:1.6;margin:0;color:var(--ink)}
 .txt .out{color:var(--muted)}
-.txt mark{background:var(--hl);color:var(--ink);border-radius:2px;padding:0 1px}
+.txt mark,.trbox mark.q{background:var(--hl);color:var(--ink);border-radius:2px;padding:0 1px}
 .gap{display:inline-block;margin:0 .3em;padding:0 .5em;border:1px dashed var(--line);border-radius:6px;font:13px "IBM Plex Sans",sans-serif;color:var(--muted)}
 .detail{font-size:17px;font-weight:600;line-height:1.35;margin:0}
 .pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid var(--line)}
 .pt{padding:14px 16px;display:grid;gap:8px;align-content:start}.pt+.pt{border-left:1px solid var(--line)}
-.tag{font-size:12px;font-weight:600;color:var(--acc);letter-spacing:.02em}
-.none{color:var(--muted);font-style:italic}
-.q{display:grid;gap:6px;padding-top:6px;border-top:1px dashed var(--line)}
-.ql{font-weight:500}.ql small{color:var(--muted);font-weight:400}
+.tag{font-size:13px;font-weight:600;color:var(--acc);letter-spacing:.02em;text-transform:uppercase}
+.none{color:var(--ink);background:var(--panel);border:1px dashed var(--line);border-radius:8px;padding:10px 12px;margin:0}
+.q{display:grid;gap:6px;padding-top:8px;border-top:1px dashed var(--line)}
+.ql{font-weight:600}.ql small{color:var(--muted);font-weight:400}
+.qnote{font-size:14px;color:var(--muted);margin:0}
 .opts{display:flex;flex-wrap:wrap;gap:8px}
 .opts button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
 .opts .no[aria-pressed=true]{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
 .opts .yes[aria-pressed=true]{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
 .opts .cannot_tell[aria-pressed=true]{background:var(--panel);border-color:var(--ink);color:var(--ink)}
-.codes{display:grid;gap:6px}
-.code{display:grid;grid-template-columns:minmax(150px,200px) minmax(0,1fr);gap:4px 12px;align-items:center}
+.codes{display:grid;gap:8px}
+.code{display:grid;grid-template-columns:minmax(200px,340px) minmax(0,1fr);gap:4px 14px;align-items:center}
 .code button{text-align:left}.code button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
 .def{font-size:14px;color:var(--muted)}
 .sub{margin-left:16px;padding-left:12px;border-left:3px solid var(--line)}
 .foot{padding:12px 16px;border-top:1px solid var(--line)}
 details{color:var(--muted)}details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--acc);font-weight:500}
-details pre,.trbox{white-space:pre-wrap;font:14px/1.55 "Source Serif 4",Georgia,serif;background:var(--panel);padding:10px;border-radius:8px;max-height:320px;overflow:auto;color:var(--ink)}
+.gloss>summary{color:var(--ink)}
+details pre{white-space:pre-wrap;font:14px/1.55 "Source Serif 4",Georgia,serif;background:var(--panel);padding:10px;border-radius:8px;max-height:320px;overflow:auto;color:var(--ink)}
+.find{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
+.fcount{font-size:14px;color:var(--muted)}
+.trnote{font-size:14px;color:var(--bad);margin:2px 0}
+.trbox{position:relative;font:15px/1.6 "Source Serif 4",Georgia,serif;background:var(--panel);padding:10px 12px;border-radius:8px;max-height:360px;overflow:auto;color:var(--ink)}
+.tp{margin:0 0 12px}
+.tcl{display:inline-block;margin-right:8px;font-variant-numeric:tabular-nums;font-family:"IBM Plex Sans",system-ui,sans-serif}
+.trbox mark.f{background:var(--find);color:var(--ink);border-radius:2px}
+.trbox mark.cur{outline:3px solid var(--acc)}
 .empty{padding:40px 0;color:var(--muted);text-align:center}
 .lock{margin:22px 0;padding:18px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:grid;gap:10px}
 .lock b{font-weight:600}
 .rc{display:grid;gap:4px}.rc .ans2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .rc .ai{margin:0}
-@media(max-width:700px){.pair,.rc .ans2{grid-template-columns:minmax(0,1fr)}.pt+.pt{border-left:0;border-top:1px solid var(--line)}.code{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.pair,.rc .ans2,.gloss dl{grid-template-columns:minmax(0,1fr)}.pt+.pt{border-left:0;border-top:1px solid var(--line)}.code{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.meter i{transition:none}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <header>
-<h1>Pilot gate marking</h1>
-<p class="lede">Five short sections. <b>1 and 2</b> check what the AI did to a transcript (is it right?). <b>3</b> is <b>blind</b>: you give the code for a pair of details without seeing the AI's code. <b>4 and 5</b> show AI answers, so they open only <b>after you have answered every item in section 3</b>; once you open them, your section 3 answers are locked.</p>
-<p class="lede">Choose "Can't tell" when the page does not give you enough to decide. Open a full transcript wherever one is offered. Every answer is saved as you go.</p>
+<h1>Checking the AI's work</h1>
+<p class="lede">An AI program read transcripts of videos in which people tell their near-death experience, and picked out the facts they state. <b>You are checking a sample of its work</b>, so we know how often it is right. There are five sections; do them in order. Each section starts with <b>what you do there</b>, in numbered steps, and a made-up example. Every item shows <b>time codes</b> that open YouTube at the right second, so you never need to watch a whole video. Your answers save as you go.</p>
+<p class="lede">Choose "Can't tell" whenever the page does not give you enough to decide.</p>
+<details class="gloss" id="gloss" open><summary>Words used on this page</summary>
+<dl>
+<dt>Telling</dt><dd>One video in which a person tells their story.</dd>
+<dt>Telling A and Telling B</dt><dd>Two videos of the same person. You are not told which one came first.</dd>
+<dt>AI</dt><dd>A computer program that reads text. Here it read the transcripts and made the choices you are checking. Where this page says "the AI says", that is what it chose.</dd>
+<dt>Transcript</dt><dd>The words of a video as text. They come from YouTube's automatic captions, so they can contain mistakes in spelling or wording.</dd>
+<dt>Segment</dt><dd>A stretch of a video's transcript that the AI treated as one piece, with a label for who is talking and which part of the story it is about.</dd>
+<dt>Detail</dt><dd>One fact the person states, picked out by the AI, together with the exact words it came from.</dd>
+<dt>Quote</dt><dd>Those exact words. They are shown highlighted, with some of the words around them.</dd>
+<dt>Time code</dt><dd>A mark such as 12:40 that says where in the video something is. The "Listen" link next to it opens YouTube at that moment (it starts about 3 seconds early so you hear the first words).</dd>
+<dt>Experiencer</dt><dd>The person who had the near-death experience.</dd>
+<dt>Interviewer or host</dt><dd>The person asking the questions or running the show.</dd>
+<dt>Someone else</dt><dd>Another guest, a narrator, or an advert being read.</dd>
+<dt>Story part</dt><dd>Which stretch of the story something belongs to, one of four:<br><b>NDE</b>: the experience itself, from the first unusual perception to the return.<br><b>BACKSTORY</b>: the medical or physical circumstances: the illness or accident, treatment, hospital, people present.<br><b>AFTER</b>: recovery and after-effects.<br><b>OTHER</b>: everything else: teaching, opinions, life before the event, introductions, sponsor reads, chat not about the story.</dd>
+<dt>Change code</dt><dd>Your choice, for a pair of details from Telling A and Telling B, of how they compare: the same, changed, contradicting, or one of them missing from the other telling.</dd>
+</dl></details>
 </header>
 
 <div class="bar" id="bar">
  <div class="row">
-  <div class="count" id="count"><b>0</b> of 0 marked</div>
+  <div class="count" id="count"><b>0</b> of 0 answered</div>
   <div class="ctl">
    <label class="sm" for="role">Marking as</label>
-   <select id="role"><option value="owner">Owner (every item)</option><option value="second_checker">Second checker (a 20% subset)</option></select>
+   <select id="role"><option value="owner">Owner (all items)</option><option value="second_checker">Second checker (a smaller set)</option></select>
    <input type="text" id="who" placeholder="Your name" aria-label="Your name" size="12">
   </div>
  </div>
@@ -107,9 +152,9 @@ details pre,.trbox{white-space:pre-wrap;font:14px/1.55 "Source Serif 4",Georgia,
  <div class="tabs" id="tabs" role="tablist" aria-label="Sections"></div>
  <div class="row">
   <div class="ctl" role="group" aria-label="Show">
-   <button class="pill" data-f="all" aria-pressed="true">All</button>
-   <button class="pill" data-f="todo" aria-pressed="false">Unmarked</button>
-   <button id="next">Next unmarked</button>
+   <button class="pill" data-f="all" aria-pressed="true">All items</button>
+   <button class="pill" data-f="todo" aria-pressed="false">Not answered yet</button>
+   <button id="next">Next item to answer</button>
   </div>
   <div class="status" id="status" aria-live="polite">Loading…</div>
  </div>
@@ -118,18 +163,22 @@ details pre,.trbox{white-space:pre-wrap;font:14px/1.55 "Source Serif 4",Georgia,
 <div id="intro"></div>
 <main id="list"><p class="empty">Loading the items…</p></main>
 
-<details><summary>Backup: copy my marks as text</summary>
-<p>Marks save to this page automatically. If saving fails, copy this and paste it to Claude.</p>
-<button id="copy">Copy marks</button><pre id="dump"></pre></details>
+<details><summary>Backup: copy my answers as text</summary>
+<p>Answers save to this page automatically. If saving fails, copy this and paste it to Claude.</p>
+<button id="copy">Copy answers</button><pre id="dump"></pre></details>
 </div>
 <script>
 {
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 /*PURE-BEGIN (no DOM in this block: a test runs it and compares it with scripts/retelling-study/s6/pilot-config.ts checkFields)*/
-const SPEAKERS=['EXPERIENCER','INTERVIEWER','OTHER'], TYPES=['NDE','BACKSTORY','AFTER','OTHER'], SUBTYPES=['MORE_SPECIFIC','LESS_SPECIFIC','OTHER_SHIFT'], YN=['yes','no','cannot_tell'];
-const BLIND_CODES=['CONSISTENT','SIMILAR','CONTRADICTORY','ONLY_A','ONLY_B','OTHER','NOT_COVERED','NOT_SAME_DETAIL','CANNOT_TELL'];
-const REVIEW_CODES=BLIND_CODES.filter(c=>c!=='CONTRADICTORY'&&c!=='CANNOT_TELL');
+const SPEAKERS=['EXPERIENCER','INTERVIEWER','OTHER'], SPEAKER_CHOICES=SPEAKERS.concat(['MIXED']), TYPES=['NDE','BACKSTORY','AFTER','OTHER'];
+const ORIGINS=['VOLUNTEERED','SPECIFIC_Q','INTERVIEWER','OTHER_PERSON'], SUBTYPES=['MORE_SPECIFIC','LESS_SPECIFIC','OTHER_SHIFT'], YN=['yes','no','cannot_tell'];
+const BLIND_CODES=['CONSISTENT','SIMILAR','CONTRADICTORY','ONLY_A','ONLY_B','OTHER','NOT_COVERED','NOT_SAME_DETAIL','MISSED_MATCH','CANNOT_TELL'];
+/** The answers a card offers, by which of its two sides hold a detail ('ab', 'a', 'b', ''). */
+const blindCodesFor=shown=>shown==='ab'?['CONSISTENT','SIMILAR','CONTRADICTORY','NOT_SAME_DETAIL','OTHER','CANNOT_TELL']
+ :shown==='a'?['ONLY_A','NOT_COVERED','MISSED_MATCH','OTHER','CANNOT_TELL']:shown==='b'?['ONLY_B','NOT_COVERED','MISSED_MATCH','OTHER','CANNOT_TELL']:['NOT_COVERED','MISSED_MATCH','OTHER','CANNOT_TELL'];
+const REVIEW_CODES=blindCodesFor('ab').filter(c=>c!=='CONTRADICTORY'&&c!=='CANNOT_TELL');
 const VERDICTS=['agree','disagree','cannot_tell'], RULINGS=['primary_right','recall_right','both_wrong','cannot_tell'];
 const KINDS=['s2_span','s3_detail','s4_change_blind','s4_contradiction_review','recall_ruling'];
 const BLIND_KINDS=['s4_change_blind'], AFTER_KINDS=['s4_contradiction_review','recall_ruling'];
@@ -139,10 +188,13 @@ function fieldsError(kind,f){
  if(!f||typeof f!=='object')return 'no fields';
  if(kind==='s2_span'){
   if(!inList(YN,f.speaker_right))return 'speaker_right missing'; if(!inList(YN,f.type_right))return 'type_right missing';
-  if(f.speaker_right==='no'&&!inList(SPEAKERS,f.correct_speaker))return 'correct_speaker missing'; if(f.speaker_right!=='no'&&f.correct_speaker!=null)return 'correct_speaker given without a no';
+  if(f.speaker_right==='no'&&!inList(SPEAKER_CHOICES,f.correct_speaker))return 'correct_speaker missing'; if(f.speaker_right!=='no'&&f.correct_speaker!=null)return 'correct_speaker given without a no';
   if(f.type_right==='no'&&!inList(TYPES,f.correct_type))return 'correct_type missing'; if(f.type_right!=='no'&&f.correct_type!=null)return 'correct_type given without a no';
   return null}
- if(kind==='s3_detail'){for(const k of ['quote_real','speaker_right','one_detail'])if(!inList(YN,f[k]))return k+' missing';return null}
+ if(kind==='s3_detail'){
+  for(const k of ['quote_real','speaker_right','one_detail'])if(!inList(YN,f[k]))return k+' missing';
+  if(f.speaker_right==='no'&&!inList(ORIGINS,f.correct_origin))return 'correct_origin missing'; if(f.speaker_right!=='no'&&f.correct_origin!=null)return 'correct_origin given without a no';
+  return null}
  if(kind==='s4_change_blind'){
   if(!inList(BLIND_CODES,f.code))return 'code missing'; if(f.code==='SIMILAR'&&!inList(SUBTYPES,f.subtype))return 'subtype missing for SIMILAR';
   if(f.code!=='SIMILAR'&&f.subtype!=null)return 'subtype given without SIMILAR'; return null}
@@ -159,9 +211,25 @@ const isComplete=(kind,f)=>fieldsError(kind,f)===null;
 function setField(kind,f,name,value){
  const g={...(f||{}),[name]:value};
  if(kind==='s2_span'){if(name==='speaker_right'&&value!=='no')delete g.correct_speaker;if(name==='type_right'&&value!=='no')delete g.correct_type}
+ if(kind==='s3_detail'&&name==='speaker_right'&&value!=='no')delete g.correct_origin;
  if(kind==='s4_change_blind'&&name==='code'&&value!=='SIMILAR')delete g.subtype;
  if(kind==='s4_contradiction_review'){if(name==='verdict'&&value!=='disagree'){delete g.code;delete g.subtype}if(name==='code'&&value!=='SIMILAR')delete g.subtype}
  return g}
+/** One choice among the AI's own labels and the extra answers becomes the stored right / not right and the correct label. */
+function choiceFields(aiLabel,choice,rightKey,correctKey){
+ if(choice==='cannot_tell')return {[rightKey]:'cannot_tell'};
+ if(choice===aiLabel)return {[rightKey]:'yes'};
+ return {[rightKey]:'no',[correctKey]:choice}}
+/** What the marker chose, read back from the stored fields. */
+function choiceOf(f,aiLabel,rightKey,correctKey){
+ const v=f&&f[rightKey];return v==='yes'?aiLabel:v==='no'?(f[correctKey]||undefined):v==='cannot_tell'?'cannot_tell':undefined}
+/** Applies a click on a button of a segment card (who is talking / which part of the story) or on any other button. */
+function applyAnswer(kind,f,name,value,item){
+ if(kind==='s2_span'&&(name==='speaker_choice'||name==='type_choice')){
+  const sp=name==='speaker_choice', rk=sp?'speaker_right':'type_right', ck=sp?'correct_speaker':'correct_type', ai=item&&item.ai?(sp?item.ai.speaker:item.ai.segment_type):null;
+  const g={...(f||{})};delete g[rk];delete g[ck];
+  return {...g,...choiceFields(ai,value,rk,ck)}}
+ return setField(kind,f,name,value)}
 const itemsFor=(items,role)=>items.filter(i=>role==='owner'||i.second_checker);
 const markKey=(role,ref)=>role+'__'+ref;
 /** Blind items this marker was given, and how many are answered completely. */
@@ -172,24 +240,79 @@ function blindProgress(items,marks,role){
 const sectionLocked=(kind,unlocked)=>AFTER_KINDS.includes(kind)&&!unlocked;
 const canUnlock=(items,marks,role)=>{const p=blindProgress(items,marks,role);return p.done===p.total};
 const blindEditable=(kind,unlocked)=>!(BLIND_KINDS.includes(kind)&&unlocked);
+/** Seconds as m:ss, or h:mm:ss over an hour. */
+const fmt=t=>{t=Math.max(0,Math.floor(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return h?h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'):m+':'+String(s).padStart(2,'0')};
+/** Character ranges [from, to, 'f'] of the words typed in the search box: case does not matter, punctuation and spacing between words do not matter. */
+function findMatches(text,q){
+ const w=String(q||'').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+ if(!w.length||w.join('').length<2)return [];
+ const re=new RegExp(w.join('[^\\p{L}\\p{N}]+'),'giu'), out=[];let m;
+ while((m=re.exec(text))&&out.length<500){out.push([m.index,m.index+m[0].length,'f']);if(m[0].length===0)re.lastIndex++}
+ return out}
+/** The transcript cut into paragraphs at the marks [offset, second|null], each paragraph a list of pieces {t, c} where c says which highlights cover it ('' | 'q' | 'f' | 'fq'). */
+function paragraphs(text,marks,ranges){
+ const starts=[],secs=[];
+ for(const m of (marks||[])){if(m[0]>=0&&m[0]<text.length&&(!starts.length||m[0]>starts[starts.length-1])){starts.push(m[0]);secs.push(m[1]==null?null:m[1])}}
+ if(!starts.length||starts[0]!==0){starts.unshift(0);secs.unshift(null)}
+ const cuts=new Set([0,text.length]);
+ starts.forEach(s=>cuts.add(s));(ranges||[]).forEach(r=>{cuts.add(Math.max(0,r[0]));cuts.add(Math.min(text.length,r[1]))});
+ const pts=[...cuts].filter(x=>x>=0&&x<=text.length).sort((a,b)=>a-b), out=[];let pi=-1;
+ for(let k=0;k+1<pts.length;k++){
+  const a=pts[k],b=pts[k+1];
+  while(pi+1<starts.length&&starts[pi+1]<=a)pi++;
+  if(!out.length||out[out.length-1].p!==pi)out.push({p:pi,sec:secs[pi],pieces:[]});
+  const c=(ranges||[]).filter(r=>r[0]<=a&&r[1]>=b).map(r=>r[2]).sort().join('');
+  out[out.length-1].pieces.push({t:text.slice(a,b),c})}
+ return out}
 /*PURE-END*/
 
-const SECTIONS={
- s2_span:{title:'1. Spans',label:'span',intro:'<b>Check the segmentation.</b> Each card is one stretch of a transcript that the AI marked as one segment, with who it says is speaking and what part of the story it is about. A few words just outside the span are shown in grey for context. If the span is long, the middle is left out and the gap says how many words.'},
- s3_detail:{title:'2. Details',label:'detail',intro:'<b>Check the extracted details.</b> Each card is one detail the AI listed, with the passage it quoted for it (highlighted, with the words around it). Three questions: is the quote real, does the speaker match, and is it exactly one detail?'},
- s4_change_blind:{title:'3. Change codes (blind)',label:'pair',intro:'<b>Blind.</b> The two tellings are called A and B; you are not told which was earlier. Read the two details (and the passage each came from) and choose the code from the codebook. You do not see the AI\'s code. Open the full transcript of a telling when you need to know whether it covered that part of the story. When every card here is answered you can open sections 4 and 5, and these answers lock.'},
- s4_contradiction_review:{title:'4. Contradictions (AI code shown)',label:'pair',intro:'<b>Every pair the AI coded CONTRADICTORY.</b> Do you agree that the two versions cannot both be true? If not, which code would you give?'},
- recall_ruling:{title:'5. Second model (disagreements)',label:'item',intro:'<b>Rulings.</b> A second model re-checked 15 pairs for contradictions. Where the two models differ, say which is right. Here the tellings are called earlier and later.'}
-};
-const ORIGIN={VOLUNTEERED:'the experiencer, unprompted or after an open question',SPECIFIC_Q:'the experiencer, after a specific or leading question',INTERVIEWER:'the interviewer',UNCLEAR:'unclear who said it'};
-const SPEAKER_L={EXPERIENCER:'the experiencer',INTERVIEWER:'the interviewer or host',OTHER:'someone else (another guest, a narrator, an ad read)'};
-const TYPE_L={NDE:'the experience itself, from the first unusual perception to the return',BACKSTORY:'the medical or physical circumstances: illness or accident, treatment, hospital, people present',AFTER:'recovery and after-effects',OTHER:'teaching, opinions, life before the event, anything else'};
-const STORED_L={CONSISTENT:'consistent',SIMILAR:'similar',CONTRADICTORY:'contradictory',OMITTED:'only in the earlier telling',NEW:'only in the later telling',OTHER:'other',NOT_COVERED:'not covered',NOT_SAME_DETAIL:'not the same detail'};
+const PART_L={NDE:'the experience itself',BACKSTORY:'the medical or physical circumstances',AFTER:'recovery and after-effects',OTHER:'everything else'};
+const PART_DEF={NDE:'the experience itself, from the first unusual perception to the return',BACKSTORY:'the medical or physical circumstances: the illness or accident, treatment, hospital, people present',AFTER:'recovery and after-effects',OTHER:'everything else: teaching, opinions, life before the event, introductions, sponsor reads, chat not about the story'};
+const WHO_L={EXPERIENCER:'The experiencer',INTERVIEWER:'The interviewer or host',OTHER:'Someone else',MIXED:'More than one person'};
+const WHO_AI={EXPERIENCER:'the experiencer',INTERVIEWER:'the interviewer or host',OTHER:'someone else (another guest, a narrator or an advert)'};
+const ORIGIN_AI={VOLUNTEERED:'said by the experiencer without being asked (on their own, or after an open question such as "tell us what happened")',SPECIFIC_Q:'said by the experiencer in answer to a specific question (for example "was there a tunnel?")',INTERVIEWER:'said by the interviewer or host (a recap, a suggestion, or an assumption inside a question)',UNCLEAR:'unclear who said it'};
+const ORIGIN_PICK={VOLUNTEERED:'The experiencer, without being asked',SPECIFIC_Q:'The experiencer, answering a specific question',INTERVIEWER:'The interviewer or host',OTHER_PERSON:'Someone else'};
+const CODE_PLAIN={CONSISTENT:'the same, maybe in different words',SIMILAR:'the same detail, changed in degree or exactness',CONTRADICTORY:'they cannot both be true',OMITTED:'in the earlier telling only',NEW:'in the later telling only',OTHER:'a repetition, correction or aside',NOT_COVERED:'the other telling does not cover that part of the story',NOT_SAME_DETAIL:'not the same detail'};
+const VERDICT_PLAIN={yes:'yes, the same event',no:'no, different events',unclear:'unclear',unverified:'said yes or no, but gave evidence that could not be checked',not_retried_allowance:'gave no usable answer',not_retried_cap:'gave no usable answer',no_api_answer:'gave no usable answer',no_answer:'gave no usable answer'};
 const YNL={yes:'Yes',no:'No',cannot_tell:"Can't tell"};
+const GLOSS_NOTE='If a word on this page is unclear, the box "Words used on this page" at the top explains it.';
 
-const S={DATA:null,AFTER:null,TRANS:null,db:null,uid:null,marks:{},unlocks:{},section:'s2_span',filter:'all'};
+const SECTIONS={
+ s2_span:{title:'1. Segments',label:'Segment',what:'Check each segment',
+  steps:['Each card shows one <b>segment</b>: a stretch of a video that the AI treated as one piece. It also shows who the AI says is talking and which story part it says the segment is about. The grey words are just outside the segment, for context.','Read the segment. To hear it, use the time code: <b>Listen</b> opens YouTube at the start of the segment.','Answer who is really talking for the whole segment.','Answer which part of the story the segment is about.']},
+ s3_detail:{title:'2. Details',label:'Detail',what:'Check each detail',
+  steps:['Each card shows one <b>detail</b> the AI picked out, and the <b>quote</b>: the exact words it came from, highlighted, with some words around them.','To hear it, use the time code: <b>Listen</b> opens YouTube at the quote.','Answer three questions: are the highlighted words really in the video and do they back up the detail; is the AI right about who said them; is it one single fact.']},
+ s4_change_blind:{title:'3. Compare two tellings (blind)',label:'Match',what:'Compare a detail from Telling A with Telling B',
+  steps:['<b>Same person, two videos:</b> Telling A and Telling B. You are not told which one came first.','The AI picked out the details of each telling and matched them up. Each card is <b>one match</b>: a detail from A and its match from B, or a detail from one telling for which the AI found <b>no match</b> in the other. The highlighted words are the quote the detail came from.','Read both (use the time codes and the transcripts, with their search box) and choose <b>how they compare</b>.','You do <b>not</b> see the AI\'s choice. When every card here is answered you can open sections 4 and 5, and these answers lock.']},
+ s4_contradiction_review:{title:'4. Contradictions',label:'Pair',what:'Check each pair the AI called contradictory',
+  steps:['Here the AI\'s choices are shown. For each pair below, <b>the AI said the two details cannot both be true</b>.','Read both details (use the time codes) and decide whether you agree.','If you disagree, say how you would describe the pair instead.']},
+ recall_ruling:{title:'5. Second AI',label:'Disagreement',what:'Decide which AI is right',
+  steps:['A <b>second AI</b> (a different, larger AI model) was asked the same question as the first AI, on {pairs} pairs of tellings. Where the two AIs gave different answers, you make a <b>ruling</b>: your decision about which of them is right.','Each card says what the first AI said and what the second AI said.','Read the details (use the time codes) and choose: the first is right, the second is right, both are wrong, or can\'t tell.']}
+};
+
+/** Made-up examples, one per section (the blind section has one for each shape of card). Not data. */
+const EXAMPLES={
+ s2_span:[{item:{kind:'s2_span',n:'',video_id:'x',title:'Example video (made up)',channel:'Example channel',has_times:true,listen_t:757,listen_end:905,ai:{speaker:'INTERVIEWER',segment_type:'NDE'},span:{words:13,head:'So then what did you see when you left your body? Take your time.',gap_words:0,tail:'',before:'thank you so much for joining us today.',after:'Well, first I felt very light.'}},
+  fields:{speaker_right:'yes',type_right:'yes'},why:'The host is asking the question, so the host is the one talking. The question is about the experience itself, so that is the story part (when someone other than the experiencer speaks, choose what their words are about).'}],
+ s3_detail:[{item:{kind:'s3_detail',n:'',video_id:'x',title:'Example video (made up)',channel:'Example channel',has_times:true,listen_t:1210,detail_text:'She saw a bright light at the end of a tunnel.',ctx:{before:'was there a tunnel? yes there was a long dark tunnel and',quote:'there was this bright light way down at the end of it',after:'and I started moving toward it',located:true},ai:{origin:'VOLUNTEERED'}},
+  fields:{quote_real:'yes',speaker_right:'no',correct_origin:'SPECIFIC_Q',one_detail:'yes'},why:'The highlighted words are in the video and back up the detail, and it is one fact. But the interviewer had just asked "was there a tunnel?", so the AI is wrong that she said it without being asked.'}],
+ s4_change_blind:[
+  {item:{kind:'s4_change_blind',n:'',a:{present:true,video_id:'x',has_times:true,listen_t:1210,detail_text:'He was driving about 60 miles an hour.',ctx:{before:'it was raining and',quote:'we were doing maybe sixty miles an hour',after:'when the truck pulled out',located:true}},b:{present:true,video_id:'y',has_times:true,listen_t:845,detail_text:'He was driving very fast.',ctx:{before:'it was raining and',quote:'he was going really fast',after:'when the truck came out of nowhere',located:true}}},
+   fields:{code:'SIMILAR',subtype:'LESS_SPECIFIC'},why:'Both tellings describe the same moment, but Telling B ("very fast") is vaguer than Telling A ("about 60 miles an hour"): the same detail, less specific.'},
+  {item:{kind:'s4_change_blind',n:'',a:{present:true,video_id:'x',has_times:true,listen_t:540,detail_text:'The nurse held her hand in the ambulance.',ctx:{before:'all the way to the hospital',quote:'the nurse never let go of my hand',after:'and kept talking to me',located:true}},b:{present:false,video_id:'y'}},
+   fields:{code:'ONLY_A'},why:'Telling B does describe the ambulance ride, so it covers this part of the story, but a search of its transcript for "nurse" and "hand" finds nothing: the detail is in Telling A only.'}],
+ s4_contradiction_review:[{item:{kind:'s4_contradiction_review',n:'',story_part:'BACKSTORY',a:{present:true,video_id:'x',has_times:true,listen_t:300,detail_text:'Her husband was in the room.',ctx:{before:'when they wheeled me in',quote:'my husband was standing right there',after:'holding my coat',located:true}},b:{present:true,video_id:'y',has_times:true,listen_t:410,detail_text:'Her husband was out of town.',ctx:{before:'I came to in the hospital and',quote:'my husband was away on business that week',after:'so a friend drove me',located:true}}},
+  fields:{verdict:'agree'},why:'Both tellings are about the same moment, and he cannot be in the room and out of town at once. So the two cannot both be true: agree.'}],
+ recall_ruling:[{item:{kind:'recall_ruling',n:'',type:'recall_only',earlier:{present:true,video_id:'x',has_times:true,listen_t:300,detail_text:'The door was locked.',ctx:{before:'I tried to get out but',quote:'the door was locked from the outside',after:'so I waited',located:true}},later:{present:true,video_id:'y',has_times:true,listen_t:410,detail_text:'The door was open.',ctx:{before:'I walked straight to the exit and',quote:'the door was standing wide open',after:'and the light came in',located:true}},primary:{kind:'paired',code:'OTHER'},recall:{kind:'paired',code:'CONTRADICTORY'}},
+  fields:{ruling:'recall_right'},why:'Locked and standing open cannot both be true of the same door at the same moment, so the second AI, which said they cannot both be true, is right.'}]
+};
+
+const S={DATA:null,AFTER:null,TRANS:null,db:null,uid:null,marks:{},unlocks:{},section:'s2_span',filter:'all',tr:{}};
+let EX=false;
 const role=$('#role'), who=$('#who'), status=$('#status');
 try{role.value=localStorage.getItem('marks8a.role')||'owner';who.value=localStorage.getItem('marks8a.who')||''}catch(e){}
+try{if(localStorage.getItem('marks8a.gloss')==='closed')$('#gloss').open=false}catch(e){}
+$('#gloss').addEventListener('toggle',()=>{try{localStorage.setItem('marks8a.gloss',$('#gloss').open?'open':'closed')}catch(e){}});
 const say=(t,warn)=>{status.textContent=t;status.classList.toggle('warn',!!warn)};
 const lsk=k=>'marks8a.'+(S.DATA?S.DATA.build_id:'x')+'.'+k;
 const unlocked=()=>!!S.unlocks[role.value];
@@ -199,123 +322,222 @@ const rec=i=>S.marks[markKey(role.value,i.ref)];
 const done=i=>{const m=rec(i);return !!(m&&m.complete)};
 const total=kind=>{const c=S.DATA.sections[kind];return role.value==='owner'?c.n:c.n_second};
 const doneCount=kind=>mine(kind).filter(done).length;
-const yt=(id,t)=>'https://www.youtube.com/watch?v='+encodeURIComponent(id)+(t!=null?'&t='+t+'s':'');
-const fmt=t=>{t=Math.max(0,Math.floor(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return h?h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'):m+':'+String(s).padStart(2,'0')};
-const listen=(id,t)=>t!=null?`<a href="${yt(id,t)}" target="_blank" rel="noopener">Listen ▶ at ${fmt(t)}</a>`:'<span class="meta">no time available for this passage</span>';
-const openYt=id=>`<a href="${yt(id)}" target="_blank" rel="noopener">Open on YouTube</a>`;
+const yt=(id,t)=>{const s=Math.floor(Number(t));return 'https://www.youtube.com/watch?v='+encodeURIComponent(id)+(t!=null&&Number.isFinite(s)&&s>=0?'&t='+s+'s':'')};
+const dis=()=>EX?'disabled':'';
+
+// ---- time codes -------------------------------------------------------------------------------------------------------------
+const lnk=(id,t,text)=>EX?`<span class="lk off">${text}</span>`:`<a class="lk" href="${yt(id,t)}" target="_blank" rel="noopener">${text}</a>`;
+const NOTIME='No time codes for this video: use the transcript below.';
+const LOST='No time code could be found for this passage: use the transcript below and search for a few of its words.';
+const APPROX='(approximate: the exact words were not found in the captions, so the link starts a little before them)';
+/** "at 12:40  Listen" for a detail's quote ("at about" when the time is approximate); a plain message when the video has no caption times; nothing when the time codes are switched off. */
+function timeLine(s){
+ if(s.has_times===undefined&&s.listen_t===undefined)return '';
+ if(s.has_times===false)return `<div class="meta"><span class="notime">${NOTIME}</span></div>`;
+ if(s.listen_t==null)return `<div class="meta"><span class="notime">${LOST}</span></div>`;
+ return `<div class="meta"><span class="at">at ${s.t_approx?'about ':''}${fmt(s.listen_t)}</span>${lnk(s.video_id,s.listen_t,'Listen ▶')}${s.t_approx?`<span class="cap">${APPROX}</span>`:''}</div>`}
+/** "from 12:40 to 15:05  Listen" for a segment. */
+function rangeLine(i){
+ if(i.has_times===false)return `<span class="notime">${NOTIME}</span>`;
+ if(i.listen_t==null)return `<span class="notime">${LOST}</span>`;
+ const e=i.listen_end, a0=i.t_approx?'about ':'', a1=i.end_approx?'about ':'';
+ return `<span class="at">${e!=null?'from '+a0+fmt(i.listen_t)+' to '+a1+fmt(e):'at '+a0+fmt(i.listen_t)}</span>${lnk(i.video_id,i.listen_t,'Listen ▶ (starts at '+fmt(i.listen_t)+')')}${i.t_approx||i.end_approx?`<span class="cap">${APPROX}</span>`:''}`}
 
 function ctxHtml(c){
  if(!c)return '';
- if(!c.located)return `<p class="txt"><span class="warn">Not found where it was recorded. The quote as the AI gave it:</span> <mark>${esc(c.quote)}</mark></p>`;
+ if(!c.located)return `<p class="txt"><span class="warn">The quote could not be found where it was recorded. It is shown here as the AI gave it:</span> <mark>${esc(c.quote)}</mark></p>`;
  return `<p class="txt">${c.before?'… <span class="out">'+esc(c.before)+'</span> ':''}<mark>${esc(c.quote)}</mark>${c.after?' <span class="out">'+esc(c.after)+'</span> …':''}</p>`}
-function yn(f,label,cur,hint){return `<div class="q" role="group" aria-label="${esc(label)}"><div class="ql">${label}${hint?` <small>${hint}</small>`:''}</div><div class="opts">${YN.map(v=>`<button class="${v}" data-f="${f}" data-v="${v}" aria-pressed="${cur===v}">${YNL[v]}</button>`).join('')}</div></div>`}
-function pick(f,label,list,cur,labels){return `<div class="q sub" role="group" aria-label="${esc(label)}"><div class="ql">${label}</div><div class="opts">${list.map(v=>`<button data-f="${f}" data-v="${v}" aria-pressed="${cur===v}">${esc(labels&&labels[v]?v+' ('+labels[v]+')':v)}</button>`).join('')}</div></div>`}
+function yn(f,label,cur,hint){return `<div class="q" role="group" aria-label="${esc(label)}"><div class="ql">${label}${hint?` <small>${hint}</small>`:''}</div><div class="opts">${YN.map(v=>`<button class="${v}" data-f="${f}" data-v="${v}" aria-pressed="${cur===v}" ${dis()}>${YNL[v]}</button>`).join('')}</div></div>`}
+function btnRow(f,label,list,cur,labelOf,off){return `<div class="q sub" role="group" aria-label="${esc(label)}"><div class="ql">${label}</div><div class="opts">${list.map(v=>`<button data-f="${f}" data-v="${v}" aria-pressed="${cur===v}" ${dis()||(off&&off===v?'disabled title="That is what the AI said"':'')}>${esc(labelOf(v))}</button>`).join('')}</div></div>`}
 
-function spanBody(i,f){
+// ---- the five kinds of card ------------------------------------------------------------------------------------------------
+function segmentBody(i,f){
  const s=i.span, ai=i.ai;
- return `<div class="body"><div class="meta"><span>${esc(i.title||'untitled')}</span><span>${esc(i.channel||'')}</span><span>${s.words} words in this span</span>${listen(i.video_id,i.listen_t)}${openYt(i.video_id)}</div>
- <div class="ai">The AI says: <b>${esc(SPEAKER_L[ai.speaker]||ai.speaker)}</b> is speaking, and the segment is about <b>${esc(ai.segment_type)}</b>.</div>
- <p class="txt">${s.before?'<span class="out">… '+esc(s.before)+'</span> ':''}${esc(s.head)}${s.gap_words?` <span class="gap">[… ${s.gap_words} words …]</span> ${esc(s.tail)}`:''}${s.after?' <span class="out">'+esc(s.after)+' …</span>':''}</p>
- ${yn('speaker_right','Is the speaker right?',f.speaker_right,'(grey words are outside the span)')}
- ${f.speaker_right==='no'?pick('correct_speaker','Who is speaking?',SPEAKERS,f.correct_speaker,null):''}
- ${yn('type_right','Is the segment type right?',f.type_right)}
- ${f.type_right==='no'?pick('correct_type','What is it about?',TYPES,f.correct_type,null):''}
- <details><summary>What the speakers and types mean</summary><p>Speakers: ${Object.entries(SPEAKER_L).map(([k,v])=>`<b>${k}</b>, ${v}`).join('; ')}.</p><p>Types: ${Object.entries(TYPE_L).map(([k,v])=>`<b>${k}</b>, ${v}`).join('; ')}.</p></details></div>`}
+ const who=choiceOf(f,ai.speaker,'speaker_right','correct_speaker'), part=choiceOf(f,ai.segment_type,'type_right','correct_type');
+ return `<div class="body"><div class="meta"><span><b>${esc(i.title||'untitled')}</b></span><span>${esc(i.channel||'')}</span><span>about ${s.words} words long</span></div>
+ <div class="meta">${rangeLine(i)}</div>
+ <div class="ai">The AI says: <b>${esc(WHO_AI[ai.speaker]||ai.speaker)}</b> is talking in this whole segment, and it is about <b>${esc(ai.segment_type)}</b> (${esc(PART_L[ai.segment_type]||'')}).</div>
+ <p class="txt">${s.before?'<span class="out">… '+esc(s.before)+'</span> ':''}${esc(s.head)}${s.gap_words?` <span class="gap">[… ${s.gap_words} words not shown …]</span> ${esc(s.tail)}`:''}${s.after?' <span class="out">'+esc(s.after)+' …</span>':''}</p>
+ <div class="cap">The grey words are outside the segment (they are only here for context).</div>
+ <div class="q" role="group" aria-label="Who is talking"><div class="ql">Who is talking for this whole segment?</div>
+  <div class="opts">${SPEAKER_CHOICES.concat(['cannot_tell']).map(v=>`<button data-f="speaker_choice" data-v="${v}" aria-pressed="${who===v}" ${dis()}>${v==='cannot_tell'?"Can't tell":WHO_L[v]}</button>`).join('')}</div>
+  <p class="qnote">This is about <b>who</b> is talking, not about spelling: the words are YouTube's automatic captions and may have errors. If more than one person talks in the segment, choose "More than one person".</p></div>
+ <div class="q" role="group" aria-label="Which part of the story"><div class="ql">Which part of the story is this segment about? <small>(when the interviewer or someone else is talking, choose what their words are about)</small></div>
+  <div class="codes">${TYPES.map(v=>`<div class="code"><button data-f="type_choice" data-v="${v}" aria-pressed="${part===v}" ${dis()}>${v}: ${esc(PART_L[v])}</button><span class="def">${esc(PART_DEF[v])}</span></div>`).join('')}
+   <div class="code"><button data-f="type_choice" data-v="cannot_tell" aria-pressed="${part==='cannot_tell'}" ${dis()}>Can't tell</button><span class="def">You cannot decide from what is shown.</span></div></div></div>
+ ${trigger(i,'self')}</div>`}
 
-function detailQuestions(f){
- return yn('quote_real','Is the quote real?',f.quote_real,'(it supports the detail and is said in this video)')
-  +yn('speaker_right','Is the speaker right?',f.speaker_right,'(the person the AI names said it)')
-  +yn('one_detail','Is it exactly one detail?',f.one_detail,'(not two details run together, not several)')}
+function detailBody(i,f){
+ return `<div class="body"><div class="meta"><span><b>${esc(i.title||'untitled')}</b></span><span>${esc(i.channel||'')}</span></div>
+ <div class="cap">The detail the AI picked out:</div><p class="detail">${esc(i.detail_text)}</p>
+ <div class="cap">The words it came from (the quote, highlighted) and the words around them:</div>${ctxHtml(i.ctx)}${timeLine(i)}
+ <div class="ai">The AI says this detail was <b>${esc(ORIGIN_AI[i.ai.origin]||i.ai.origin)}</b>.</div>
+ ${yn('quote_real','Are the highlighted words in the video, and do they back up the detail as the AI wrote it?',f.quote_real)}
+ ${yn('speaker_right','Is the AI right about who said it (the line above that starts "The AI says this detail was")?',f.speaker_right)}
+ ${f.speaker_right==='no'?btnRow('correct_origin','Then who said it, and how did it come up?',['VOLUNTEERED','SPECIFIC_Q','INTERVIEWER','OTHER_PERSON'],f.correct_origin,v=>ORIGIN_PICK[v],i.ai.origin):''}
+ ${yn('one_detail','Is this one single fact (not two or more facts bundled together)?',f.one_detail)}
+ ${trigger(i,'self')}</div>`}
 
-function trigger(i,side){const s=i[side];if(!s||!S.DATA.has_transcripts||!s.video_id)return '';return `<details class="tr" data-side="${side}" data-v="${esc(s.video_id)}"><summary>Show the full transcript</summary><div class="trbox" aria-live="polite">Loading…</div></details>`}
+function trigger(i,side){
+ if(EX||!S.DATA.has_transcripts)return '';
+ const s=side==='self'?i:i[side];if(!s||!s.video_id)return '';
+ const name=side==='a'?'Telling A':side==='b'?'Telling B':side==='earlier'?'the earlier video':side==='later'?'the later video':'this video';
+ const key=i.ref+'|'+side, st=S.tr[key]||{};
+ return `<details class="tr" data-side="${side}" data-key="${esc(key)}" data-v="${esc(s.video_id)}" ${st.open?'open':''}><summary>Show the full transcript of ${name} (time codes and a search box)</summary>
+ <div class="find"><label class="sm">Find in this transcript <input type="search" class="fq" placeholder="type a few words" size="22" value="${esc(st.q||'')}"></label><button class="fnext" type="button">Next match</button><span class="fcount" aria-live="polite"></span></div>
+ <div class="trnote"></div><div class="trbox" tabindex="0" aria-label="Full transcript of ${name}">Loading…</div></details>`}
+
 function sideHtml(i,side,name){
- const s=i[side];
- if(!s.present)return `<div class="pt"><div class="tag">${name}</div><p class="none">No detail from this telling was listed for this pair.</p>${trigger(i,side)}</div>`;
- return `<div class="pt"><div class="tag">${name}</div><p class="detail">${esc(s.detail_text)}</p><div class="meta"><span>${esc(ORIGIN[s.origin]||s.origin||'')}</span>${s.event?`<span>event: ${esc(s.event)}</span>`:''}</div>${ctxHtml(s.ctx)}<div class="meta">${s.listen_t!==undefined?listen(s.video_id,s.listen_t):''}${i.kind==='s4_change_blind'?'':openYt(s.video_id)}</div>${trigger(i,side)}</div>`}
-function codeList(i,f,codes,editable){
- const book=S.DATA.codebook.filter(c=>codes.includes(c.code));
- return `<div class="q" role="group" aria-label="Code"><div class="ql">${i.kind==='s4_change_blind'?'Which code?':'Which code would you give?'} <small>(A and B are the labels on this page)</small></div><div class="codes">${book.map(c=>`<div class="code"><button data-f="code" data-v="${c.code}" aria-pressed="${f.code===c.code}" ${editable?'':'disabled'}>${esc(c.label)}</button><span class="def">${esc(c.definition)}</span></div>`).join('')}</div></div>
- ${f.code==='SIMILAR'?`<div class="q sub" role="group" aria-label="Similar subtype"><div class="ql">Which kind of similar? <small>(B read against A)</small></div><div class="codes">${book.find(c=>c.code==='SIMILAR').subtypes.map(s=>`<div class="code"><button data-f="subtype" data-v="${s.code}" aria-pressed="${f.subtype===s.code}" ${editable?'':'disabled'}>${s.code}</button><span class="def">${esc(s.definition)}</span></div>`).join('')}</div></div>`:''}`}
-function pairBody(i,f,editable){
- const blind=i.kind==='s4_change_blind';
- return `<div class="body">${blind?'':`<div class="meta"><span>Story part: <b>${esc(i.story_part||'not given')}</b></span></div>`}${blind?'':`<div class="ai">The AI coded this pair <b>CONTRADICTORY</b>.</div>`}</div>
- <div class="pair">${sideHtml(i,'a','Telling A')}${sideHtml(i,'b','Telling B')}</div>
- <div class="body">${blind?codeList(i,f,BLIND_CODES,editable):`${verdictRow(f)}${f.verdict==='disagree'?codeList(i,f,REVIEW_CODES,editable):''}`}</div>`}
-function verdictRow(f){return `<div class="q" role="group" aria-label="Verdict"><div class="ql">Do you agree the two versions cannot both be true?</div><div class="opts">${VERDICTS.map(v=>`<button class="${v==='agree'?'yes':v==='disagree'?'no':'cannot_tell'}" data-f="verdict" data-v="${v}" aria-pressed="${f.verdict===v}">${v==='agree'?'Agree':v==='disagree'?'Disagree':"Can't tell"}</button>`).join('')}</div></div>`}
+ const s=i[side], other=side==='a'?'B':'A';
+ if(!s.present)return `<div class="pt"><div class="tag">${name}</div><p class="none"><b>The AI found no matching detail in ${name}.</b> To check, open ${name}'s transcript below: use the search box and the time codes.</p>${trigger(i,side)}</div>`;
+ return `<div class="pt"><div class="tag">${name}</div><div class="cap">The detail the AI picked out:</div><p class="detail">${esc(s.detail_text)}</p>${timeLine(s)}<div class="cap">The highlighted words are the quote the detail came from.</div>${ctxHtml(s.ctx)}${trigger(i,side)}</div>`}
+
+function codeRows(i,f,codes,edit,otherLetter){
+ const book=S.DATA.codebook, L=t=>String(t).replace(/\{other\}/g,otherLetter||'');
+ return `<div class="codes">${codes.map(c=>{const e=book.find(x=>x.code===c);return `<div class="code"><button data-f="code" data-v="${c}" aria-pressed="${f.code===c}" ${edit&&!EX?'':'disabled'}>${esc(L(e.label))}</button><span class="def">${esc(L(e.definition))}</span></div>`}).join('')}</div>
+ ${f.code==='SIMILAR'?`<div class="q sub" role="group" aria-label="How B differs from A"><div class="ql">How does B differ from A?</div><div class="codes">${book.find(c=>c.code==='SIMILAR').subtypes.map(s=>`<div class="code"><button data-f="subtype" data-v="${s.code}" aria-pressed="${f.subtype===s.code}" ${edit&&!EX?'':'disabled'}>${esc(s.label)}</button><span class="def">${esc(s.definition)}</span></div>`).join('')}</div></div>`:''}`}
+
+function pairBody(i,f,edit){
+ const blind=i.kind==='s4_change_blind', shown=(i.a.present?'a':'')+(i.b.present?'b':''), one=shown!=='ab';
+ const other=shown==='a'?'B':shown==='b'?'A':'', present=shown==='a'?'A':shown==='b'?'B':'';
+ if(shown==='')return `<div class="body"><div class="ai"><span class="warn">This card has no detail from either telling, so there is nothing to mark. Please skip it and tell Claude its number.</span></div></div>`;
+ let top;
+ if(blind){
+  top=one?`<div class="ai"><b>One-sided match.</b> The AI picked out a detail from Telling ${present} but found <b>no matching detail</b> in Telling ${other}. Check Telling ${other}'s transcript (use its search box and time codes).</div>`
+   :`<div class="ai"><b>Two-sided match.</b> The AI picked out a detail from each telling and put them side by side as a match.</div>`;
+  if(S.DATA.blind_links&&!EX)top+=`<div class="cap">The YouTube page shows each video's upload date. Please don't look at it: it would tell you which telling came first.</div>`;
+ }else top=`<div class="ai">The AI says: <b>these two details cannot both be true.</b>${i.story_part?` Part of the story (the AI's label): <b>${esc(i.story_part)}</b> (${esc(PART_L[i.story_part]||'')}).`:''}</div>`;
+ const q=blind?`<div class="q" role="group" aria-label="How they compare"><div class="ql">${one?`What does Telling ${other} do with this detail?`:'How do these two details compare?'} <small>(B is read against A)</small></div>${codeRows(i,f,blindCodesFor(shown),edit,other)}</div>`
+  :`${verdictRow(f)}${f.verdict==='disagree'?`<div class="q sub" role="group" aria-label="Your description"><div class="ql">How would you describe the pair instead?</div>${codeRows(i,f,REVIEW_CODES,edit,'')}</div>`:''}`;
+ return `<div class="body">${top}</div><div class="pair">${sideHtml(i,'a','Telling A')}${sideHtml(i,'b','Telling B')}</div><div class="body">${q}</div>`}
+function verdictRow(f){return `<div class="q" role="group" aria-label="Verdict"><div class="ql">Do you agree that these two details cannot both be true?</div><div class="opts">${VERDICTS.map(v=>`<button class="${v==='agree'?'yes':v==='disagree'?'no':'cannot_tell'}" data-f="verdict" data-v="${v}" aria-pressed="${f.verdict===v}" ${dis()}>${v==='agree'?'Yes, I agree':v==='disagree'?'No, I disagree':"Can't tell"}</button>`).join('')}</div></div>`}
 
 function ansText(a){
  if(!a)return '';
- if(a.kind==='paired')return `Paired the two details and coded them <b>${esc(STORED_L[a.code]||a.code)}</b>${a.subtype?' ('+esc(a.subtype)+')':''}.`;
- if(a.kind==='split')return `Did not pair these two details${a.paired_with_other?' with each other (each was paired with a different detail)':''}: the earlier detail is coded <b>${esc(a.earlier_code?(STORED_L[a.earlier_code]||a.earlier_code):'none')}</b>, the later one <b>${esc(a.later_code?(STORED_L[a.later_code]||a.later_code):'none')}</b>.`;
- return `Made no alignment for these details (its same-event verdict for the pair: <b>${esc(a.same_event||'none')}</b>).`}
+ const w=c=>esc(CODE_PLAIN[c]||c);
+ if(a.kind==='paired')return `Matched the two details and said: <b>${w(a.code)}</b>${a.subtype?' ('+esc(a.subtype.replace(/_/g,' ').toLowerCase())+')':''}.`;
+ if(a.kind==='split')return `Did not match these two details with each other${a.paired_with_other?' (each was matched with a different detail)':''}: the earlier one is <b>${a.earlier_code?w(a.earlier_code):'not mentioned'}</b>, the later one <b>${a.later_code?w(a.later_code):'not mentioned'}</b>.`;
+ return `Made no matches for these videos. It said, about whether the two videos tell the same event: <b>${esc(VERDICT_PLAIN[a.same_event]||a.same_event||'no answer')}</b>.`}
 function evidence(p,label){
  const e=p.evidence;
- return `<div class="ai"><b>${label}</b>: same event? <b>${esc(p.verdict)}</b>.${e?`<p class="txt">Earlier telling: ${ctxHtml(e.earlier)}Later telling: ${ctxHtml(e.later)}</p>`:' No evidence quotes were stored.'}</div>`}
+ return `<div class="ai"><b>${label}</b> said, about whether the two videos tell the same event: <b>${esc(VERDICT_PLAIN[p.verdict]||p.verdict)}</b>.${e?`<div class="cap">The words it pointed to:</div><p class="txt">Earlier video: ${ctxHtml(e.earlier)}Later video: ${ctxHtml(e.later)}</p>`:' It stored no evidence words.'}</div>`}
 function recallBody(i,f){
  const se=i.type==='same_event';
- return `<div class="body"><div class="meta"><span>${se?'The two models disagree on whether the two tellings are about the same event.':i.type==='recall_only'?'Only the second (recall) model coded this pair CONTRADICTORY.':'Only the first (primary) model coded this pair CONTRADICTORY.'}</span>${i.story_part?`<span>Story part: <b>${esc(i.story_part)}</b></span>`:''}</div></div>
- <div class="pair">${sideRcPair(i,'earlier','Earlier telling')}${sideRcPair(i,'later','Later telling')}</div>
- <div class="body rc"><div class="ans2">${se?evidence(i.primary,'Primary model')+evidence(i.recall,'Recall model'):`<div class="ai"><b>Primary model</b>: ${ansText(i.primary)}</div><div class="ai"><b>Recall model</b>: ${ansText(i.recall)}</div>`}</div>
- <div class="q" role="group" aria-label="Ruling"><div class="ql">Which is right?</div><div class="opts">${[['primary_right','Primary is right'],['recall_right','Recall is right'],['both_wrong','Both wrong'],['cannot_tell',"Can't tell"]].map(([v,l])=>`<button class="${v==='cannot_tell'?'cannot_tell':''}" data-f="ruling" data-v="${v}" aria-pressed="${f.ruling===v}">${l}</button>`).join('')}</div></div></div>`}
-function sideRcPair(i,side,name){
+ const why=se?'The two AIs disagree on whether the two videos tell the same event at all.':i.type==='recall_only'?'Only the <b>second AI</b> said the two details below cannot both be true.':'Only the <b>first AI</b> said the two details below cannot both be true.';
+ return `<div class="body"><div class="ai">${why}${i.story_part?` Part of the story (the AI's label): <b>${esc(i.story_part)}</b> (${esc(PART_L[i.story_part]||'')}).`:''}</div></div>
+ <div class="pair">${rcSide(i,'earlier','Earlier video')}${rcSide(i,'later','Later video')}</div>
+ <div class="body rc"><div class="ans2">${se?evidence(i.primary,'The first AI')+evidence(i.recall,'The second AI'):`<div class="ai"><b>The first AI</b>: ${ansText(i.primary)}</div><div class="ai"><b>The second AI</b>: ${ansText(i.recall)}</div>`}</div>
+ <div class="q" role="group" aria-label="Your ruling"><div class="ql">Which AI is right?</div><div class="opts">${[['primary_right','The first AI is right'],['recall_right','The second AI is right'],['both_wrong','Both are wrong'],['cannot_tell',"Can't tell"]].map(([v,l])=>`<button class="${v==='cannot_tell'?'cannot_tell':''}" data-f="ruling" data-v="${v}" aria-pressed="${f.ruling===v}" ${dis()}>${l}</button>`).join('')}</div></div></div>`}
+function rcSide(i,side,name){
  const s=i[side];
- return `<div class="pt"><div class="tag">${name}</div>${s.detail_text?`<p class="detail">${esc(s.detail_text)}</p>${ctxHtml(s.ctx)}<div class="meta">${listen(s.video_id,s.listen_t)}${openYt(s.video_id)}</div>`:`<div class="meta">${openYt(s.video_id)}</div>`}${trigger(i,side)}</div>`}
+ if(!s.detail_text)return `<div class="pt"><div class="tag">${name}</div><p class="none">This item is about the two whole videos, not about one detail. The words each AI pointed to are below. You can open the full transcript.</p>${trigger(i,side)}</div>`;
+ return `<div class="pt"><div class="tag">${name}</div><div class="cap">The detail the AI picked out:</div><p class="detail">${esc(s.detail_text)}</p>${timeLine(s)}${ctxHtml(s.ctx)}${trigger(i,side)}</div>`}
 
+function bodyOf(i,f,edit){
+ if(i.kind==='s2_span')return segmentBody(i,f);
+ if(i.kind==='s3_detail')return detailBody(i,f);
+ if(i.kind==='recall_ruling')return recallBody(i,f);
+ return pairBody(i,f,edit)}
 function card(i){
  const r=rec(i)||{}, f=r.fields||{}, edit=blindEditable(i.kind,unlocked());
- let body;
- if(i.kind==='s2_span')body=spanBody(i,f);
- else if(i.kind==='s3_detail')body=`<div class="body"><div class="meta"><span>${esc(i.title||'untitled')}</span><span>${esc(i.channel||'')}</span>${listen(i.video_id,i.listen_t)}${openYt(i.video_id)}</div><p class="detail">${esc(i.detail_text)}</p>${ctxHtml(i.ctx)}<div class="ai">The AI says: this was said by <b>${esc(ORIGIN[i.ai.origin]||i.ai.origin)}</b>, in a part about <b>${esc(i.ai.segment_type)}</b>.</div>${detailQuestions(f)}</div>`;
- else if(i.kind==='recall_ruling')body=recallBody(i,f);
- else body=pairBody(i,f,edit);
  const note=`<div class="foot"><textarea rows="1" placeholder="Note (optional)" aria-label="Note for item ${i.n}" ${edit?'':'disabled'}>${esc(r.note||'')}</textarea></div>`;
- return `<article class="card ${r.complete?'done':''}" id="c-${esc(i.ref)}" data-ref="${esc(i.ref)}"><div class="chead"><span><b>${SECTIONS[i.kind].label[0].toUpperCase()+SECTIONS[i.kind].label.slice(1)} ${i.n}</b></span><span>${r.complete?'Marked':r.fields&&Object.keys(r.fields).length?'Started':'Not marked yet'}${edit?'':' (locked)'}</span></div>${body}${note}</article>`}
+ return `<article class="card ${r.complete?'done':''}" id="c-${esc(i.ref)}" data-ref="${esc(i.ref)}"><div class="chead"><span><b>${SECTIONS[i.kind].label} ${i.n}</b></span><span>${r.complete?'Answered':r.fields&&Object.keys(r.fields).length?'Started':'Not answered yet'}${edit?'':' (locked)'}</span></div>${bodyOf(i,f,edit)}${note}</article>`}
+function exampleHtml(kind){
+ EX=true;
+ try{return EXAMPLES[kind].map(x=>{const i={...x.item,ref:'example'};
+  return `<div class="exbox"><div class="exlabel">Example (made up, not part of the marking)</div><article class="card">${bodyOf(i,x.fields,false)}</article><div class="why"><b>Why:</b> ${esc(x.why)}</div></div>`}).join('')}
+ finally{EX=false}}
 
-function render(){
- if(!S.DATA)return;
+// ---- drawing ---------------------------------------------------------------------------------------------------------------
+function renderChrome(){
  const items=allItems(), tabs=$('#tabs');
  tabs.innerHTML=KINDS.map(k=>{const lk=sectionLocked(k,unlocked());const tot=total(k);const d=AFTER_KINDS.includes(k)&&!S.AFTER?0:doneCount(k);return `<button class="tab" role="tab" data-k="${k}" aria-selected="${S.section===k}">${SECTIONS[k].title} <small>${lk?'locked':d+'/'+tot}</small></button>`}).join('');
+ const k=S.section;
+ if(sectionLocked(k,unlocked())){$('#count').innerHTML='<b>0</b> of '+total(k)+' answered';$('#meter').style.width='0%'}
+ else{const ps=mine(k), n=ps.filter(done).length;$('#count').innerHTML=`<b>${n}</b> of ${ps.length} answered`;$('#meter').style.width=(ps.length?100*n/ps.length:0)+'%'}
+ $('#dump').textContent=dumpText()}
+function renderIntro(){
  const k=S.section, sec=SECTIONS[k];
- const linkNote=k==='s4_change_blind'?(S.DATA.blind_links?' This build has Listen links here, but a YouTube page shows its upload date, which would tell you which telling is earlier: prefer the transcripts.':' There are no Listen or YouTube links in this section, because a YouTube page shows its upload date, which would tell you which telling is earlier. Use the transcripts.'):'';
-$('#intro').innerHTML=`<div class="intro">${sec.intro}${linkNote}</div>`;
- const list=$('#list');
+ const pairs=S.DATA.recall_pairs!=null?S.DATA.recall_pairs:'some';
+ $('#intro').innerHTML=`<div class="intro"><h2>What you do here: ${sec.what}</h2><ol class="steps">${sec.steps.map(x=>`<li>${x.replace('{pairs}',pairs)}</li>`).join('')}</ol>
+ <details class="ex"><summary>See an example (made up)</summary>${exampleHtml(k)}</details></div>`}
+function renderList(){
+ const k=S.section, list=$('#list'), items=allItems();
  if(sectionLocked(k,unlocked())){
   const p=blindProgress(items,S.marks,role.value), ready=canUnlock(items,S.marks,role.value);
-  $('#count').innerHTML='<b>0</b> of '+total(k)+' marked';$('#meter').style.width='0%';
-  list.innerHTML=`<div class="lock"><div><b>This section shows AI answers, so it stays closed until the blind section is finished.</b></div><div>Section 3: ${p.done} of ${p.total} answered.</div>${ready?`<div>Everything in section 3 is answered. Opening sections 4 and 5 locks your section 3 answers so they stay blind.</div><div><button id="unlock">Open sections 4 and 5 and lock section 3</button></div>`:`<div class="meta">Answer every item in section 3 to continue.</div>`}</div>`;
-  $('#dump').textContent=dumpText();return}
- const ps=mine(k), n=ps.filter(done).length;
- $('#count').innerHTML=`<b>${n}</b> of ${ps.length} marked`;
- $('#meter').style.width=(ps.length?100*n/ps.length:0)+'%';
- const show=ps.filter(p=>S.filter==='all'||!done(p));
- list.innerHTML=show.length?show.map(card).join(''):`<p class="empty">${ps.length?'Every item in this section is marked.':'No items in this section for this marker.'}</p>`;
- $('#dump').textContent=dumpText();
-}
+  list.innerHTML=`<div class="lock"><div><b>This section shows what the AI said, so it stays closed until section 3 is finished.</b></div><div>Section 3: ${p.done} of ${p.total} answered.</div>${ready?`<div>Everything in section 3 is answered. Opening sections 4 and 5 locks your section 3 answers, so they stay blind.</div><div><button id="unlock">Open sections 4 and 5 and lock section 3</button></div>`:`<div class="meta">Answer every item in section 3 to continue.</div>`}</div>`;return}
+ const ps=mine(k), show=ps.filter(p=>S.filter==='all'||!done(p));
+ list.innerHTML=show.length?show.map(card).join(''):`<p class="empty">${ps.length?'Every item in this section is answered.':'No items in this section for this marker.'}</p>`;
+ hydrateOpen()}
+function render(){if(!S.DATA)return;renderChrome();renderIntro();renderList()}
+function updateCard(i){
+ const old=document.getElementById('c-'+i.ref);
+ if(!old){renderList();return}
+ const t=document.createElement('template');t.innerHTML=card(i).trim();old.replaceWith(t.content.firstElementChild);hydrateOpen()}
 function dumpText(){
  return 'marker_role,marker_name,kind,ref,complete,fields,note\n'+allItems().filter(i=>rec(i)).map(i=>{const r=rec(i);return [role.value,who.value,i.kind,i.ref,r.complete?'yes':'no',JSON.stringify(JSON.stringify(r.fields||{})),JSON.stringify(r.note||'')].join(',')}).join('\n')}
 
 async function persist(docKey,data){
  try{localStorage.setItem(lsk('marks'),JSON.stringify(S.marks));localStorage.setItem(lsk('unlocks'),JSON.stringify(S.unlocks))}catch(e){}
- if(!S.db){say('Saved in this browser only: copy your marks at the bottom.',true);return}
+ if(!S.db){say('Saved in this browser only: copy your answers at the bottom.',true);return}
  try{await S.db.collection(S.DATA.collection).doc(S.uid+'__'+docKey).set(data);say('Saved.')}
- catch(e){say('Could not save to the page: '+(e&&e.message||e)+'. Your marks are kept in this browser.',true)}
+ catch(e){say('Could not save to the page: '+(e&&e.message||e)+'. Your answers are kept in this browser.',true)}
 }
 const queue={};
 async function save(i,change){
  const k=markKey(role.value,i.ref), prev=S.marks[k]||{}, now=new Date().toISOString();
  let fields=prev.fields||{};
- if(change.field!==undefined)fields=setField(i.kind,fields,change.field,change.value);
+ if(change.field!==undefined)fields=applyAnswer(i.kind,fields,change.field,change.value,i);
  const r={...prev,build_id:S.DATA.build_id,ref:i.ref,kind:i.kind,target_id:i.target_id||i.ref,n:i.n,marker_role:role.value,marker_name:who.value.trim(),marker_uid:S.uid,presented_at:prev.presented_at||now,updated_at:now,fields,complete:isComplete(i.kind,fields),note:change.note!==undefined?change.note:(prev.note||'')};
- S.marks[k]=r; render();
+ S.marks[k]=r; updateCard(i); renderChrome();
  if(queue[k]){queue[k].again=r;return} queue[k]={};
  try{let x=r;do{queue[k].again=null;await persist(k,x);x=queue[k].again}while(x)}finally{delete queue[k]}
 }
 const findItem=ref=>allItems().find(i=>i.ref===ref);
 const needName=()=>{if(who.value.trim())return false;say('Please enter your name first.',true);who.focus();return true};
 
+// ---- the full-transcript view -----------------------------------------------------------------------------------------------
+function rangesFor(text,i,side){
+ const out=[];
+ const probe=(c)=>{if(!c||!c.located||!c.quote)return;const p=(c.before?c.before+' ':'')+c.quote,at=text.indexOf(p);if(at>=0){const s=at+(c.before?c.before.length+1:0);out.push([s,s+c.quote.length,'q'])}};
+ if(side==='self'&&i.kind==='s2_span'){
+  const h=i.span&&i.span.head, at=h?text.indexOf(h):-1;
+  if(at>=0){out.push([at,at+h.length,'q']);const t=i.span.tail,tat=t?text.indexOf(t,at+h.length):-1;if(tat>=0)out.push([tat,tat+t.length,'q'])}}
+ else probe(side==='self'?i.ctx:i[side]&&i[side].ctx);
+ return out}
+async function hydrate(d){
+ const box=d.querySelector('.trbox');if(d.dataset.ready||!d.open)return;
+ try{
+  if(!S.TRANS){const r=await fetch('transcripts.json');S.TRANS=await r.json();if(S.TRANS.build_id!==S.DATA.build_id)throw new Error('transcripts.json is from another version of this page')}
+  const text=S.TRANS.videos[d.dataset.v];if(text==null)throw new Error('this video is not in transcripts.json');
+  const i=findItem(d.closest('.card').dataset.ref);
+  d._t={text,marks:(S.TRANS.marks&&S.TRANS.marks[d.dataset.v])||[],ranges:i?rangesFor(text,i,d.dataset.side):[],vid:d.dataset.v,cur:-1};
+  d.dataset.ready='1';
+  if(!d._t.marks.some(m=>m[1]!=null))d.querySelector('.trnote').textContent='No time codes for this video.';
+  draw(d,true);
+ }catch(err){box.textContent='The transcript could not be loaded ('+(err&&err.message||err)+').'}
+}
+function draw(d,first){
+ const t=d._t, box=d.querySelector('.trbox'), q=d.querySelector('.fq').value, m=findMatches(t.text,q);
+ const ps=paragraphs(t.text,t.marks,t.ranges.concat(m));
+ box.innerHTML=ps.map(p=>`<p class="tp">${p.sec!=null?`<a class="tcl" href="${yt(t.vid,p.sec)}" target="_blank" rel="noopener" title="Listen on YouTube at ${fmt(p.sec)}">${fmt(p.sec)} ▶</a>`:''}${p.pieces.map(x=>x.c?`<mark class="${x.c.includes('q')?'q':''} ${x.c.includes('f')?'f':''}">${esc(x.t)}</mark>`:esc(x.t)).join('')}</p>`).join('');
+ const marks=box.querySelectorAll('mark.f');
+ d.querySelector('.fcount').textContent=q.trim()?(m.length?`${m.length} match${m.length===1?'':'es'}`:'no match'):'';
+ t.cur=-1;
+ if(marks.length){goTo(box,marks,0,t)}
+ else if(first){const h=box.querySelector('mark.q');if(h)box.scrollTop=Math.max(0,h.offsetTop-80)}
+}
+function goTo(box,marks,n,t){
+ marks.forEach(x=>x.classList.remove('cur'));
+ const el=marks[n%marks.length];t.cur=n%marks.length;el.classList.add('cur');box.scrollTop=Math.max(0,el.offsetTop-80)}
+function hydrateOpen(){document.querySelectorAll('#list details.tr[open]').forEach(hydrate)}
+
+// ---- events -----------------------------------------------------------------------------------------------------------------
 $('#list').addEventListener('click',e=>{
  const u=e.target.closest('#unlock');
  if(u){if(needName())return;if(!window.confirm('Open sections 4 and 5? Your section 3 answers will be locked.'))return;doUnlock();return}
+ const nx=e.target.closest('.fnext');
+ if(nx){const d=nx.closest('details.tr'),t=d._t;if(!t)return;const box=d.querySelector('.trbox'),ms=box.querySelectorAll('mark.f');if(ms.length)goTo(box,ms,t.cur+1,t);return}
  const b=e.target.closest('button[data-f]');if(!b)return;
  const i=findItem(b.closest('.card').dataset.ref);if(!i||!blindEditable(i.kind,unlocked()))return;
  if(needName())return;
@@ -323,26 +545,23 @@ $('#list').addEventListener('click',e=>{
 $('#list').addEventListener('change',e=>{
  if(e.target.tagName!=='TEXTAREA')return;const c=e.target.closest('.card');if(!c)return;
  const i=findItem(c.dataset.ref);if(!i||!blindEditable(i.kind,unlocked()))return;if(needName())return;save(i,{note:e.target.value})});
-$('#list').addEventListener('toggle',async e=>{
- const d=e.target;if(!d.classList||!d.classList.contains('tr')||!d.open)return;
- const box=d.querySelector('.trbox');if(box.dataset.done)return;
- try{
-  if(!S.TRANS){const r=await fetch('transcripts.json');S.TRANS=await r.json();if(S.TRANS.build_id!==S.DATA.build_id)throw new Error('transcripts.json is from another build')}
-  const text=S.TRANS.videos[d.dataset.v];if(text==null)throw new Error('not in transcripts.json');
-  const i=findItem(d.closest('.card').dataset.ref), c=i&&i[d.dataset.side]&&i[d.dataset.side].ctx;
-  let html=esc(text);
-  if(c&&c.located&&c.quote){const probe=(c.before?c.before+' ':'')+c.quote,at=text.indexOf(probe);if(at>=0){const s=at+(c.before?c.before.length+1:0);html=esc(text.slice(0,s))+'<mark>'+esc(c.quote)+'</mark>'+esc(text.slice(s+c.quote.length))}}
-  box.innerHTML=html;box.dataset.done='1';const m=box.querySelector('mark');if(m)box.scrollTop=Math.max(0,m.offsetTop-box.offsetTop-80);
- }catch(err){box.textContent='The transcript could not be loaded ('+(err&&err.message||err)+').'}
-},true);
+let findTimer=null;
+$('#list').addEventListener('input',e=>{
+ if(!e.target.classList||!e.target.classList.contains('fq'))return;
+ const d=e.target.closest('details.tr');S.tr[d.dataset.key]={...(S.tr[d.dataset.key]||{}),open:true,q:e.target.value};
+ clearTimeout(findTimer);findTimer=setTimeout(()=>{if(d._t)draw(d,false)},150)});
+$('#list').addEventListener('toggle',e=>{
+ const d=e.target;if(!d.classList||!d.classList.contains('tr'))return;
+ S.tr[d.dataset.key]={...(S.tr[d.dataset.key]||{}),open:d.open};
+ if(d.open)hydrate(d)},true);
 $('#tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;S.section=b.dataset.k;render();window.scrollTo({top:0})});
-document.querySelectorAll('.pill').forEach(b=>b.addEventListener('click',()=>{S.filter=b.dataset.f;document.querySelectorAll('.pill').forEach(x=>x.setAttribute('aria-pressed',x===b));render()}));
+document.querySelectorAll('.pill').forEach(b=>b.addEventListener('click',()=>{S.filter=b.dataset.f;document.querySelectorAll('.pill').forEach(x=>x.setAttribute('aria-pressed',x===b));renderList()}));
 $('#next').addEventListener('click',()=>{
  const order=KINDS.filter(k=>!sectionLocked(k,unlocked()));
  const start=order.indexOf(S.section);
  for(let s=0;s<order.length;s++){const k=order[(start+s)%order.length];const p=mine(k).find(x=>!done(x));
   if(p){if(S.section!==k){S.section=k;render()}let el=$('#c-'+CSS.escape(p.ref));if(!el){S.filter='todo';render();el=$('#c-'+CSS.escape(p.ref))}if(el)el.scrollIntoView({behavior:'smooth',block:'start'});return}}
- say('Nothing left to mark in the open sections.')});
+ say('Nothing left to answer in the open sections.')});
 role.addEventListener('change',async()=>{try{localStorage.setItem('marks8a.role',role.value)}catch(e){}if(unlocked())await loadAfter();render()});
 who.addEventListener('change',()=>{try{localStorage.setItem('marks8a.who',who.value)}catch(e){}});
 $('#copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#dump').textContent);say('Copied.')}catch(e){say('Copy was blocked: select the text below instead.',true)}});
@@ -350,7 +569,7 @@ $('#copy').addEventListener('click',async()=>{try{await navigator.clipboard.writ
 async function loadAfter(){
  if(S.AFTER)return;
  const r=await fetch(S.DATA.after_blind.file);const a=await r.json();
- if(a.build_id!==S.DATA.build_id)throw new Error('items-after.json is from another build');
+ if(a.build_id!==S.DATA.build_id)throw new Error('the next sections are from another version of this page');
  S.AFTER=a}
 async function doUnlock(){
  const now=new Date().toISOString(), k='_unlock__'+role.value;
@@ -363,18 +582,18 @@ async function doUnlock(){
  try{const r=await fetch('items.json');S.DATA=await r.json()}catch(e){$('#list').innerHTML='<p class="empty">The items could not be loaded.</p>';say('Load failed.',true);return}
  try{S.marks=JSON.parse(localStorage.getItem(lsk('marks'))||'{}');S.unlocks=JSON.parse(localStorage.getItem(lsk('unlocks'))||'{}')}catch(e){S.marks={};S.unlocks={}}
  if(unlocked()){try{await loadAfter()}catch(e){say('Could not load the next sections: '+(e&&e.message||e),true)}}
- render();say('Connecting to saved marks…');
- const timer=setTimeout(()=>say('Saved marks are slow to load; marks you make are kept in this browser.',true),10000);
+ render();say('Connecting to saved answers…');
+ const timer=setTimeout(()=>say('Saved answers are slow to load; answers you give are kept in this browser.',true),10000);
  try{
   S.db=await window.claude?.use?.('db');const user=await window.claude?.use?.('user');
   S.uid=user?await user.id():null;
-  if(!S.db||!S.uid){clearTimeout(timer);S.db=null;say('Saving to the page is unavailable here; marks are kept in this browser.',true);return}
+  if(!S.db||!S.uid){clearTimeout(timer);S.db=null;say('Saving to the page is unavailable here; answers are kept in this browser.',true);return}
   const snap=await S.db.collection(S.DATA.collection).get();clearTimeout(timer);
   for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||x.build_id!==S.DATA.build_id)continue;
    if(x.kind==='_unlock')S.unlocks[x.marker_role]=x;else S.marks[markKey(x.marker_role,x.ref)]=x}
   if(unlocked()){try{await loadAfter()}catch(e){}}
-  render();say('Saved marks loaded.');
- }catch(e){clearTimeout(timer);S.db=null;say('Could not reach saved marks; marks are kept in this browser.',true)}
+  render();say('Saved answers loaded.');
+ }catch(e){clearTimeout(timer);S.db=null;say('Could not reach saved answers; answers are kept in this browser.',true)}
 })();
 }
 </script>

@@ -28,7 +28,7 @@
  *
  * Deterministic: the same database state gives byte-identical files (no timestamps; build_id is a hash of the seeds, runs and target ids).
  */
-import { mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { ALIGN_ORDER_SEED, DETAIL_RULE_REASSIGN, SPAN_RULE_TILED, detailSegmentRuleOfRun, spanRuleOfRun } from '../lib/config';
@@ -48,7 +48,7 @@ import {
   type Kind,
 } from './pilot-config';
 import { allocateStrata, rankSample, secondCheckerIds, shuffled, type Allocation } from './sampling';
-import { buildView, captionIndex, listenAt, quoteContext, spanText, type CaptionIndex, type QuoteContext, type SpanText, type TextView } from './text-view';
+import { approxEndSeconds, approxStartSeconds, buildView, captionAnchors, captionIndex, captionsEnd, listenAt, listenEndSeconds, quoteContext, spanText, transcriptMarks, type Anchor, type CaptionIndex, type QuoteContext, type SpanText, type TextView } from './text-view';
 import { OUT_DIR as RT_OUT_DIR } from '../s1/load';
 
 export const PILOT_MARKING_DIR = path.join(RT_OUT_DIR, 'pilot-marking');
@@ -59,7 +59,9 @@ const OPTIONS: Record<string, OptDef> = {
   's4-run': { type: 'string', help: `the primary S4 run (default ${DEFAULT_RUNS.s4})` },
   'recall-run': { type: 'string', help: `the S4 recall-check run (default ${DEFAULT_RUNS.recall})` },
   'out-dir': { type: 'string', help: `output folder (default ${PILOT_MARKING_DIR}; keep it under out/, which is gitignored)` },
-  'blind-links': { type: 'boolean', help: 'OPT IN: "Listen" links on the blind S4 items. Off by default: the YouTube page shows the upload date, which reveals which telling is earlier' },
+  'no-blind-links': { type: 'boolean', help: 'leave the time codes and "Listen" links off the blind S4 items (they are on by default at the owner\'s request; the YouTube page shows the upload date, which reveals which telling is earlier, and the page asks the marker not to look at it)' },
+  'previous': { type: 'string', help: 'folder holding the files of an earlier build to compare the sample with (default: the output folder)' },
+  'allow-new-sample': { type: 'boolean', help: 'write even when the sampled items differ from the earlier files (without it the build refuses: the sample is fixed once published)' },
   'no-transcripts': { type: 'boolean', help: 'do not write transcripts.json (the page then offers no full-transcript view)' },
   'dry-run': { type: 'boolean', help: 'read and sample, print the counts, write no file' },
 };
@@ -101,6 +103,8 @@ const ctxOf = (c: QuoteContext): Ctx => ({ before: c.before, quote: c.quote, aft
 export interface Side {
   present: boolean;
   video_id: string;
+  /** whether the video has caption times at all (absent: time codes are switched off for this card) */
+  has_times?: boolean;
   detail_text?: string;
   origin?: string | null;
   event?: string | null;
@@ -113,7 +117,7 @@ export interface BuildOptions {
   sizes?: { s2: number; s3: number; s4: number };
   minPerCode?: number;
   withTranscripts?: boolean;
-  /** true: the blind S4 items carry a listen time. Default false (the YouTube page shows the upload date, which reveals which telling is earlier). */
+  /** false: the blind S4 items carry no time codes or listen links. Default true (the owner asked for a time code on every item; the page asks the marker not to look at the YouTube upload date). */
   blindLinks?: boolean;
 }
 
@@ -175,7 +179,29 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const missingText = videos.filter((v) => !views.has(v));
   if (missingText.length) throw new CliError(`no transcript returned for ${missingText.length} video(s), e.g. ${missingText.slice(0, 3).join(', ')}`);
   const view = (v: string): TextView => views.get(v)!;
-  const listen = (v: string, tokFrom: number): number | null => (tokFrom < 0 ? null : listenAt(captions.get(v) ?? null, view(v), tokFrom));
+  const anchorCache = new Map<string, Anchor[]>();
+  const anchorsOf = (v: string): Anchor[] => { let a = anchorCache.get(v); if (!a) { a = captionAnchors(captions.get(v) ?? null, view(v)); anchorCache.set(v, a); } return a; };
+  const hasTimes = (v: string): boolean => captions.get(v) !== null && captions.get(v) !== undefined;
+  /**
+   * The time to listen from for a passage starting at token tokFrom: exact (the caption line holding its first words), else, for a video that has
+   * caption times, approximate (the nearest matched caption line before it: the link lands before the passage). null: no caption times at all.
+   */
+  const timeAt = (v: string, tokFrom: number): { t: number; approx: boolean } | null => {
+    if (tokFrom < 0 || !hasTimes(v)) return null;
+    const exact = listenAt(captions.get(v) ?? null, view(v), tokFrom);
+    if (exact !== null) return { t: exact, approx: false };
+    const t = approxStartSeconds(anchorsOf(v), tokFrom);
+    return t === null ? null : { t, approx: true };
+  };
+  const timeFields = (x: { t: number; approx: boolean } | null) => ({ listen_t: x ? x.t : null, ...(x?.approx ? { t_approx: true } : {}) });
+  /** when the passage ends (exact from its last words, else the next matched caption line), only if not before where it starts */
+  const endAt = (v: string, t: { tokFrom: number; tokCount: number }, start: { t: number } | null): { t: number; approx: boolean } | null => {
+    if (!start || !hasTimes(v)) return null;
+    const e = listenEndSeconds(captions.get(v) ?? null, view(v), t.tokFrom, t.tokCount);
+    if (e !== null) return e >= start.t ? { t: e, approx: false } : null;
+    const f = approxEndSeconds(anchorsOf(v), t.tokFrom + t.tokCount - 1, captionsEnd(captions.get(v) ?? null));
+    return f !== null && f >= start.t ? { t: f, approx: true } : null;
+  };
   const normalizedFormVideos = [...views].filter(([, w]) => w.form === 'normalized').map(([v]) => v);
   if (normalizedFormVideos.length) report.push(`NOTE: ${normalizedFormVideos.length} video(s) are shown in normalised form (their original words could not be mapped one-to-one onto the normalised transcript)`);
   const noCaptions = videos.filter((v) => !captions.get(v));
@@ -240,7 +266,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     if (detailId === null) return { present: false, video_id };
     const d = detailById.get(detailId)!;
     const q = quoteContext(view(video_id), d.quote, d.quote_norm_offset, 60);
-    return { present: true, video_id, detail_text: d.detail_text ?? '', origin: d.origin, ...(withEvent ? { event: eventOfDetail(d) } : {}), ctx: ctxOf(q), ...(links ? { listen_t: listen(video_id, q.tokFrom) } : {}) };
+    return { present: true, video_id, detail_text: d.detail_text ?? '', origin: d.origin, ...(withEvent ? { event: eventOfDetail(d) } : {}), ctx: ctxOf(q), ...(links ? { has_times: hasTimes(video_id), ...timeFields(timeAt(video_id, q.tokFrom)) } : {}) };
   };
 
   // ---- assemble
@@ -255,8 +281,9 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const s2Items = s2Pick.map((sp): Item => {
     const v = view(sp.video_id), t: SpanText = spanText(v, sp.start, sp.endExcl);
     const sn = snapById.get(sp.video_id)!;
+    const t0 = timeAt(sp.video_id, t.tokFrom), t1 = endAt(sp.video_id, t, t0);
     return mk('s2_span', `s2-${sp.id}`, String(sp.id), TARGET_TABLE.s2_span, {
-      video_id: sp.video_id, title: sn.title, channel: sn.channel_name, listen_t: listen(sp.video_id, t.tokFrom),
+      video_id: sp.video_id, title: sn.title, channel: sn.channel_name, has_times: hasTimes(sp.video_id), ...timeFields(t0), listen_end: t1 ? t1.t : null, ...(t1?.approx ? { end_approx: true } : {}),
       ai: { speaker: sp.speaker, segment_type: sp.segment_type },
       span: { words: t.words, head: t.head, gap_words: t.gapWords, tail: t.tail, before: t.before, after: t.after },
     }, { video_id: sp.video_id, person_code: personOf.get(sp.video_id), seq: sp.seq }, { speaker: sp.speaker, segment_type: sp.segment_type });
@@ -266,7 +293,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     const q = quoteContext(view(d.video_id), d.quote, d.quote_norm_offset, 60);
     const sn = snapById.get(d.video_id)!;
     return mk('s3_detail', `s3-${d.id}`, String(d.id), TARGET_TABLE.s3_detail, {
-      video_id: d.video_id, title: sn.title, channel: sn.channel_name, listen_t: listen(d.video_id, q.tokFrom),
+      video_id: d.video_id, title: sn.title, channel: sn.channel_name, has_times: hasTimes(d.video_id), ...timeFields(timeAt(d.video_id, q.tokFrom)),
       detail_text: d.detail_text, ctx: ctxOf(q), ai: { origin: d.origin, segment_type: d.segment_type },
     }, { video_id: d.video_id, person_code: personOf.get(d.video_id), seq: d.seq, quote_located: q.located }, { origin: d.origin, segment_type: d.segment_type });
   });
@@ -284,10 +311,10 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   };
 
   const s4Items = s4Pick.map((r): Item => {
-    const m = modelSides(r, o.blindLinks === true, true);
+    const m = modelSides(r, o.blindLinks !== false, true);
     return mk('s4_change_blind', `s4-${r.id}`, String(r.id), TARGET_TABLE.s4_change_blind, {
       a: m.a, b: m.b,     // no story_part: NDE vs BACKSTORY is the confirmatory contrast and PROTOCOL 13 (2026-12-07, decision 2) hides it from the S4 model
-    }, { pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, story_part: r.story_part, one_sided: r.detail_id_a === null || r.detail_id_b === null }, aiOf(r, m.swapped));
+    }, { pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, story_part: r.story_part, one_sided: r.detail_id_a === null || r.detail_id_b === null, shown_sides: `${m.a.present ? 'a' : ''}${m.b.present ? 'b' : ''}` }, aiOf(r, m.swapped));
   });
 
   const reviewItems = contradictions.map((r): Item => {
@@ -356,18 +383,25 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const buildId = sha256Hex(canonicalJson({ FORMAT, SEEDS, ids, sizes, minPerCode, refs: Object.keys(keyItems).sort(compareStr) })).slice(0, 16);
   const count = (xs: Item[]) => ({ n: xs.length, n_second: xs.filter((x) => x.second_checker).length });
 
-  // transcripts of the videos behind the S4 items (coverage cannot be judged from two quotes)
+  // transcripts of the videos behind the items (coverage cannot be judged from two quotes; time codes and a search box on every card)
   let transcripts: Record<string, unknown> | null = null;
   if (o.withTranscripts !== false) {
     const vs = new Set<string>();
+    for (const x of [...s2F, ...s3F]) vs.add(String(x.video_id));      // the cards of sections 1 and 2 offer the full transcript too (the owner asked for time codes and a search box everywhere)
     for (const x of [...s4F, ...rvF, ...rcF]) {
       for (const k of ['a', 'b', 'earlier', 'later'] as const) { const s = (x as Record<string, unknown>)[k] as { video_id?: string } | undefined; if (s?.video_id) vs.add(s.video_id); }
     }
-    transcripts = { format: FORMAT, build_id: buildId, videos: Object.fromEntries([...vs].sort(compareStr).map((v) => [v, view(v).chunks.join(' ')])) };
+    const vsSorted = [...vs].sort(compareStr);
+    transcripts = {
+      format: FORMAT, build_id: buildId,
+      videos: Object.fromEntries(vsSorted.map((v) => [v, view(v).chunks.join(' ')])),
+      /** per video: [character offset in that text, second | null] where each paragraph starts (about every 30 seconds; null: no time code) */
+      marks: Object.fromEntries(vsSorted.map((v) => [v, transcriptMarks(captions.get(v) ?? null, view(v))])),
+    };
   }
 
   const items = {
-    format: FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, sizes, has_transcripts: transcripts !== null, blind_links: o.blindLinks === true,
+    format: FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, sizes, has_transcripts: transcripts !== null, blind_links: o.blindLinks !== false, recall_pairs: cmp.pairs,
     sections: {
       s2_span: count(s2F), s3_detail: count(s3F), s4_change_blind: count(s4F),
       s4_contradiction_review: count(rvF), recall_ruling: count(rcF),
@@ -389,14 +423,62 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     recall: { pairs: cmp.pairs, both: cmp.both, recall_only: cmp.recallOnly.length, primary_only: cmp.primaryOnly.length, same_event_differs: cmp.sameEventDiffs.length, pairs_without_answer: cmp.pairsWithoutAnswer },
     items: Object.fromEntries(Object.entries(keyItems).sort(([x], [y]) => compareStr(x, y))),
   };
+  report.push(...missingTimeReport({ s2_span: s2F, s3_detail: s3F, s4_change_blind: s4F, s4_contradiction_review: rvF, recall_ruling: rcF }, noCaptions, o.blindLinks !== false));
   report.push(`build_id ${buildId}; items: S2 ${s2F.length}, S3 ${s3F.length}, S4 blind ${s4F.length}, contradiction review ${rvF.length}, recall rulings ${rcF.length}; second checker: ${[s2F, s3F, s4F, rvF, rcF].map((x) => count(x).n_second).join('/')}`);
   return { items, itemsAfter, transcripts, key, report };
+}
+
+/**
+ * Per section, how many cards have an exact time code on every text side, an approximate one on at least one (the passage's words were not found in
+ * the captions, so the nearest matched caption line before it is used), or none on at least one side (the video has no caption times).
+ */
+export function missingTimeReport(sections: Record<string, ReadonlyArray<Record<string, unknown>>>, videosWithoutCaptions: readonly string[], blindLinks: boolean): string[] {
+  const out: string[] = [`time codes: videos without caption times: ${videosWithoutCaptions.length}${videosWithoutCaptions.length ? ` (${videosWithoutCaptions.join(', ')})` : ''}`];
+  for (const [kind, items] of Object.entries(sections)) {
+    if (kind === 's4_change_blind' && !blindLinks) { out.push(`  ${kind}: time codes switched off (--no-blind-links)`); continue; }
+    let exact = 0, approx = 0, none = 0, noCaptions = 0;
+    for (const i of items) {
+      const sides: Array<Record<string, unknown>> = 'span' in i || 'detail_text' in i ? [i] : (['a', 'b', 'earlier', 'later'] as const).map((k) => i[k] as Record<string, unknown> | undefined).filter((x): x is Record<string, unknown> => !!x && (x.present === true) && typeof x.detail_text === 'string');
+      const missing = sides.some((x) => x.listen_t === null || x.listen_t === undefined);
+      if (missing) { none++; if (sides.some((x) => x.has_times === false)) noCaptions++; }
+      else if (sides.some((x) => x.t_approx === true || x.end_approx === true)) approx++;
+      else exact++;
+    }
+    out.push(`  ${kind}: ${items.length} items; time codes exact ${exact}, approximate ${approx}, none ${none}${none ? ` (${noCaptions} in a video without caption times)` : ''}`);
+  }
+  return out;
 }
 
 function countBy<T>(xs: readonly T[], f: (x: T) => string): string {
   const m = new Map<string, number>();
   for (const x of xs) m.set(f(x), (m.get(f(x)) ?? 0) + 1);
   return [...m].sort(([a], [b]) => compareStr(a, b)).map(([k, n]) => `${k} ${n}`).join(', ');
+}
+
+// ---- the sample is fixed once published --------------------------------------------------------------------------------------
+
+/** ref -> "number|second checker" of every item of a build (items.json and items-after.json). */
+export type SampleSignature = Map<string, string>;
+
+export function sampleOf(items: Record<string, unknown>, itemsAfter: Record<string, unknown>): SampleSignature {
+  const m: SampleSignature = new Map();
+  for (const file of [items, itemsAfter]) for (const i of (file.items ?? []) as Array<{ ref: string; n: number; second_checker: boolean }>) m.set(i.ref, `${i.n}|${i.second_checker}`);
+  return m;
+}
+
+/** The signature of the files already in `dir` (null when there are none). Reads refs and numbers only. */
+export function readSample(dir: string): SampleSignature | null {
+  const a = path.join(dir, 'items.json'), b = path.join(dir, 'items-after.json');
+  if (!existsSync(a) || !existsSync(b)) return null;
+  try { return sampleOf(JSON.parse(readFileSync(a, 'utf8')) as Record<string, unknown>, JSON.parse(readFileSync(b, 'utf8')) as Record<string, unknown>); } catch { return null; }
+}
+
+export function compareSample(prev: SampleSignature | null, now: SampleSignature): { none: boolean; same: boolean; added: number; removed: number; changed: number; line: (dir: string) => string } {
+  if (!prev) return { none: true, same: true, added: 0, removed: 0, changed: 0, line: () => 'sample: no earlier items.json / items-after.json to compare with' };
+  const added = [...now.keys()].filter((r) => !prev.has(r)).length, removed = [...prev.keys()].filter((r) => !now.has(r)).length;
+  const changed = [...now].filter(([r, sig]) => prev.has(r) && prev.get(r) !== sig).length;
+  const same = added === 0 && removed === 0 && changed === 0;
+  return { none: false, same, added, removed, changed, line: (dir) => `sample: ${same ? `IDENTICAL to the files in ${dir}: the same ${now.size} items, with the same numbers and second-checker flags` : `DIFFERENT from the files in ${dir}: ${added} new, ${removed} no longer sampled, ${changed} with another number or second-checker flag`}` };
 }
 
 export interface Deps { db?: Db; log?: (line: string) => void }
@@ -410,10 +492,14 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const db = deps.db ?? createRtServiceClient();
   const r = await buildPilotMarking(db, {
     s2RunId: str(parsed.values['s2-run']), s3RunId: str(parsed.values['s3-run']), s4RunId: str(parsed.values['s4-run']), recallRunId: str(parsed.values['recall-run']),
-    withTranscripts: parsed.values['no-transcripts'] !== true, blindLinks: parsed.values['blind-links'] === true,
+    withTranscripts: parsed.values['no-transcripts'] !== true, blindLinks: parsed.values['no-blind-links'] !== true,
   });
   for (const l of r.report) log(l);
+  const prevDir = path.resolve(str(parsed.values.previous) ?? outDir);
+  const cmp = compareSample(readSample(prevDir), sampleOf(r.items, r.itemsAfter));
+  log(cmp.line(prevDir));
   if (dry) { log('dry run: no file written'); return; }
+  if (!cmp.same && !cmp.none && parsed.values['allow-new-sample'] !== true) throw new CliError(`the sampled items differ from the earlier files in ${prevDir}; nothing was written. The sample is fixed once published: restore the earlier files or pass --allow-new-sample if a new sample is intended.`);
   mkdirSync(outDir, { recursive: true });
   const files: Array<[string, unknown]> = [['items.json', r.items], ['items-after.json', r.itemsAfter], ['key.json', r.key]];
   if (r.transcripts) files.push(['transcripts.json', r.transcripts]);

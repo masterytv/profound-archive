@@ -39,7 +39,7 @@ import { sameJson } from '../lib/hash';
 import { createRtServiceClient, rtInsert, rtTablesExist, selectAllKeyset, type Db } from '../lib/supabase';
 import { markerCodes, markerKey, parseJsonLine, type MarkerRole } from '../s1/import-dup-marks';
 import { PILOT_MARKING_DIR } from './build-pilot-marking';
-import { AFTER_BLIND_KINDS, BLIND_KINDS, COLLECTION, KEY_FORMAT, KINDS, SHOWN_AI_ANSWER, checkFields, summaryAnswer, type BlindCode, type Kind } from './pilot-config';
+import { AFTER_BLIND_KINDS, BLIND_KINDS, COLLECTION, KEY_FORMAT, KINDS, SHOWN_AI_ANSWER, blindCodesFor, checkFields, summaryAnswer, type BlindCode, type Kind, type ShownSides } from './pilot-config';
 import { storedCode, storedSubtype, type SimilarSubtype } from '../s4/logic';
 
 const OPTIONS: Record<string, OptDef> = {
@@ -55,6 +55,8 @@ export interface KeyItem {
   swapped?: boolean; ai?: Record<string, unknown>;
   /** s4_change_blind: one side has no detail (present:false), so the present side settles which telling is A or B. */
   one_sided?: boolean;
+  /** s4_change_blind: which sides of the card hold a detail, in the model's A / B (the card offers only the answers that fit). */
+  shown_sides?: ShownSides;
 }
 export interface Key { format: string; build_id: string; items: Record<string, KeyItem> }
 
@@ -150,8 +152,11 @@ export function answerAndFields(m: Pick<Mark, 'kind' | 'fields'>, item: KeyItem)
       if (f.correct_type != null && f.correct_type === ai?.segment_type) throw new CliError(`${item.target_id}: correct_type equals the AI's type although the answer was "no"`);
       return { answer: summaryAnswer('s2_span', f), fields: { speaker_right: f.speaker_right, type_right: f.type_right, ...(f.correct_speaker != null ? { correct_speaker: f.correct_speaker } : {}), ...(f.correct_type != null ? { correct_type: f.correct_type } : {}) } };
     }
-    case 's3_detail':
-      return { answer: summaryAnswer('s3_detail', f), fields: { quote_real: f.quote_real, speaker_right: f.speaker_right, one_detail: f.one_detail } };
+    case 's3_detail': {
+      const ai = item.ai as { origin?: string | null } | undefined;
+      if (f.correct_origin != null && f.correct_origin === ai?.origin) throw new CliError(`${item.target_id}: correct_origin equals the AI's label although the answer was "no"`);
+      return { answer: summaryAnswer('s3_detail', f), fields: { quote_real: f.quote_real, speaker_right: f.speaker_right, one_detail: f.one_detail, ...(f.correct_origin != null ? { correct_origin: f.correct_origin } : {}) } };
+    }
     case 's4_change_blind': {
       const swapped = item.swapped === true;
       const sub = f.subtype == null ? null : (f.subtype as SimilarSubtype);
@@ -202,6 +207,8 @@ export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRo
   for (const m of complete) {
     const check = checkFields(m.kind, m.fields);
     if (!check.ok) { bad.push(`${m.ref}: ${check.error}`); continue; }
+    const shown = key.items[m.ref]?.shown_sides;
+    if (m.kind === 's4_change_blind' && shown !== undefined && !blindCodesFor(shown).includes(m.fields.code as BlindCode)) bad.push(`${m.ref}: the answer ${String(m.fields.code)} is not offered on a card that shows ${shown === 'ab' ? 'both tellings' : shown === '' ? 'neither telling' : `Telling ${shown.toUpperCase()} only`}`);
   }
   if (bad.length) throw new CliError(`cannot import: marks marked complete whose answers do not pass the check:\n  ${bad.join('\n  ')}`);
 

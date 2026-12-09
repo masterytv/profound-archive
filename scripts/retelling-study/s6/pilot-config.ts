@@ -18,8 +18,8 @@ import type { SegmentType, Speaker } from '../s2/logic';
 import { SEGMENT_SPEAKERS, SEGMENT_TYPES } from '../s2/logic';
 import { SIMILAR_SUBTYPES, type SimilarSubtype } from '../s4/logic';
 
-export const FORMAT = 'rt-pilot-marking-v1';
-export const KEY_FORMAT = 'rt-pilot-marking-key-v1';
+export const FORMAT = 'rt-pilot-marking-v2';
+export const KEY_FORMAT = 'rt-pilot-marking-key-v2';
 /** Artifact collection the page saves to (one collection for every kind; doc id = uid + '__' + role + '__' + ref). */
 export const COLLECTION = 'marks8a';
 
@@ -79,36 +79,72 @@ export const THRESHOLDS = {
 
 // ---- the S4 codebook as the owner sees it ------------------------------------------------------------------------------
 
-/** What the owner can pick for a blind S4 item: the model's labelling (A / B, not earlier / later), the codes of prompts/align-v1.md. */
-export const BLIND_CODES = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'ONLY_A', 'ONLY_B', 'OTHER', 'NOT_COVERED', 'NOT_SAME_DETAIL', 'CANNOT_TELL'] as const;
+/**
+ * What the owner can pick for a blind S4 item: the model's labelling (A / B, not earlier / later), the codes of prompts/align-v1.md, plus two
+ * answers that are not in that codebook: NOT_SAME_DETAIL (the AI matched two different things) and MISSED_MATCH (the AI found no match in the
+ * other telling but there is one; it never equals an AI code, so it counts as a disagreement).
+ */
+export const BLIND_CODES = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'ONLY_A', 'ONLY_B', 'OTHER', 'NOT_COVERED', 'NOT_SAME_DETAIL', 'MISSED_MATCH', 'CANNOT_TELL'] as const;
 export type BlindCode = (typeof BLIND_CODES)[number];
-/** Codes a stored rt_alignments row can have, plus the two answers that are not a code. */
-export const STORED_ANSWERS = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'OMITTED', 'NEW', 'OTHER', 'NOT_COVERED', 'NOT_SAME_DETAIL', 'cannot_tell'] as const;
+/** Codes a stored rt_alignments row can have, plus the answers that are not a code. */
+export const STORED_ANSWERS = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'OMITTED', 'NEW', 'OTHER', 'NOT_COVERED', 'NOT_SAME_DETAIL', 'MISSED_MATCH', 'cannot_tell'] as const;
 
-export interface CodebookEntry { code: BlindCode; label: string; definition: string; subtypes?: ReadonlyArray<{ code: SimilarSubtype; definition: string }> }
+/** Which sides of a card hold a detail, in the model's A / B: 'ab' both, 'a' only A, 'b' only B, '' neither. */
+export type ShownSides = 'ab' | 'a' | 'b' | '';
+/** The codes a card offers, by what it shows. A two-sided card offers the comparison codes; a one-sided card offers "what happened to the detail in the other telling". */
+export function blindCodesFor(shown: ShownSides): readonly BlindCode[] {
+  if (shown === 'ab') return ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'NOT_SAME_DETAIL', 'OTHER', 'CANNOT_TELL'];
+  if (shown === 'a') return ['ONLY_A', 'NOT_COVERED', 'MISSED_MATCH', 'OTHER', 'CANNOT_TELL'];
+  if (shown === 'b') return ['ONLY_B', 'NOT_COVERED', 'MISSED_MATCH', 'OTHER', 'CANNOT_TELL'];
+  return ['NOT_COVERED', 'MISSED_MATCH', 'OTHER', 'CANNOT_TELL'];
+}
 
-/** One-line definitions: PROTOCOL 6d and prompts/align-v1.md (the codebook the model was given), with A / B in place of earlier / later. */
+export interface CodebookEntry {
+  code: BlindCode;
+  /** The button text. "{other}" stands for the letter of the telling that has no detail on a one-sided card. */
+  label: string;
+  /** One plain sentence under the button. */
+  definition: string;
+  /** two-sided cards, one-sided cards, or both */
+  cards: 'two' | 'one' | 'both';
+  subtypes?: ReadonlyArray<{ code: SimilarSubtype; label: string; definition: string }>;
+}
+
+/** Plain wording of the codes of PROTOCOL 6d / prompts/align-v1.md, with A / B in place of earlier / later. No code name is shown to the owner. */
 export const CODEBOOK: readonly CodebookEntry[] = [
-  { code: 'CONSISTENT', label: 'Consistent', definition: 'Nearly the same detail, in different words or the same.' },
+  { code: 'CONSISTENT', label: 'Same, maybe in different words', definition: 'Both tellings say the same thing about this. Different wording is fine.', cards: 'two' },
   {
-    code: 'SIMILAR', label: 'Similar', definition: 'Clearly the same detail, but changed in degree ("furious" against "annoyed").',
+    code: 'SIMILAR', label: 'Same detail, but changed in degree or exactness', definition: 'Clearly the same detail, but one telling says it more strongly, more weakly, or more precisely ("furious" against "annoyed").', cards: 'two',
     subtypes: [
-      { code: 'MORE_SPECIFIC', definition: 'B gives the more specific version of the same detail.' },
-      { code: 'LESS_SPECIFIC', definition: 'B gives the less specific version of the same detail.' },
-      { code: 'OTHER_SHIFT', definition: 'B changes the degree or character of the detail in a way that is not about specificity.' },
+      { code: 'MORE_SPECIFIC', label: 'B is more specific', definition: 'Telling B gives the more precise or fuller version of the same detail.' },
+      { code: 'LESS_SPECIFIC', label: 'B is less specific', definition: 'Telling B gives the vaguer or thinner version of the same detail.' },
+      { code: 'OTHER_SHIFT', label: 'B changes it another way', definition: 'Telling B changes the strength or character of the detail, in a way that is not about how precise it is.' },
     ],
   },
-  { code: 'CONTRADICTORY', label: 'Contradictory', definition: 'The two versions cannot both be true of the same event. Different wording, level of detail or emphasis is not a contradiction.' },
-  { code: 'ONLY_A', label: 'Only in A', definition: 'In telling A, not in telling B. Only counted when telling B covered that part of the story; otherwise choose Not covered.' },
-  { code: 'ONLY_B', label: 'Only in B', definition: 'In telling B, not in telling A, under the same coverage rule.' },
-  { code: 'OTHER', label: 'Other', definition: 'Repetitions, self-corrections and asides.' },
-  { code: 'NOT_COVERED', label: 'Not covered', definition: 'The other telling did not cover that part of the story, so the detail stays out of the rates.' },
-  { code: 'NOT_SAME_DETAIL', label: 'Not the same detail', definition: 'Not in the codebook. Use it when the two details shown are not the same piece of information at all, so they should not have been paired.' },
-  { code: 'CANNOT_TELL', label: "Can't tell", definition: 'You cannot decide from what is shown (open the full transcripts first).' },
+  { code: 'CONTRADICTORY', label: 'They cannot both be true', definition: 'The two versions cannot both be true of the same moment. Different wording, level of detail or emphasis is not a contradiction.', cards: 'two' },
+  { code: 'NOT_SAME_DETAIL', label: 'Not the same detail: the AI matched two different things', definition: 'The two details are about different things, so they should not have been put side by side.', cards: 'two' },
+  { code: 'ONLY_A', label: 'Telling {other} covers this part of the story but never mentions this detail', definition: 'Telling {other} does talk about this stretch of the story, and the detail is simply not there.', cards: 'one' },
+  { code: 'ONLY_B', label: 'Telling {other} covers this part of the story but never mentions this detail', definition: 'Telling {other} does talk about this stretch of the story, and the detail is simply not there.', cards: 'one' },
+  { code: 'NOT_COVERED', label: 'Telling {other} does not cover this part of the story at all', definition: 'Telling {other} skips this whole stretch of the story, so it could not have mentioned the detail.', cards: 'one' },
+  { code: 'MISSED_MATCH', label: 'Telling {other} does mention it: the AI missed the match', definition: 'The detail is in Telling {other} after all (search its transcript); the AI failed to match it.', cards: 'one' },
+  { code: 'OTHER', label: 'A repetition, self-correction or aside, not a real detail', definition: 'The person repeats themselves, corrects themselves, or goes off on a side remark.', cards: 'both' },
+  { code: 'CANNOT_TELL', label: "Can't tell", definition: 'You cannot decide from what is shown, even after reading the transcripts.', cards: 'both' },
 ];
 
-/** The codes an owner may give when they disagree that a pair is CONTRADICTORY. */
-export const REVIEW_OWNER_CODES: readonly BlindCode[] = BLIND_CODES.filter((c) => c !== 'CONTRADICTORY' && c !== 'CANNOT_TELL');
+/** The codes an owner may give when they disagree that a (two-sided) pair is CONTRADICTORY. */
+export const REVIEW_OWNER_CODES: readonly BlindCode[] = blindCodesFor('ab').filter((c) => c !== 'CONTRADICTORY' && c !== 'CANNOT_TELL');
+
+/** Who is talking in a segment: the AI's three labels, and "more than one person" (only ever the owner's answer). */
+export const SPEAKER_CHOICES = [...SEGMENT_SPEAKERS, 'MIXED'] as const;
+/** Who said a detail and how it came up: the AI's labels for it (UNCLEAR excluded: the owner always names one), and "someone else". */
+export const ORIGIN_CHOICES = ['VOLUNTEERED', 'SPECIFIC_Q', 'INTERVIEWER', 'OTHER_PERSON'] as const;
+/**
+ * Who spoke, for an AI origin label or an owner's choice: the experiencer said it unprompted or in answer to a question (VOLUNTEERED, SPECIFIC_Q),
+ * the interviewer said it, someone else said it. UNCLEAR names no speaker. Gate 2 scores the S3 speaker on this, not on the whole label.
+ */
+export const ORIGIN_SPEAKER: Readonly<Record<string, 'EXPERIENCER' | 'INTERVIEWER' | 'OTHER' | null>> = {
+  VOLUNTEERED: 'EXPERIENCER', SPECIFIC_Q: 'EXPERIENCER', INTERVIEWER: 'INTERVIEWER', OTHER_PERSON: 'OTHER', UNCLEAR: null,
+};
 
 export const YES_NO = ['yes', 'no', 'cannot_tell'] as const;
 export type YesNo = (typeof YES_NO)[number];
@@ -132,7 +168,7 @@ export function checkFields(kind: Kind, f: Record<string, unknown> | null | unde
     case 's2_span': {
       if (!isIn(YES_NO, f.speaker_right)) return bad('speaker_right missing');
       if (!isIn(YES_NO, f.type_right)) return bad('type_right missing');
-      if (f.speaker_right === 'no' && !isIn(SEGMENT_SPEAKERS, f.correct_speaker)) return bad('correct_speaker missing');
+      if (f.speaker_right === 'no' && !isIn(SPEAKER_CHOICES, f.correct_speaker)) return bad('correct_speaker missing');
       if (f.speaker_right !== 'no' && f.correct_speaker != null) return bad('correct_speaker given without a "no"');
       if (f.type_right === 'no' && !isIn(SEGMENT_TYPES, f.correct_type)) return bad('correct_type missing');
       if (f.type_right !== 'no' && f.correct_type != null) return bad('correct_type given without a "no"');
@@ -140,6 +176,8 @@ export function checkFields(kind: Kind, f: Record<string, unknown> | null | unde
     }
     case 's3_detail':
       for (const k of ['quote_real', 'speaker_right', 'one_detail']) if (!isIn(YES_NO, f[k])) return bad(`${k} missing`);
+      if (f.speaker_right === 'no' && !isIn(ORIGIN_CHOICES, f.correct_origin)) return bad('correct_origin missing');
+      if (f.speaker_right !== 'no' && f.correct_origin != null) return bad('correct_origin given without a "no"');
       return GOOD;
     case 's4_change_blind': {
       if (!isIn(BLIND_CODES, f.code)) return bad('code missing');

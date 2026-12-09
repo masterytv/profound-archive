@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { mkdtempSync, readFileSync, readdirSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -180,17 +181,134 @@ describe('build-pilot-marking: blinding', () => {
   });
 });
 
-describe('build-pilot-marking: listen links on the blind items', () => {
+describe('build-pilot-marking: time codes on every item', () => {
   const w = makeWorld({ people: 2, tellings: 2, rowsPerPair: 14 });
-  it('carry no listen time by default (a YouTube page shows the upload date); blindLinks: true opts in', async () => {
-    const withLinks = await buildPilotMarking(w.f.db, { ...opts, sizes: { s2: 5, s3: 5, s4: 20 }, minPerCode: 2, blindLinks: true });
-    const dflt = await buildPilotMarking(w.f.db, { ...opts, sizes: { s2: 5, s3: 5, s4: 20 }, minPerCode: 2 });
-    expect(withLinks.items.blind_links).toBe(true);
-    expect(dflt.items.blind_links).toBe(false);
-    for (const i of itemsOf(dflt).filter((x) => x.kind === 's4_change_blind')) { expect('listen_t' in i.a).toBe(false); expect('listen_t' in i.b).toBe(false); }
-    const blind = (r: { items: Record<string, unknown> }) => itemsOf(r).filter((i) => i.kind === 's4_change_blind');
-    expect(blind(withLinks).some((i) => Number.isInteger(i.a.listen_t) || Number.isInteger(i.b.listen_t))).toBe(true);
-    expect(afterOf(dflt).filter((i) => i.kind === 's4_contradiction_review').every((i) => 'listen_t' in i.a)).toBe(true);   // the review is not blind
+  const small = { ...opts, sizes: { s2: 5, s3: 5, s4: 20 }, minPerCode: 2 };
+  const blind = (r: { items: Record<string, unknown> }) => itemsOf(r).filter((i) => i.kind === 's4_change_blind');
+  it('every card side that has text carries a time code by default, the blind ones too (the owner asked); --no-blind-links turns them off for the blind section only', async () => {
+    const dflt = await buildPilotMarking(w.f.db, small);
+    expect(dflt.items.blind_links).toBe(true);
+    for (const i of blind(dflt)) for (const s of [i.a, i.b].filter((x) => x.present)) { expect(s.has_times).toBe(true); expect(Number.isInteger(s.listen_t)).toBe(true); }
+    for (const i of itemsOf(dflt).filter((x) => x.kind === 's2_span' || x.kind === 's3_detail')) { expect(i.has_times).toBe(true); expect(Number.isInteger(i.listen_t)).toBe(true); }
+    for (const i of afterOf(dflt).filter((x) => x.kind === 's4_contradiction_review')) for (const s of [i.a, i.b]) expect(Number.isInteger(s.listen_t)).toBe(true);
+    const off = await buildPilotMarking(w.f.db, { ...small, blindLinks: false });
+    expect(off.items.blind_links).toBe(false);
+    for (const i of blind(off)) for (const s of [i.a, i.b]) { expect('listen_t' in s).toBe(false); expect('has_times' in s).toBe(false); }
+    expect(afterOf(off).filter((i) => i.kind === 's4_contradiction_review').every((i) => 'listen_t' in i.a)).toBe(true);   // the review is not blind
+    expect(itemsOf(off).filter((x) => x.kind === 's2_span').every((i) => Number.isInteger(i.listen_t))).toBe(true);
+  });
+  it('a segment has a start and an end time, the end not before the start', async () => {
+    const r = await buildPilotMarking(w.f.db, small);
+    const spans = itemsOf(r).filter((i) => i.kind === 's2_span');
+    expect(spans.length).toBeGreaterThan(0);
+    for (const i of spans) { expect(Number.isInteger(i.listen_end)).toBe(true); expect(i.listen_end).toBeGreaterThanOrEqual(i.listen_t); }
+    // in the world a caption line holds 8 words and lasts 5 seconds, so a segment of 400 words lasts about 250 seconds
+    expect(spans.some((i) => i.listen_end - i.listen_t > 100)).toBe(true);
+  });
+  it('a video without caption times is flagged on every side and item that shows its text, and the report counts them per section', async () => {
+    const w2 = makeWorld({ people: 2, tellings: 2, rowsPerPair: 14, noCaptionsFor: [0, 1] });
+    const r = await buildPilotMarking(w2.f.db, small);
+    const none = new Set(w2.videos.slice(0, 2));
+    const flagged = (x: Record<string, any>) => x.has_times === false;
+    for (const i of itemsOf(r).filter((x) => x.kind === 's2_span' || x.kind === 's3_detail')) { expect(flagged(i)).toBe(none.has(i.video_id)); if (flagged(i)) expect(i.listen_t).toBeNull(); }
+    for (const i of blind(r)) for (const s of [i.a, i.b].filter((x) => x.present)) { expect(flagged(s)).toBe(none.has(s.video_id)); if (flagged(s)) expect(s.listen_t).toBeNull(); }
+    const text = r.report.join('\n');
+    expect(text).toMatch(/time codes: videos without caption times: 2 /);
+    for (const kind of ['s2_span', 's3_detail', 's4_change_blind', 's4_contradiction_review', 'recall_ruling']) expect(text).toContain(`  ${kind}: `);
+    const nums = (kind: string) => { const m = new RegExp(`  ${kind}: (\\d+) items; time codes exact (\\d+), approximate (\\d+), none (\\d+)`).exec(text)!; return { items: +m[1], exact: +m[2], approx: +m[3], none: +m[4] }; };
+    const s2 = nums('s2_span');
+    expect(s2.none).toBe(itemsOf(r).filter((i) => i.kind === 's2_span' && none.has(i.video_id)).length);
+    expect(s2.exact + s2.approx + s2.none).toBe(s2.items);
+    const b = nums('s4_change_blind');
+    expect(b.none).toBe(blind(r).filter((i) => [i.a, i.b].some((s) => s.present && none.has(s.video_id))).length);
+    expect(b.none).toBeGreaterThan(0);
+    expect(b.exact + b.approx + b.none).toBe(b.items);
+  });
+  it('a video that HAS caption times always gets a time code: exact, else approximate (the nearest matched caption line before the passage, flagged); only a video without captions has none', async () => {
+    const plain = await buildPilotMarking(makeWorld({ people: 2, tellings: 2, rowsPerPair: 14 }).f.db, small);
+    const garbled = await buildPilotMarking(makeWorld({ people: 2, tellings: 2, rowsPerPair: 14, garbleEvery: 3 }).f.db, small);
+    const exactBy = new Map(itemsOf(plain).filter((i) => i.kind !== 's4_change_blind').map((i) => [i.ref, i]));
+    let approx = 0;
+    for (const i of itemsOf(garbled).filter((x) => x.kind === 's2_span' || x.kind === 's3_detail')) {
+      expect(Number.isInteger(i.listen_t), i.ref).toBe(true);                         // never "none" when the video has captions
+      const e = exactBy.get(i.ref)!;                                                  // the same item (same sample) with every caption line intact
+      expect(e.t_approx).toBeUndefined();
+      if (i.t_approx) {
+        approx++;
+        expect(i.listen_t).toBeLessThanOrEqual(e.listen_t);                          // the link lands before the passage, never after it
+        expect(e.listen_t - i.listen_t).toBeLessThanOrEqual(45);                      // by at most one anchor gap (30 s) and a skipped line or two
+      } else expect(i.listen_t).toBe(e.listen_t);
+      if (i.kind === 's2_span') { expect(i.listen_end).toBeGreaterThanOrEqual(i.listen_t); if (i.listen_end !== e.listen_end) expect(i.end_approx).toBe(true); else expect(i.end_approx).toBeUndefined(); expect(i.listen_end).toBeGreaterThanOrEqual(e.listen_end); }
+    }
+    expect(approx).toBeGreaterThan(0);
+    for (const i of itemsOf(garbled).filter((x) => x.kind === 's4_change_blind')) for (const s of [i.a, i.b].filter((x) => x.present)) expect(Number.isInteger(s.listen_t)).toBe(true);
+    const text = garbled.report.join('\n');
+    expect(text).toMatch(/s2_span: 5 items; time codes exact \d+, approximate [1-9]\d*, none 0/);
+    // a world with no captions at all: every item has none, and says so
+    const w3 = makeWorld({ people: 2, tellings: 2, rowsPerPair: 14, noCaptionsFor: [0, 1, 2, 3] });
+    const r3 = await buildPilotMarking(w3.f.db, small);
+    expect(r3.report.join('\n')).toMatch(/s2_span: 5 items; time codes exact 0, approximate 0, none 5 \(5 in a video without caption times\)/);
+    for (const i of itemsOf(r3).filter((x) => x.kind === 's2_span')) { expect(i.listen_t).toBeNull(); expect(i.t_approx).toBeUndefined(); }
+  });
+  it('the transcript view has paragraph marks about every 30 seconds with a time code each, and none without captions', async () => {
+    const r = await buildPilotMarking(w.f.db, small);
+    const tr = r.transcripts as { videos: Record<string, string>; marks: Record<string, Array<[number, number | null]>> };
+    for (const [v, text] of Object.entries(tr.videos)) {
+      const marks = tr.marks[v];
+      expect(marks.length).toBeGreaterThan(5);
+      expect(marks[0][0]).toBe(0);
+      for (let k = 1; k < marks.length; k++) { expect(marks[k][0]).toBeGreaterThan(marks[k - 1][0]); expect(marks[k][0]).toBeLessThan(text.length); expect(text[marks[k][0] - 1]).toBe(' '); }
+      const secs = marks.map((m) => m[1]);
+      expect(secs.every((x) => x !== null)).toBe(true);
+      for (let k = 1; k < secs.length; k++) expect((secs[k] as number) - (secs[k - 1] as number)).toBeGreaterThanOrEqual(30);
+    }
+    const w2 = makeWorld({ people: 2, tellings: 2, rowsPerPair: 14, noCaptionsFor: [0, 1, 2, 3] });
+    const r2 = await buildPilotMarking(w2.f.db, small);
+    const tr2 = r2.transcripts as { marks: Record<string, Array<[number, number | null]>> };
+    for (const m of Object.values(tr2.marks)) { expect(m.length).toBeGreaterThan(0); expect(m.every((x) => x[1] === null)).toBe(true); }
+  });
+  it('the transcripts cover the videos of every card (sections 1 and 2 as well)', async () => {
+    const r = await buildPilotMarking(w.f.db, small);
+    const tr = r.transcripts as { videos: Record<string, string> };
+    for (const i of itemsOf(r).filter((x) => x.kind === 's2_span' || x.kind === 's3_detail')) expect(typeof tr.videos[i.video_id]).toBe('string');
+  });
+});
+
+describe('build-pilot-marking: the sample is the same as before the page was rewritten', () => {
+  const sig = (xs: string[]) => createHash('sha256').update(xs.join('\n')).digest('hex').slice(0, 16);
+  const nums = (r: { items: Record<string, unknown>; itemsAfter: Record<string, unknown> }) => [...itemsOf(r), ...afterOf(r)].map((i) => `${i.ref}#${i.n}#${i.second_checker}`).sort();
+  // hashes of the sorted refs and of ref#number#second_checker, taken from the code before the rewrite (same seeds, same synthetic world)
+  it('draws exactly the same refs, numbers and second-checker flags (default size)', async () => {
+    const r = await buildPilotMarking(makeWorld().f.db, opts);
+    expect(Object.keys(keyItems(r)).length).toBe(324);
+    expect(sig(Object.keys(keyItems(r)).sort())).toBe('ed7ce8ec8a314a36');
+    expect(sig(nums(r))).toBe('bb2bba3156ed9fde');
+  });
+  it('draws exactly the same refs, numbers and second-checker flags (small world and sample)', async () => {
+    const r = await buildPilotMarking(makeWorld({ people: 2, tellings: 2, rowsPerPair: 14 }).f.db, { ...opts, sizes: { s2: 5, s3: 5, s4: 20 }, minPerCode: 2 });
+    expect(Object.keys(keyItems(r)).length).toBe(34);
+    expect(sig(Object.keys(keyItems(r)).sort())).toBe('3a16d114e20f1792');
+    expect(sig(nums(r))).toBe('81f120877d8da377');
+  });
+  it('compareSample says identical / different, and main refuses to overwrite files of a different sample unless told to', async () => {
+    const w = makeWorld({ people: 2, tellings: 2, rowsPerPair: 14 });
+    const a = ['--s2-run', IDS.s2, '--s3-run', IDS.s3, '--s4-run', IDS.s4, '--recall-run', IDS.recall];
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'rt-mark-'));
+    const logs: string[] = [];
+    await main(['--out-dir', dir, ...a], { db: w.f.db, log: (l) => logs.push(l) });
+    expect(logs.join('\n')).toMatch(/no earlier items\.json/);
+    const before = readFileSync(path.join(dir, 'items.json'), 'utf8');
+    logs.length = 0;
+    await main(['--out-dir', dir, ...a], { db: w.f.db, log: (l) => logs.push(l) });                 // same database: identical sample
+    expect(logs.join('\n')).toMatch(/sample: IDENTICAL/);
+    expect(readFileSync(path.join(dir, 'items.json'), 'utf8')).toBe(before);
+    // a different sample (another size) is refused, and the files are untouched
+    await expect(main(['--out-dir', dir, ...a, '--dry-run'], { db: makeWorld({ people: 3, tellings: 2, rowsPerPair: 14 }).f.db, log: (l) => logs.push(l) })).resolves.toBeUndefined();
+    expect(logs.join('\n')).toMatch(/sample: DIFFERENT/);
+    await expect(main(['--out-dir', dir, ...a], { db: makeWorld({ people: 3, tellings: 2, rowsPerPair: 14 }).f.db, log: () => {} })).rejects.toThrow(/sampled items differ/);
+    expect(readFileSync(path.join(dir, 'items.json'), 'utf8')).toBe(before);
+    await main(['--out-dir', dir, ...a, '--allow-new-sample'], { db: makeWorld({ people: 3, tellings: 2, rowsPerPair: 14 }).f.db, log: () => {} });
+    expect(readFileSync(path.join(dir, 'items.json'), 'utf8')).not.toBe(before);
   });
 });
 
