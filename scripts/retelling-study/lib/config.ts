@@ -407,22 +407,23 @@ export function raisedMaxTokens(base: number, raises: number): number {
  * and a code-only composed S4 run that writes the final rt_alignments rows, all at attempt 1 (the rows s6, s7, the flow and the recall
  * comparison read). The recall check (§8a) runs map, parts, propose, code and compose on RT_MODEL_RECALL (no contra steps).
  *
- *   maxTokens       max_tokens of every request of the step: fixed (not sized up from the expected output), as set in the §13 row
- *                   (map and propose 16,000; parts, code and contra 8,000). The engine's spend gate counts every request at it.
+ *   maxTokens       max_tokens of the FIRST attempt of every request of the step: fixed (not sized up from the expected output). Review of
+ *                   2026-12-09: map 32,000; parts, propose and code 16,000; contra 8,000. A retry after a truncation doubles it (the
+ *                   engine's raisedMaxTokens, up to MAX_TOKENS_CAP), as in every other stage. The spend gate counts every request at it.
  *   expectedOutput  ASSUMED output tokens per request (reasoning included), used only for the expected cost (design §4); the pilot's
  *                   actuals should replace them.
- *   passTag         the custom_id pass of the step's requests (distinct per step).
+ *   passTag         the custom_id pass of the step's requests (distinct per step, contra-1 and contra-2 included).
  *   modelEnv        the variable the step's model comes from (no model id is written in code). The contra steps use RT_MODEL_CONTRA.
  */
 export const S4V3 = Object.freeze({
   promptVersion: 'v3',
   steps: Object.freeze({
-    map: { promptName: 'map', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 9_000, passTag: 's4m', modelEnv: 'RT_MODEL_ALIGN', suffix: 'map' },
-    parts: { promptName: 'align', promptVersion: 'v3', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4a', modelEnv: 'RT_MODEL_ALIGN', suffix: 'parts' },
+    map: { promptName: 'map', promptVersion: 'v1', maxTokens: 32_000, expectedOutput: 9_000, passTag: 's4m', modelEnv: 'RT_MODEL_ALIGN', suffix: 'map' },
+    parts: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 2_000, passTag: 's4a', modelEnv: 'RT_MODEL_ALIGN', suffix: 'parts' },
     contra1: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4c', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra1' },
     propose: { promptName: 'match', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 3_000, passTag: 's4q', modelEnv: 'RT_MODEL_ALIGN', suffix: 'propose' },
-    code: { promptName: 'align', promptVersion: 'v3', maxTokens: 8_000, expectedOutput: 1_500, passTag: 's4k', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code' },
-    contra2: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4c', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra2' },
+    code: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 1_500, passTag: 's4k', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code' },
+    contra2: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4d', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra2' },
   }),
   /** Story parts the map step may list (design: at most 25). */
   maxParts: 25,
@@ -434,7 +435,14 @@ export const S4V3 = Object.freeze({
   codeChunk: 10,
   /** Words of experiencer-only context shown either side of a compared detail's quote. */
   contextWords: 50,
-  /** Longest run-id base: the composed run is the base itself; the step runs add '-<suffix>' (at most 8 characters, '-contra1' / '-propose') and a run id is at most 32. */
+  /** Longest run-id base: the step runs add '-<suffix>' (at most 8 characters, '-contra1' / '-propose'), the composed run '-<compose version>', and a run id is at most 32. */
   maxBaseLength: 24,
+  /**
+   * The compose rules' version, the default suffix of the composed run id ('<base>-c1'). Compose is code only: when its rules change, a new
+   * version composes the same completed step runs again under a new run id, and no step is paid for again.
+   */
+  composeVersion: 'c1',
+  /** Composed rows per INSERT; --resume continues after the last complete chunk. */
+  composeChunkRows: 500,
 });
 export type S4V3Step = keyof typeof S4V3.steps;

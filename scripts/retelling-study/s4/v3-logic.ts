@@ -2,24 +2,30 @@
  * S4 align-v3, the pure core (owner decision 2026-12-09, arm H; research/retelling-study/S4-FIX-DESIGN.md; lib/config.ts S4V3). No database,
  * no API. One pair of tellings goes through a chain of steps, each its own run (s4/v3-stage.ts):
  *
- *   1 map      same-event verdict, and the story parts with a verified START quote in each telling (or null: that telling does not cover
- *              the part). Code assigns every detail to a part by its S3 quote offset; a part with more than 40 details on one side is
- *              split by code at quote offsets into units (both sides into the same number of units, never by segment type).
- *   2 parts    one request per unit with details on both sides: one-to-one pairs (CONSISTENT / SIMILAR / CONTRADICTORY) and OTHER
- *              (repeat / correction with the id of the earlier detail, checked by code; aside without one).
- *   4 contra-1 one request per CONTRADICTORY of step 2 (RT_MODEL_CONTRA): keep, similar, consistent or not_same. A SECOND OPINION FOR
- *              REVIEW, not a filter: the code stays CONTRADICTORY (only the owner's confirmation counts, C2) except for not_same, which
- *              unpairs the two details so step 3 can look again. Every CONTRADICTORY goes to review with this answer (reviewItems).
+ *   1 map      same-event verdict, and the story parts with a START quote in each telling (or null: that telling does not cover the part).
+ *              A start quote that does not verify makes the answer bad (retried); in the last answer after the retries, that part counts as
+ *              not covered in that telling (coverage only ever comes from a VERIFIED start). Part labels naming a year or the order of the
+ *              tellings make the answer bad. Code assigns every detail to a part by its own S3 quote offset; a part with more than 40
+ *              details on one side is split by code at quote offsets into units (both sides into the same number of units, never by type).
+ *   2 parts    one request per unit with details on both sides: one-to-one pairs (CONSISTENT / SIMILAR / CONTRADICTORY), OTHER (repeat /
+ *              correction with the id of the earlier detail, checked by code; aside without one) and unmatched. A detail in none of the
+ *              three makes the answer bad (retried); in the last answer it is an invalid 'detail_not_accounted' row, never a change code.
+ *   4 contra-1 one request per CONTRADICTORY of step 2 (RT_MODEL_CONTRA), and the answer RECODES the pair (§13 row): keep stays
+ *              CONTRADICTORY, similar -> SIMILAR with its subtype, consistent -> CONSISTENT, not_same -> both details unpaired (step 3 may
+ *              not pair them again). EVERY step-2 / step-3 CONTRADICTORY still goes to the owner's review with step 4's answer and result,
+ *              and an owner-confirmed one counts as CONTRADICTORY in S7 whatever step 4 made of it (s4/v3-review.ts).
  *   3 propose  details still unpaired in unit k of one telling against the unpaired ones of units k-1, k, k+1 of the other (chunks of 30):
- *              possible matches only. Code drops unknown ids, pairs step 4 called not_same, and every proposal of a detail proposed with
- *              two different partners (conflicts); a step-2 pair always wins (only unpaired details are shown).
- *     code     the remaining proposals, coded by the align-v3 prompt with their quotes and context (chunks of 10); only proposed pairs count.
- *              A pair found this way takes the story part of the EARLIER telling's detail.
- *   4 contra-2 as contra-1, for the CONTRADICTORY of the code step (not_same unpairs; no further step).
+ *              possible matches only. Code drops unknown ids, pairs step 4 called not_same, and, by ONE conflict rule, every proposal of a
+ *              detail proposed with more than one partner; a step-2 pair always wins (only unpaired details are shown).
+ *     code     the remaining proposals, listed one by one ("A3 and B5") with both details' quotes and context (chunks of 10); the model
+ *              decides each (a pair, or both ids under unmatched); only proposed pairs count. A pair found this way takes the story part
+ *              of the EARLIER telling's detail.
+ *   4 contra-2 as contra-1, for the CONTRADICTORY of the code step (not_same: both details coded by coverage; no further step).
  *   compose    the final rt_alignments rows (judgement row + one row per alignable detail), all at attempt 1.
  *
  * Blinding as align-v2: one recorded A/B coin per pair (assignmentSwapped) for every step; the model never sees the part (NDE / BACKSTORY),
- * the order or a date; every text it sees is the experiencer-only transcript (s4/logic.ts experiencerText), context included.
+ * the order or a date; every text it sees is the experiencer-only transcript (s4/logic.ts experiencerText), context included (located at
+ * the detail's own occurrence of its quote; not found: no context, counted, pair flagged).
  * Everything here works in the MODEL's labelling; rows are moved to the stored labelling (a = earlier) by toStored at the end.
  *
  * Failure rules (design §2, "When a step fails"; a failed step never turns into "changed"):
@@ -30,9 +36,10 @@
  */
 import { S4V3 } from '../lib/config';
 import { wordCount } from '../lib/hash';
+import { normalize } from '../lib/quotes';
 import { validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import type { NormalizedTranscript } from '../lib/quotes';
-import { buildView, quoteContext, type TextView } from '../s6/text-view';
+import { buildView, quoteContext, tokenIndexAt, type TextView } from '../s6/text-view';
 import { SAME_EVENT_UNVERIFIED, storedCode, storedSubtype, toStored, verifyQuoteInSpans, type ChangeCode, type ParsedAlignment, type SameEvent, type SimilarSubtype, type Span } from './logic';
 
 // ---- pair data -------------------------------------------------------------------------------------------------------
@@ -48,9 +55,11 @@ export interface V3Detail {
   quote: string;
   /** normalised offset of the quote inside the experiencer's (merged) spans; null when it is in none (the detail cannot be placed) */
   offset: number | null;
-  /** about S4V3.contextWords words of the experiencer-only text either side of the quote */
+  /** about S4V3.contextWords words of the experiencer-only text either side of the quote, at the detail's OWN occurrence of it */
   before: string;
   after: string;
+  /** false: that occurrence could not be found in the experiencer-only text; no context is shown (counted, and the pair is flagged) */
+  contextLocated: boolean;
 }
 
 export interface V3Side { video: string; nt: NormalizedTranscript; spans: Span[]; details: V3Detail[] }
@@ -76,21 +85,54 @@ export interface V3PairData {
   shownB: string;
 }
 
-/** About `words` words either side of a quote, from the experiencer-only text the model sees (no other speaker's words). */
-export function contextOf(view: TextView, quote: string, words: number = S4V3.contextWords): { before: string; after: string } {
-  const q = quoteContext(view, quote, null, wordCount(quote) + 2 * words);
-  return q.located ? { before: q.before, after: q.after } : { before: '', after: '' };
+/** Word-bounded start offsets of a normalised quote in a normalised text. */
+export function occurrences(hay: string, nq: string): number[] {
+  const out: number[] = [];
+  if (nq === '') return out;
+  const H = ' ' + hay + ' ', N = ' ' + nq + ' ';
+  for (let j = H.indexOf(N); j >= 0; j = H.indexOf(N, j + 1)) out.push(j);
+  return out;
+}
+
+const inSpans = (at: number, len: number, spans: ReadonlyArray<Span>) => spans.some((sp) => at >= sp.start && at + len <= sp.endExcl);
+
+/**
+ * Where a detail is: S3's own offset of its quote when the quote is there and inside an experiencer span, otherwise the first occurrence
+ * inside the spans (null: in none, the detail cannot be placed).
+ */
+export function detailOffset(quote: string, hint: number | null | undefined, nt: NormalizedTranscript, spans: ReadonlyArray<Span>): number | null {
+  const nq = normalize(quote);
+  if (typeof hint === 'number' && occurrences(nt.normalized, nq).includes(hint) && inSpans(hint, nq.length, spans)) return hint;
+  const v = verifyQuoteInSpans(quote, nt, spans);
+  return v.verified ? v.offset : null;
+}
+
+/**
+ * About `words` words either side of the detail's OWN occurrence of its quote, from the experiencer-only text the model sees (no other
+ * speaker's words). The experiencer-only text holds the span words in order, so the detail's occurrence is the k-th one there, k being its
+ * rank among the occurrences inside the spans of the full transcript. Not found: no context, located false.
+ */
+export function contextAt(view: TextView, quote: string, offset: number | null, nt: NormalizedTranscript, spans: ReadonlyArray<Span>, words: number = S4V3.contextWords): { before: string; after: string; contextLocated: boolean } {
+  const none = { before: '', after: '', contextLocated: false };
+  if (offset === null) return none;
+  const nq = normalize(quote);
+  const rank = occurrences(nt.normalized, nq).filter((o) => o < offset && inSpans(o, nq.length, spans)).length;
+  const at = occurrences(view.normalized, nq)[rank];
+  if (at === undefined) return none;
+  const q = quoteContext(view, quote, at, wordCount(quote) + 2 * words);
+  if (!q.located || q.tokFrom !== tokenIndexAt(view, at)) return none;
+  return { before: q.before, after: q.after, contextLocated: true };
 }
 
 /** One side of a pair: details placed in the experiencer's spans, labelled in quote order, each with its context. */
 export function buildSide(
   side: 'A' | 'B', video: string, nt: NormalizedTranscript, mergedSpans: Span[], shown: string,
-  details: ReadonlyArray<{ id: number; part: 'NDE' | 'BACKSTORY'; text: string; quote: string }>,
+  details: ReadonlyArray<{ id: number; part: 'NDE' | 'BACKSTORY'; text: string; quote: string; offsetHint?: number | null }>,
 ): V3Side {
   const view = buildView(shown);
-  const placed = details.map((d) => {
-    const v = verifyQuoteInSpans(d.quote, nt, mergedSpans);
-    return { ...d, offset: v.verified ? v.offset : null, ...contextOf(view, d.quote) };
+  const placed = details.map(({ offsetHint, ...d }) => {
+    const offset = detailOffset(d.quote, offsetHint, nt, mergedSpans);
+    return { ...d, offset, ...contextAt(view, d.quote, offset, nt, mergedSpans) };
   });
   placed.sort((x, y) => (x.offset ?? Number.MAX_SAFE_INTEGER) - (y.offset ?? Number.MAX_SAFE_INTEGER) || x.id - y.id);
   return { video, nt, spans: mergedSpans, details: placed.map((d, i) => ({ ...d, label: `${side}${i + 1}` })) };
@@ -105,12 +147,21 @@ export const pairLabel = (a: string, b: string) => `${a}|${b}`;
 export interface MapPart {
   k: number;
   label: string;
-  /** the model says this telling covers the part (a start quote was given, verified or not) */
+  /** this telling covers the part: ONLY when its start quote verified (coverage is never taken from a quote code could not find) */
   coversA: boolean;
   coversB: boolean;
   /** verified start offsets (null: none given, or it did not verify) */
   startA: number | null;
   startB: number | null;
+}
+
+export const MAP_START_UNVERIFIED = 'map_start_unverified';
+export const MAP_LABEL_LEAK = 'map_label_order_or_date';
+
+/** A part label may not name a year or the order of the tellings ("first telling", "later version", "1998"): checked by code. */
+export function labelLeaks(label: string): boolean {
+  return /\b(1[5-9]\d\d|20\d\d)\b/.test(label)
+    || /\b(first|second|third|earlier|later|previous|next|last|latest|older|newer|original)\s+(telling|tellings|talk|talks|version|versions)\b/i.test(label);
 }
 
 export interface MapEvidence {
@@ -123,7 +174,12 @@ export type MapParse =
   | { kind: 'bad'; error: string; evidence: MapEvidence | null }
   | { kind: 'ok'; evidence: MapEvidence; parts: MapPart[]; startsUnverified: { a: number; b: number } };
 
-export function parseMap(text: string, schema: JsonSchema, A: V3Side, B: V3Side): MapParse {
+/**
+ * A map answer. A start quote that does not verify makes the answer BAD (map_start_unverified: asked again within the retry allowance).
+ * `acceptUnverifiedStarts`: the last answer after the retries are spent is used all the same, with that part's coverage false in that telling
+ * (counted, and the pair flagged); every other check still applies.
+ */
+export function parseMap(text: string, schema: JsonSchema, A: V3Side, B: V3Side, o: { acceptUnverifiedStarts?: boolean } = {}): MapParse {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return { kind: 'bad', error: 'json_parse_error', evidence: null }; }
   const errs = validateSchema(schema, doc);
@@ -140,16 +196,19 @@ export function parseMap(text: string, schema: JsonSchema, A: V3Side, B: V3Side)
   for (const [k, p] of d.parts.entries()) {
     const label = p.label.trim();
     if (label === '') return { kind: 'bad', error: 'map_empty_label', evidence };
+    if (labelLeaks(label)) return { kind: 'bad', error: MAP_LABEL_LEAK, evidence };
     const start = (q: string | null, s: V3Side, key: 'a' | 'b'): number | null => {
       if (q === null) return null;
       const v = verifyQuoteInSpans(q, s.nt, s.spans);
       if (!v.verified) { unv[key]++; return null; }
       return v.offset;
     };
-    parts.push({ k, label, coversA: p.start_quote_a !== null, coversB: p.start_quote_b !== null, startA: start(p.start_quote_a, A, 'a'), startB: start(p.start_quote_b, B, 'b') });
+    const startA = start(p.start_quote_a, A, 'a'), startB = start(p.start_quote_b, B, 'b');
+    parts.push({ k, label, coversA: startA !== null, coversB: startB !== null, startA, startB });
   }
   // every detail must fall into a part: each telling needs at least one verified start
   if (!parts.some((p) => p.startA !== null) || !parts.some((p) => p.startB !== null)) return { kind: 'bad', error: 'map_no_verified_start', evidence };
+  if (unv.a + unv.b > 0 && o.acceptUnverifiedStarts !== true) return { kind: 'bad', error: MAP_START_UNVERIFIED, evidence };
   return { kind: 'ok', evidence, parts, startsUnverified: unv };
 }
 
@@ -212,8 +271,10 @@ export function partsUserMessage(label: string, a: ReadonlyArray<V3Detail>, b: R
   return `Part of the story: ${JSON.stringify(label)}\n\nDetails of telling A (JSON):\n${list(a)}\n\nDetails of telling B (JSON):\n${list(b)}`;
 }
 
-export function codeUserMessage(a: ReadonlyArray<V3Detail>, b: ReadonlyArray<V3Detail>): string {
-  return `Possible matches to decide. Details of telling A (JSON):\n${list(a)}\n\nDetails of telling B (JSON):\n${list(b)}`;
+/** The code step: the proposed pairs are listed one by one, and the model decides each (pairs, or both ids under unmatched). */
+export function codeUserMessage(a: ReadonlyArray<V3Detail>, b: ReadonlyArray<V3Detail>, pairs: ReadonlyArray<{ a: V3Detail; b: V3Detail }>): string {
+  const lines = pairs.map((p) => `- ${p.a.label} and ${p.b.label}`).join('\n');
+  return `Possible matches to decide. Decide each of these pairs on its own:\n${lines}\n\nDetails of telling A (JSON):\n${list(a)}\n\nDetails of telling B (JSON):\n${list(b)}`;
 }
 
 export function proposeUserMessage(side: 'A' | 'B', xs: ReadonlyArray<V3Detail>, ys: ReadonlyArray<V3Detail>): string {
@@ -234,18 +295,24 @@ export interface OtherClaim { d: V3Detail; kind: OtherKind; earlier: V3Detail | 
 export type Dropped = Record<string, number>;
 const bump = (m: Dropped, k: string, n = 1) => { m[k] = (m[k] ?? 0) + n; };
 
-export type AlignV3Parse = { kind: 'bad'; error: string } | { kind: 'ok'; pairs: CodedPair[]; others: OtherClaim[]; dropped: Dropped };
+/** A detail of the lists that the answer puts in none of pairs, others and unmatched: the answer is bad (asked again within the allowance). */
+export const DETAIL_UNACCOUNTED = 'detail_unaccounted';
+
+export type AlignV3Parse =
+  | { kind: 'bad'; error: string }
+  | { kind: 'ok'; pairs: CodedPair[]; others: OtherClaim[]; unmatched: V3Detail[]; unaccounted: V3Detail[]; dropped: Dropped };
 
 /**
  * An align-v3 answer (parts and code steps). `allowed`: the code step's proposals (pairLabel); a pair outside them is dropped. `allowOthers`:
- * false in the code step (an OTHER there is dropped and counted: the lists are proposals, not a part).
+ * false in the code step (an OTHER there is dropped and counted: the lists are proposals, not a part). Every detail of the two lists must be
+ * in exactly one of pairs, others and unmatched; the ones in none come back as `unaccounted` (checkAlignV3 makes that a bad answer).
  */
 export function parseAlignV3(text: string, schema: JsonSchema, listA: ReadonlyArray<V3Detail>, listB: ReadonlyArray<V3Detail>, o: { allowed?: ReadonlySet<string>; allowOthers: boolean }): AlignV3Parse {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return { kind: 'bad', error: 'json_parse_error' }; }
   const errs = validateSchema(schema, doc);
   if (errs.length) return { kind: 'bad', error: `schema: ${errs[0]}` };
-  const d = doc as { pairs: Array<{ a_id: string; b_id: string; change_code: PairCode; similar_subtype: SimilarSubtype | null }>; others: Array<{ id: string; kind: OtherKind; earlier_id: string | null }> };
+  const d = doc as { pairs: Array<{ a_id: string; b_id: string; change_code: PairCode; similar_subtype: SimilarSubtype | null }>; others: Array<{ id: string; kind: OtherKind; earlier_id: string | null }>; unmatched: string[] };
   const mA = new Map(listA.map((x) => [x.label, x])), mB = new Map(listB.map((x) => [x.label, x]));
   const used = new Set<string>();
   const dropped: Dropped = {};
@@ -279,11 +346,29 @@ export function parseAlignV3(text: string, schema: JsonSchema, listA: ReadonlyAr
     }
     others.push({ d: det, kind: x.kind, earlier, error });
   }
-  return { kind: 'ok', pairs, others, dropped };
+  const unmatched: V3Detail[] = [];
+  const listed = new Set<string>();
+  for (const id of d.unmatched) {
+    const det = all.get(id);
+    if (!det) { bump(dropped, 'unmatched_unknown_id'); continue; }
+    if (used.has(id)) { bump(dropped, 'unmatched_also_coded'); continue; }
+    if (listed.has(id)) { bump(dropped, 'unmatched_repeated'); continue; }
+    listed.add(id);
+    unmatched.push(det);
+  }
+  const unaccounted = [...listA, ...listB].filter((x) => !used.has(x.label) && !listed.has(x.label));
+  return { kind: 'ok', pairs, others, unmatched, unaccounted, dropped };
+}
+
+/** The store check of a parts or code answer: usable only when every detail is accounted for. */
+export function checkAlignV3(r: AlignV3Parse): { ok: true } | { ok: false; error: string } {
+  if (r.kind === 'bad') return { ok: false, error: r.error };
+  return r.unaccounted.length > 0 ? { ok: false, error: DETAIL_UNACCOUNTED } : { ok: true };
 }
 
 export type ProposeParse = { kind: 'bad'; error: string } | { kind: 'ok'; proposals: Array<{ x: V3Detail; y: V3Detail }>; dropped: Dropped };
 
+/** Proposals with known ids. Conflicts (a detail proposed with two partners) are left to applyPropose's one rule. */
 export function parsePropose(text: string, schema: JsonSchema, xs: ReadonlyArray<V3Detail>, ys: ReadonlyArray<V3Detail>): ProposeParse {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return { kind: 'bad', error: 'json_parse_error' }; }
@@ -291,14 +376,11 @@ export function parsePropose(text: string, schema: JsonSchema, xs: ReadonlyArray
   if (errs.length) return { kind: 'bad', error: `schema: ${errs[0]}` };
   const d = doc as { proposals: Array<{ id: string; candidate_id: string }> };
   const mx = new Map(xs.map((x) => [x.label, x])), my = new Map(ys.map((y) => [y.label, y]));
-  const used = new Set<string>();
   const dropped: Dropped = {};
   const proposals: Array<{ x: V3Detail; y: V3Detail }> = [];
   for (const p of d.proposals) {
     const x = mx.get(p.id), y = my.get(p.candidate_id);
     if (!x || !y) { bump(dropped, 'proposal_unknown_id'); continue; }
-    if (used.has(x.label) || used.has(y.label)) { bump(dropped, 'proposal_reuses_detail'); continue; }
-    used.add(x.label); used.add(y.label);
     proposals.push({ x, y });
   }
   return { kind: 'ok', proposals, dropped };
@@ -322,8 +404,18 @@ export function parseContra(text: string, schema: JsonSchema): ContraParse {
 /** Where a row's decision came from: the raw response, prompt and model of the step that decided it. */
 export interface Prov { rawId: number; promptHash: string; model: string; modelVersion: string | null }
 
-/** The final answer of one request of a step run, as read back from the database (s4/v3-stage.ts readOutcomes). */
-export type Outcome = { ok: true; text: string; prov: Prov } | { ok: false; error: string; prov: Prov | null };
+/**
+ * The final answer of one request of a step run, as read back from the database (s4/v3-stage.ts readOutcomes). A failed one carries `cause`
+ * (the parse error of its last answer, when a "not retried" marker is its error) and, when there was an answer, its `text`: the chain still
+ * uses that last answer for the failures code can handle (lastAnswer).
+ */
+export type Outcome = { ok: true; text: string; prov: Prov } | { ok: false; error: string; prov: Prov | null; cause?: string; text?: string };
+
+/** The text of a failed request's last answer when it failed only for `cause` (code then handles that failure), else null. */
+export function lastAnswer(out: Outcome, cause: string): { text: string; prov: Prov } | null {
+  if (out.ok || out.text === undefined || out.prov === null) return null;
+  return (out.cause ?? out.error) === cause ? { text: out.text, prov: out.prov } : null;
+}
 
 export type StepName = 'map' | 'parts' | 'contra1' | 'propose' | 'code' | 'contra2';
 export const PRIMARY_STEPS: readonly StepName[] = ['map', 'parts', 'contra1', 'propose', 'code', 'contra2'];
@@ -340,8 +432,14 @@ export interface FinalPair extends CodedPair {
   contraSubtype: SimilarSubtype | null;
 }
 
-/** One CONTRADICTORY of step 2 or 3, for the owner's review (§8b), with step 4's answer (also when step 4 unpaired it). */
-export interface ReviewItem { a: V3Detail; b: V3Detail; source: 'parts' | 'code'; contra: ContraAnswer | 'failed' | null; contraSubtype: SimilarSubtype | null; storyPart: string }
+/** What a CONTRADICTORY of step 2 or 3 became after step 4 (its code on the composed row, or UNPAIRED: both details coded as unpaired). */
+export type ReviewResult = PairCode | 'UNPAIRED';
+
+/** One CONTRADICTORY of step 2 or 3, for the owner's review (§8b), with step 4's answer and what it made of the pair (also when it unpaired it). */
+export interface ReviewItem {
+  a: V3Detail; b: V3Detail; source: 'parts' | 'code'; contra: ContraAnswer | 'failed' | null; contraSubtype: SimilarSubtype | null; storyPart: string;
+  result: ReviewResult; resultSubtype: SimilarSubtype | null;
+}
 
 export interface ChainPair {
   data: V3PairData;
@@ -357,19 +455,29 @@ export interface ChainPair {
   failedUnits: Map<number, Prov | null>;
   pairs: Map<string, FinalPair>;
   others: Map<string, OtherClaim & { prov: Prov; storyPart: string }>;
+  /** details a last answer (after the retries) put in none of pairs, others and unmatched: invalid 'detail_not_accounted' rows */
+  unaccounted: Map<string, Prov>;
   /** pairs step 4 called not_same (step 3 may not pair them again) */
   rejected: Set<string>;
   review: ReviewItem[];
   proposals: Array<{ a: V3Detail; b: V3Detail }>;
   /** a propose or code request of this pair failed: it keeps its step-2 rows and is flagged */
   step3Failed: boolean;
+  /** the map answer used had start quotes that did not verify (their parts count as not covered in that telling) */
+  startUnverified: boolean;
+  /** details whose context could not be located at their own occurrence */
+  contextUnlocated: number;
   counts: Dropped;
 }
 
 export function newChainPair(data: V3PairData): ChainPair {
+  const unlocated = [...data.A.details, ...data.B.details].filter((d) => d.offset !== null && !d.contextLocated).length;
+  const counts: Dropped = {};
+  if (unlocated) bump(counts, 'context.unlocated', unlocated);
   return {
     data, verdict: null, mapError: null, mapProv: null, evidence: null, units: [], unitOf: new Map(), unplaced: [], failedUnits: new Map(),
-    pairs: new Map(), others: new Map(), rejected: new Set(), review: [], proposals: [], step3Failed: false, counts: {},
+    pairs: new Map(), others: new Map(), unaccounted: new Map(), rejected: new Set(), review: [], proposals: [], step3Failed: false,
+    startUnverified: false, contextUnlocated: unlocated, counts,
   };
 }
 
@@ -389,13 +497,22 @@ export function mapRequests(cp: ChainPair, schema: JsonSchema): StepRequest[] {
 export function applyMap(cp: ChainPair, out: Outcome | undefined, schema: JsonSchema): void {
   if (!out) throw new Error(`map step has no answer for pair ${cp.data.pair.idx}`);
   cp.mapProv = out.prov;
-  if (!out.ok) {
-    cp.verdict = out.error === SAME_EVENT_UNVERIFIED ? 'unverified' : 'failed';
-    cp.mapError = out.error;
-    bump(cp.counts, out.error === SAME_EVENT_UNVERIFIED ? 'map.unverified' : `map.failed.${out.error}`);
-    return;
+  let text: string;
+  if (out.ok) text = out.text;
+  else {
+    // the last answer after the retries: start quotes that did not verify are only a coverage problem (those parts: not covered, counted)
+    const last = lastAnswer(out, MAP_START_UNVERIFIED);
+    if (last === null) {
+      cp.verdict = out.error === SAME_EVENT_UNVERIFIED ? 'unverified' : 'failed';
+      cp.mapError = out.error;
+      bump(cp.counts, out.error === SAME_EVENT_UNVERIFIED ? 'map.unverified' : `map.failed.${out.error}`);
+      return;
+    }
+    text = last.text;
+    cp.startUnverified = true;
+    bump(cp.counts, 'map.last_answer_with_unverified_starts');
   }
-  const r = parseMap(out.text, schema, cp.data.A, cp.data.B);
+  const r = parseMap(text, schema, cp.data.A, cp.data.B, { acceptUnverifiedStarts: !out.ok });
   if (r.kind !== 'ok') throw new Error(`map answer of pair ${cp.data.pair.idx} was stored as usable but does not parse now (${r.error}); refusing`);
   cp.evidence = r.evidence;
   cp.verdict = r.evidence.sameEvent;
@@ -417,8 +534,15 @@ export function partsRequests(cp: ChainPair, schema: JsonSchema): StepRequest[] 
   if (cp.verdict !== 'yes') return [];
   return cp.units.filter((u) => u.a.length > 0 && u.b.length > 0).map((u) => {
     const user = partsUserMessage(u.label, u.a, u.b);
-    return { key: `${K(cp)}-u${u.u}`, user, words: words(user), check: (t: string) => { const r = parseAlignV3(t, schema, u.a, u.b, { allowOthers: true }); return r.kind === 'ok' ? { ok: true as const } : { ok: false as const, error: r.error }; } };
+    return { key: `${K(cp)}-u${u.u}`, user, words: words(user), check: (t: string) => checkAlignV3(parseAlignV3(t, schema, u.a, u.b, { allowOthers: true })) };
   });
+}
+
+/** The text a parts / code step uses: a usable answer, or the last answer of one that left details unaccounted for. */
+function alignText(out: Outcome): { text: string; prov: Prov; last: boolean } | null {
+  if (out.ok) return { text: out.text, prov: out.prov, last: false };
+  const l = lastAnswer(out, DETAIL_UNACCOUNTED);
+  return l ? { ...l, last: true } : null;
 }
 
 export function applyParts(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema): void {
@@ -427,16 +551,20 @@ export function applyParts(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, sc
     const out = outs.get(req.key);
     if (!out) throw new Error(`parts step has no answer for ${req.key}`);
     bump(cp.counts, 'parts.requests');
-    if (!out.ok) { cp.failedUnits.set(u.u, out.prov); bump(cp.counts, `parts.failed.${out.error}`); bump(cp.counts, 'parts.failed_details', u.a.length + u.b.length); continue; }
-    const r = parseAlignV3(out.text, schema, u.a, u.b, { allowOthers: true });
+    const got = alignText(out);
+    if (got === null) { cp.failedUnits.set(u.u, out.prov); bump(cp.counts, `parts.failed.${out.ok ? 'none' : out.error}`); bump(cp.counts, 'parts.failed_details', u.a.length + u.b.length); continue; }
+    const r = parseAlignV3(got.text, schema, u.a, u.b, { allowOthers: true });
     if (r.kind !== 'ok') throw new Error(`parts answer ${req.key} was stored as usable but does not parse now (${r.error}); refusing`);
     for (const [k, n] of Object.entries(r.dropped)) bump(cp.counts, `parts.dropped.${k}`, n);
+    if (got.last) bump(cp.counts, 'parts.last_answer_with_unaccounted');
+    for (const d of r.unaccounted) cp.unaccounted.set(d.label, got.prov);
+    bump(cp.counts, 'parts.unaccounted_details', r.unaccounted.length);
     for (const p of r.pairs) {
-      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'parts', storyPart: u.label, prov: out.prov, contra: null, contraSubtype: null });
+      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'parts', storyPart: u.label, prov: got.prov, contra: null, contraSubtype: null });
       bump(cp.counts, `parts.pair.${p.code}`);
     }
     for (const o of r.others) {
-      cp.others.set(o.d.label, { ...o, prov: out.prov, storyPart: u.label });
+      cp.others.set(o.d.label, { ...o, prov: got.prov, storyPart: u.label });
       bump(cp.counts, o.error ? `other.invalid.${o.error}` : `other.valid.${o.kind}`);
     }
   }
@@ -455,27 +583,47 @@ export function contraRequests(cp: ChainPair, source: 'parts' | 'code', schema: 
   });
 }
 
-/** Applies step 4. `outs` null: the chain has no step 4 (the recall check); the CONTRADICTORY are listed for review without an answer. */
+/** The segment of a pair for the step-4 results: NDE or BACKSTORY when both details are in it, MIXED otherwise (reported apart). */
+const segOf = (p: { a: V3Detail; b: V3Detail }) => (p.a.part === p.b.part ? p.a.part : 'MIXED');
+
+/**
+ * Applies step 4 (§13 row, owner's decision): the answer RECODES the pair. keep: CONTRADICTORY stays; similar: SIMILAR with its subtype;
+ * consistent: CONSISTENT; not_same: the two details are unpaired (code then codes each by coverage; step 3 may not pair them again).
+ * A failed request keeps CONTRADICTORY. EVERY CONTRADICTORY of step 2 or 3 goes to the owner's review with step 4's answer and result.
+ * `outs` null: the chain has no step 4 (the recall check); the CONTRADICTORY are listed for review without an answer.
+ */
 export function applyContra(cp: ChainPair, source: 'parts' | 'code', outs: ReadonlyMap<string, Outcome> | null, schema: JsonSchema): void {
   const step = source === 'parts' ? 'contra1' : 'contra2';
   for (const [n, p] of contraTargets(cp, source).entries()) {
-    if (outs === null) { cp.review.push({ a: p.a, b: p.b, source, contra: null, contraSubtype: null, storyPart: p.storyPart }); continue; }
+    const item = (result: ReviewResult, resultSubtype: SimilarSubtype | null): ReviewItem => ({ a: p.a, b: p.b, source, contra: p.contra, contraSubtype: p.contraSubtype, storyPart: p.storyPart, result, resultSubtype });
+    if (outs === null) { cp.review.push(item('CONTRADICTORY', null)); continue; }
     const out = outs.get(`${K(cp)}-c${n}`);
     if (!out) throw new Error(`${step} has no answer for ${K(cp)}-c${n}`);
-    const seg = (sideOfEarlier(cp, p)).part;
+    const seg = segOf(p);
     if (!out.ok) {
       p.contra = 'failed';
       bump(cp.counts, `${step}.failed.${out.error}`);
       bump(cp.counts, `${step}.answer.failed.${seg}`);
-    } else {
-      const r = parseContra(out.text, schema);
-      if (r.kind !== 'ok') throw new Error(`${step} answer ${K(cp)}-c${n} was stored as usable but does not parse now (${r.error}); refusing`);
-      p.contra = r.answer;
-      p.contraSubtype = r.subtype;
-      bump(cp.counts, `${step}.answer.${r.answer}.${seg}`);
-      if (r.answer === 'not_same') { const k = pairLabel(p.a.label, p.b.label); cp.pairs = new Map([...cp.pairs].filter(([x]) => x !== k)); cp.rejected.add(k); }
+      cp.review.push(item('CONTRADICTORY', null));
+      continue;
     }
-    cp.review.push({ a: p.a, b: p.b, source, contra: p.contra, contraSubtype: p.contraSubtype, storyPart: p.storyPart });
+    const r = parseContra(out.text, schema);
+    if (r.kind !== 'ok') throw new Error(`${step} answer ${K(cp)}-c${n} was stored as usable but does not parse now (${r.error}); refusing`);
+    p.contra = r.answer;
+    p.contraSubtype = r.subtype;
+    bump(cp.counts, `${step}.answer.${r.answer}.${seg}`);
+    if (r.answer === 'not_same') {
+      const k = pairLabel(p.a.label, p.b.label);
+      cp.pairs = new Map([...cp.pairs].filter(([x]) => x !== k));
+      cp.rejected.add(k);
+      cp.review.push(item('UNPAIRED', null));
+      continue;
+    }
+    if (r.answer === 'similar') { p.code = 'SIMILAR'; p.subtype = r.subtype; }
+    else if (r.answer === 'consistent') { p.code = 'CONSISTENT'; p.subtype = null; }
+    // the composed row of a recoded pair records where its code came from: step 4's answer
+    if (r.answer !== 'keep') p.prov = out.prov;
+    cp.review.push(item(p.code, p.subtype));
   }
 }
 
@@ -485,13 +633,13 @@ function sideOfEarlier(cp: ChainPair, p: { a: V3Detail; b: V3Detail }): V3Detail
 }
 
 // step 3: propose
-/** Unpaired details that step 3 may pair: placed, not in a failed unit, not paired, not an OTHER (valid or not). */
+/** Unpaired details that step 3 may pair: placed, not in a failed unit, not paired, not an OTHER (valid or not), not left unaccounted for. */
 function eligible(cp: ChainPair): Set<string> {
   const paired = pairedLabels(cp);
   const out = new Set<string>();
   for (const u of cp.units) {
     if (cp.failedUnits.has(u.u)) continue;
-    for (const d of [...u.a, ...u.b]) if (!paired.has(d.label) && !cp.others.has(d.label)) out.add(d.label);
+    for (const d of [...u.a, ...u.b]) if (!paired.has(d.label) && !cp.others.has(d.label) && !cp.unaccounted.has(d.label)) out.add(d.label);
   }
   return out;
 }
@@ -526,6 +674,10 @@ function proposeLists(cp: ChainPair, key: string): { xs: V3Detail[]; ys: V3Detai
   return { xs, ys };
 }
 
+/**
+ * Step 3's proposals, with ONE conflict rule: a detail proposed with more than one partner (in one answer or across answers) has every
+ * proposal of it dropped, counted. The same pair proposed twice (from both sides) is one proposal; a pair step 4 called not_same is dropped.
+ */
 export function applyPropose(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema): void {
   const raw: Array<{ a: V3Detail; b: V3Detail }> = [];
   for (const req of proposeRequests(cp, schema)) {
@@ -539,16 +691,13 @@ export function applyPropose(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, 
     for (const [k, n] of Object.entries(r.dropped)) bump(cp.counts, `propose.dropped.${k}`, n);
     for (const p of r.proposals) raw.push(sideOf(p.x.label) === 'A' ? { a: p.x, b: p.y } : { a: p.y, b: p.x });
   }
-  // the same pair proposed from both sides is one proposal
   const uniq = new Map<string, { a: V3Detail; b: V3Detail }>();
   for (const p of raw) {
     const k = pairLabel(p.a.label, p.b.label);
     if (uniq.has(k)) bump(cp.counts, 'propose.duplicate');
     else uniq.set(k, p);
   }
-  // step 4 said these are not the same detail: not paired again
   const open = [...uniq].filter(([k]) => { const no = cp.rejected.has(k); if (no) bump(cp.counts, 'propose.dropped.rejected_by_contra'); return !no; }).map(([, p]) => p);
-  // a detail proposed with two different partners: every proposal of it is dropped (conflict)
   const partners = new Map<string, number>();
   for (const p of open) for (const l of [p.a.label, p.b.label]) partners.set(l, (partners.get(l) ?? 0) + 1);
   const kept: Array<{ a: V3Detail; b: V3Detail }> = [];
@@ -576,8 +725,8 @@ const codeLists = (chunk: ReadonlyArray<{ a: V3Detail; b: V3Detail }>) => ({
 export function codeRequests(cp: ChainPair, schema: JsonSchema): StepRequest[] {
   return codeChunks(cp).map((chunk, n) => {
     const l = codeLists(chunk);
-    const user = codeUserMessage(l.a, l.b);
-    return { key: `${K(cp)}-q${n}`, user, words: words(user), check: (t: string) => { const r = parseAlignV3(t, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false }); return r.kind === 'ok' ? { ok: true as const } : { ok: false as const, error: r.error }; } };
+    const user = codeUserMessage(l.a, l.b, chunk);
+    return { key: `${K(cp)}-q${n}`, user, words: words(user), check: (t: string) => checkAlignV3(parseAlignV3(t, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false })) };
   });
 }
 
@@ -586,15 +735,19 @@ export function applyCode(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, sch
     const out = outs.get(`${K(cp)}-q${n}`);
     if (!out) throw new Error(`code step has no answer for ${K(cp)}-q${n}`);
     bump(cp.counts, 'code.requests');
-    if (!out.ok) { cp.step3Failed = true; bump(cp.counts, `code.failed.${out.error}`); continue; }
+    const got = alignText(out);
+    if (got === null) { cp.step3Failed = true; bump(cp.counts, `code.failed.${out.ok ? 'none' : out.error}`); continue; }
     const l = codeLists(chunk);
-    const r = parseAlignV3(out.text, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false });
+    const r = parseAlignV3(got.text, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false });
     if (r.kind !== 'ok') throw new Error(`code answer ${K(cp)}-q${n} was stored as usable but does not parse now (${r.error}); refusing`);
     for (const [k, c] of Object.entries(r.dropped)) bump(cp.counts, `code.dropped.${k}`, c);
+    if (got.last) bump(cp.counts, 'code.last_answer_with_unaccounted');
+    for (const d of r.unaccounted) cp.unaccounted.set(d.label, got.prov);
+    bump(cp.counts, 'code.unaccounted_details', r.unaccounted.length);
     for (const p of r.pairs) {
       // a pair found by step 3 takes the story part of the earlier telling's detail
       const storyPart = cp.unitOf.get(sideOfEarlier(cp, p).label)!.label;
-      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'code', storyPart, prov: out.prov, contra: null, contraSubtype: null });
+      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'code', storyPart, prov: got.prov, contra: null, contraSubtype: null });
       bump(cp.counts, `code.pair.${p.code}`);
     }
   }
@@ -650,7 +803,10 @@ export function composeRows(cp: ChainPair): ComposedRow[] {
     for (const d of [...u.a, ...u.b]) {
       if (done.has(d.label)) continue;
       if (failed) { push(withDetail({ ...blankRow(), story_part: u.label, error: 'detail_not_aligned' }, d), cp.failedUnits.get(u.u) ?? fallbackProv, [d]); continue; }
-      // unpaired: ONLY_A / ONLY_B when the other telling covers the part (step 1), otherwise NOT_COVERED
+      // a last answer left it out of every list: invalid, never a change code
+      const lost = cp.unaccounted.get(d.label);
+      if (lost) { push(withDetail({ ...blankRow(), story_part: u.label, error: 'detail_not_accounted' }, d), lost, [d]); continue; }
+      // unpaired: ONLY_A / ONLY_B when the other telling covers the part (a verified start in step 1), otherwise NOT_COVERED
       const otherCovers = sideOf(d.label) === 'A' ? u.coversB : u.coversA;
       const code: ChangeCode = otherCovers ? storedCode(sideOf(d.label) === 'A' ? 'ONLY_A' : 'ONLY_B', sw) : 'NOT_COVERED';
       // toStored swaps sides but not codes: the code is already the stored one
@@ -663,13 +819,38 @@ export function composeRows(cp: ChainPair): ComposedRow[] {
   return rows;
 }
 
-/** Step-4 review items of a pair in the STORED labelling (detail ids of the earlier / later telling). */
-export function reviewItemsStored(cp: ChainPair): Array<{ pair_id: string; detail_id_a: number; detail_id_b: number; source: 'parts' | 'code'; contra: ContraAnswer | 'failed' | null; contra_subtype: SimilarSubtype | null; story_part: string }> {
+/** One review item in the STORED labelling (detail ids of the earlier / later telling), as the composed run records it in params.v3.review. */
+export interface StoredReviewItem {
+  pair_id: string;
+  detail_id_a: number;
+  detail_id_b: number;
+  /** 'parts' (step 2) or 'code' (step 3) */
+  source: 'parts' | 'code';
+  contra: ContraAnswer | 'failed' | null;
+  contra_subtype: SimilarSubtype | null;
+  /** the code the composed row carries after step 4, or UNPAIRED (both details coded as unpaired) */
+  result: ReviewResult;
+  result_subtype: SimilarSubtype | null;
+  story_part: string;
+}
+
+/** Step-4 review items of a pair in the STORED labelling. Subtypes are "later relative to earlier", as on every stored row. */
+export function reviewItemsStored(cp: ChainPair): StoredReviewItem[] {
   return cp.review.map((r) => {
     const [a, b] = cp.data.swapped ? [r.b, r.a] : [r.a, r.b];
-    // step 4 reads subtypes as "B relative to A" like step 2: stored as later relative to earlier
-    return { pair_id: cp.data.pair.pair_id, detail_id_a: a.id, detail_id_b: b.id, source: r.source, contra: r.contra, contra_subtype: storedSubtype(r.contraSubtype, cp.data.swapped), story_part: r.storyPart };
+    return {
+      pair_id: cp.data.pair.pair_id, detail_id_a: a.id, detail_id_b: b.id, source: r.source, contra: r.contra, contra_subtype: storedSubtype(r.contraSubtype, cp.data.swapped),
+      result: r.result, result_subtype: storedSubtype(r.resultSubtype, cp.data.swapped), story_part: r.storyPart,
+    };
   });
+}
+
+/** Pairs to look at (S8 of the review): the composed run records their ids in params.v3.flags. */
+export interface V3Flags { step3_failed: string[]; start_unverified: string[]; context_unlocated: string[] }
+
+export function flagsOf(cps: ReadonlyArray<ChainPair>): V3Flags {
+  const ids = (f: (cp: ChainPair) => boolean) => cps.filter(f).map((cp) => cp.data.pair.pair_id).sort();
+  return { step3_failed: ids((cp) => cp.step3Failed), start_unverified: ids((cp) => cp.startUnverified), context_unlocated: ids((cp) => cp.contextUnlocated > 0) };
 }
 
 // ---- flow -----------------------------------------------------------------------------------------------------------------
@@ -687,26 +868,34 @@ export function v3FlowLines(cps: ReadonlyArray<ChainPair>, rows: ReadonlyArray<P
   const byPrefix = (p: string) => Object.entries(c).filter(([k]) => k.startsWith(p)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k.slice(p.length)} ${v}`);
   const show = (p: string) => { const xs = byPrefix(p); return xs.length ? xs.join(', ') : 'none'; };
   const review = cps.flatMap((cp) => cp.review);
+  const f = flagsOf(cps);
   const L = [
     `ALIGN-V3 FLOW: ${cps.length} pairs; map verdict yes ${n('map.verdict.yes')}, no ${n('map.verdict.no')}, unclear ${n('map.verdict.unclear')}; evidence unverified after retries ${n('map.unverified')} (excluded)`,
     `  map step failed after retries (pair excluded, counted as no usable answer): ${show('map.failed.')}`,
-    `  map: ${n('map.parts')} story parts, ${n('map.units')} units (${n('map.split_parts')} parts split at over ${S4V3.maxDetailsPerUnit} details on one side); start quotes that did not verify: ${n('map.start_unverified')}; details that could not be placed (invalid 'detail_not_placed'): ${n('map.details_unplaced')}`,
+    `  map: ${n('map.parts')} story parts, ${n('map.units')} units (${n('map.split_parts')} parts split at over ${S4V3.maxDetailsPerUnit} details on one side); details that could not be placed (invalid 'detail_not_placed'): ${n('map.details_unplaced')}`,
+    `  map: start quotes that did not verify in the last answer after retries: ${n('map.start_unverified')} in ${n('map.last_answer_with_unverified_starts')} pairs (those parts count as not covered in that telling; pairs flagged)`,
+    `  context: details whose context could not be located at their own occurrence (shown without context; pairs flagged): ${n('context.unlocated')} in ${f.context_unlocated.length} pairs`,
     `  parts: ${n('parts.requests')} requests; failed after retries: ${show('parts.failed.')} -> ${n('parts.failed_details')} details stored as invalid 'detail_not_aligned' (never ONLY_A / ONLY_B; the pair stays in)`,
+    `  parts: last answers that left details out of pairs, others and unmatched: ${n('parts.last_answer_with_unaccounted')} -> ${n('parts.unaccounted_details')} details stored as invalid 'detail_not_accounted'`,
     `  parts: pairs CONSISTENT ${n('parts.pair.CONSISTENT')}, SIMILAR ${n('parts.pair.SIMILAR')}, CONTRADICTORY ${n('parts.pair.CONTRADICTORY')}; entries dropped by code: ${show('parts.dropped.')}`,
     `  OTHER valid: ${show('other.valid.')}; OTHER invalid (stored as invalid rows, never recoded): ${show('other.invalid.')}`,
   ];
   if (withContra) {
-    L.push(`  contra-1 (step 4 on step-2 CONTRADICTORY; second opinion for review, not a filter) answers by segment of the earlier telling's detail: ${show('contra1.answer.')}; failed after retries (kept, to review): ${show('contra1.failed.')}`);
+    L.push(`  contra-1 (step 4 on step-2 CONTRADICTORY; recodes the pair, and every one goes to review) answers by segment of the pair (MIXED: its details are in different segments): ${show('contra1.answer.')}; failed after retries (kept CONTRADICTORY): ${show('contra1.failed.')}`);
   }
   L.push(
     `  propose: ${n('propose.requests')} requests; failed after retries: ${show('propose.failed.')}; proposals kept ${n('propose.kept')}, same pair from both sides ${n('propose.duplicate')}; dropped: ${show('propose.dropped.')}`,
     `  code: ${n('code.requests')} requests; failed after retries: ${show('code.failed.')}; pairs CONSISTENT ${n('code.pair.CONSISTENT')}, SIMILAR ${n('code.pair.SIMILAR')}, CONTRADICTORY ${n('code.pair.CONTRADICTORY')}; dropped: ${show('code.dropped.')}`,
+    `  code: last answers that left proposals undecided: ${n('code.last_answer_with_unaccounted')} -> ${n('code.unaccounted_details')} details stored as invalid 'detail_not_accounted'`,
     `  pairs flagged because step 3 failed (they keep their step-2 rows): ${n('step3.flagged_pairs')}`,
   );
-  if (withContra) L.push(`  contra-2 (step 4 on step-3 CONTRADICTORY) answers by segment: ${show('contra2.answer.')}; failed after retries (kept, to review): ${show('contra2.failed.')}`);
+  if (withContra) L.push(`  contra-2 (step 4 on step-3 CONTRADICTORY) answers by segment: ${show('contra2.answer.')}; failed after retries (kept CONTRADICTORY): ${show('contra2.failed.')}`);
   const ans = (x: ReviewItem['contra']) => review.filter((r) => r.contra === x).length;
+  const res = (x: ReviewResult) => review.filter((r) => r.result === x).length;
   L.push(`  CONTRADICTORY for the owner's review (§8b): ${review.length} (step 2 ${review.filter((r) => r.source === 'parts').length}, step 3 ${review.filter((r) => r.source === 'code').length})` +
-    (withContra ? `; step 4 said keep ${ans('keep')}, similar ${ans('similar')}, consistent ${ans('consistent')}, not the same detail ${ans('not_same')} (unpaired), failed ${ans('failed')}` : '; no step 4 in this chain'));
+    (withContra
+      ? `; step 4 said keep ${ans('keep')}, similar ${ans('similar')}, consistent ${ans('consistent')}, not the same detail ${ans('not_same')}, failed ${ans('failed')}; composed as CONTRADICTORY ${res('CONTRADICTORY')}, SIMILAR ${res('SIMILAR')}, CONSISTENT ${res('CONSISTENT')}, unpaired ${res('UNPAIRED')} (an owner-confirmed one counts as CONTRADICTORY in S7 whatever step 4 made of it)`
+      : '; no step 4 in this chain'));
   const codes = new Map<string, number>();
   for (const r of rows) { const k = r.valid ? String(r.change_code) : `invalid:${r.error}`; codes.set(k, (codes.get(k) ?? 0) + 1); }
   L.push(`  composed rows: ${[...codes.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k} ${v}`).join(', ')}`);

@@ -6,12 +6,35 @@
       "items": {
         "type": "object",
         "properties": {
-          "a_id": { "type": "string" },
-          "b_id": { "type": "string" },
-          "change_code": { "type": "string", "enum": ["CONSISTENT", "SIMILAR", "CONTRADICTORY"] },
-          "similar_subtype": { "enum": ["MORE_SPECIFIC", "LESS_SPECIFIC", "OTHER_SHIFT", null] }
+          "a_id": {
+            "type": "string"
+          },
+          "b_id": {
+            "type": "string"
+          },
+          "change_code": {
+            "type": "string",
+            "enum": [
+              "CONSISTENT",
+              "SIMILAR",
+              "CONTRADICTORY"
+            ]
+          },
+          "similar_subtype": {
+            "enum": [
+              "MORE_SPECIFIC",
+              "LESS_SPECIFIC",
+              "OTHER_SHIFT",
+              null
+            ]
+          }
         },
-        "required": ["a_id", "b_id", "change_code", "similar_subtype"],
+        "required": [
+          "a_id",
+          "b_id",
+          "change_code",
+          "similar_subtype"
+        ],
         "additionalProperties": false
       }
     },
@@ -20,15 +43,43 @@
       "items": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "kind": { "type": "string", "enum": ["repeat", "correction", "aside"] },
-          "earlier_id": { "type": ["string", "null"] }
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "repeat",
+              "correction",
+              "aside"
+            ]
+          },
+          "earlier_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         },
-        "required": ["id", "kind", "earlier_id"],
+        "required": [
+          "id",
+          "kind",
+          "earlier_id"
+        ],
         "additionalProperties": false
+      }
+    },
+    "unmatched": {
+      "type": "array",
+      "items": {
+        "type": "string"
       }
     }
   },
-  "required": ["pairs", "others"],
+  "required": [
+    "pairs",
+    "others",
+    "unmatched"
+  ],
   "additionalProperties": false
 }

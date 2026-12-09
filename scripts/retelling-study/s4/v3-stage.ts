@@ -11,14 +11,19 @@
  * or a "not retried" marker). The answers themselves stay in rt_raw_responses: the chain re-parses them, with the same code, when it plans the
  * next step and when it composes. Readers never read a step run.
  *
- * The composed run <base> is code-only (no request, $0): --estimate records it with the fingerprint of the rows it will write, --resume
- * writes them (every row at attempt 1, one INSERT) and completes it. It is an ordinary S4 run for s6, s7, the flow and the recall comparison.
+ * The composed run <base>-<compose version> (default S4V3.composeVersion, 'c1') is code-only (no request, $0): --estimate records it with
+ * the fingerprint of the rows it will write, --resume writes them (every row at attempt 1, in chunks of S4V3.composeChunkRows; a --resume
+ * after an interruption checks the chunks already written and continues after them) and completes it. When the compose rules change, a new
+ * compose version composes the same completed step runs again: no step is paid for again. It is an ordinary S4 run for s6, s7, the flow and
+ * the recall comparison, and it records in params.v3 the review items of every step-2 / step-3 CONTRADICTORY (with step 4's answer and
+ * result; s4/v3-review.ts) and the flagged pair ids (step 3 failed, unverified starts, unlocated contexts).
  * Each row records where its decision came from (raw_response_id, prompt_hash, model, model_version of that step); story_part is the part
  * label only. No migration: rt_alignments takes every row as it is (checked against supabase/migrations/20261207_001_retelling_study.sql).
  */
 import { RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, S4V3, STAGE_SETTINGS, SPAN_RULE_TILED, type S4V3Step, type SpanRule, type StudyMode } from '../lib/config';
 import { makeRequest, customIdFor, fetchRun, EngineError, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { canonicalJson, sha256Hex } from '../lib/hash';
+import { assertUpstreamPilotSha, readPilotShaRecord } from '../lib/cohort';
 import { prepareTranscript } from '../lib/quotes';
 import { loadStagePrompt, type StagePrompt } from '../lib/rt-prompts';
 import { fetchVerifiedTranscripts, readSnapshot, type SnapshotRow } from '../lib/snapshot';
@@ -32,9 +37,10 @@ import { assignmentSwapped, experiencerText, mergeSpans, type CheckRole } from '
 import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
 import { alignableOf, experiencerSpans, planS4, readS3DetailsFor, type PlannedPair, type S4Plan } from './stage';
 import {
-  PRIMARY_STEPS, RECALL_STEPS, applyCode, applyContra, applyMap, applyParts, applyPropose, buildSide, codeRequests, composeRows, contraRequests, mapRequests, newChainPair,
-  partsRequests, proposeRequests, reviewItemsStored, v3FlowLines, type ChainPair, type ComposedRow, type Outcome, type StepName, type StepRequest, type V3PairData,
+  PRIMARY_STEPS, RECALL_STEPS, applyCode, applyContra, applyMap, applyParts, applyPropose, buildSide, codeRequests, composeRows, contraRequests, flagsOf, mapRequests, newChainPair,
+  partsRequests, proposeRequests, reviewItemsStored, v3FlowLines, type ChainPair, type ComposedRow, type Outcome, type StepName, type StepRequest, type StoredReviewItem, type V3PairData,
 } from './v3-logic';
+import { v3ReviewOf } from './v3-review';
 
 /** What every run of one chain records in params.v3.chain (the map run sets it; the later runs copy it and are checked against it). */
 export interface V3Chain {
@@ -60,6 +66,14 @@ export const STEP_ORDER: readonly StepName[] = PRIMARY_STEPS;
 
 export function stepRunId(base: string, step: StepName): string {
   const id = `${base}-${S4V3.steps[step as S4V3Step].suffix}`;
+  assertRunId(id);
+  return id;
+}
+
+/** The composed run of a chain: '<base>-<compose version>' (a version is c1, c2, ...). */
+export function composedRunId(base: string, version: string = S4V3.composeVersion): string {
+  if (!/^c[1-9][0-9]?$/.test(version)) throw new Error(`compose version "${version}" must be c1, c2, ... (at most c99)`);
+  const id = `${base}-${version}`;
   assertRunId(id);
   return id;
 }
@@ -91,7 +105,9 @@ export async function loadChainPairs(db: Db, chain: V3Chain, snapshotRows: Reado
     if (text === undefined) throw new Error(`transcript not returned for ${v}`);
     const spans = experiencerSpans(segs.get(v) ?? [], chain.span_rule, text);
     const shown = experiencerText(text, spans);
-    const ds = alignableOf(details.get(v) ?? [], none).map((d) => ({ id: d.id, part: d.part, text: d.text, quote: d.quote }));
+    const rows = details.get(v) ?? [];
+    const hint = new Map(rows.map((r) => [r.id, r.quote_norm_offset ?? null]));
+    const ds = alignableOf(rows, none).map((d) => ({ id: d.id, part: d.part, text: d.text, quote: d.quote, offsetHint: hint.get(d.id) ?? null }));
     return { s: buildSide(label, v, prepareTranscript(text), mergeSpans(spans), shown, ds), shown };
   };
   return chain.plan.pairs.map((p: PlannedPair, idx) => {
@@ -112,12 +128,16 @@ interface Receipt { id: number; story_part: string | null; attempt: number; erro
 export const receiptKey = (key: string) => `v3:${key}`;
 const keyOfReceipt = (r: Pick<Receipt, 'story_part'>) => (r.story_part ?? '').startsWith('v3:') ? r.story_part!.slice(3) : null;
 
-/** The final answer of every request of a COMPLETED step run: the text of a usable one, else its error ('v3_bad:' taken off) or marker. */
+/**
+ * The final answer of every request of a COMPLETED step run: the text of a usable one, else its error ('v3_bad:' taken off) or marker, with
+ * the parse error of its last answer as `cause` and, when there was an answer, its text (the chain uses it for the failures code handles).
+ */
 export async function readOutcomes(db: Db, runId: string): Promise<Map<string, Outcome>> {
   const rows = await selectAllKeyset<Receipt & Record<string, unknown>>(db, 'rt_alignments', RECEIPT_COLS, 'id', (q) => q.eq('run_id', runId));
   const byKey = new Map<string, Receipt[]>();
   for (const r of rows) { const k = keyOfReceipt(r); if (k === null) throw new Error(`run ${runId} holds a row that is not an align-v3 receipt (id ${r.id})`); (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(r); }
   const want = new Map<string, Receipt>();
+  const bad = new Map<string, { error: string; cause: string; rec: Receipt }>();
   const out = new Map<string, Outcome>();
   for (const [k, rs] of byKey) {
     const top = Math.max(...rs.map((r) => r.attempt));
@@ -125,21 +145,30 @@ export async function readOutcomes(db: Db, runId: string): Promise<Map<string, O
     const marker = cur.find((r) => r.error !== null && MARKERS.includes(r.error));
     const rec = cur.find((r) => r !== marker) ?? cur[0];
     const prov = rec.raw_response_id === null ? null : { rawId: rec.raw_response_id, promptHash: rec.prompt_hash, model: rec.model, modelVersion: rec.model_version };
-    if (marker) { out.set(k, { ok: false, error: marker.error!, prov }); continue; }
-    if (rec.error === 'v3_ok' && prov) { want.set(k, rec); continue; }
-    out.set(k, { ok: false, error: (rec.error ?? 'v3_unknown').replace(/^v3_bad:/, ''), prov });
+    if (!marker && rec.error === 'v3_ok' && prov) { want.set(k, rec); continue; }
+    const cause = rec !== marker ? (rec.error ?? 'v3_unknown').replace(/^v3_bad:/, '') : marker.error!;
+    const error = marker ? marker.error! : cause;
+    // a bad answer (it parsed, but failed a check) keeps its text for the chain; an engine failure (no answer) has none
+    if (prov && (rec.error ?? '').startsWith('v3_bad:')) bad.set(k, { error, cause, rec });
+    else out.set(k, { ok: false, error, prov, cause });
   }
-  const ids = [...want.values()].map((r) => r.raw_response_id!) ;
+  const ids = [...want.values(), ...[...bad.values()].map((b) => b.rec)].map((r) => r.raw_response_id!);
   const text = new Map<number, string>();
   for (const page of chunk(ids, 20)) {
     const { data, error } = await db.from('rt_raw_responses').select('id, response').in('id', page);
     if (error) throw new Error(`read rt_raw_responses failed: ${error.message}`);
     for (const r of (data ?? []) as unknown as Array<{ id: number; response: { content?: Array<{ type: string; text?: string }> } }>) text.set(r.id, r.response?.content?.find((b) => b.type === 'text')?.text ?? '');
   }
+  const provOf = (r: Receipt) => ({ rawId: r.raw_response_id!, promptHash: r.prompt_hash, model: r.model, modelVersion: r.model_version });
   for (const [k, r] of want) {
     const t = text.get(r.raw_response_id!);
     if (t === undefined) throw new Error(`run ${runId}: raw response ${r.raw_response_id} of ${k} not found`);
-    out.set(k, { ok: true, text: t, prov: { rawId: r.raw_response_id!, promptHash: r.prompt_hash, model: r.model, modelVersion: r.model_version } });
+    out.set(k, { ok: true, text: t, prov: provOf(r) });
+  }
+  for (const [k, b] of bad) {
+    const t = text.get(b.rec.raw_response_id!);
+    if (t === undefined) throw new Error(`run ${runId}: raw response ${b.rec.raw_response_id} of ${k} not found`);
+    out.set(k, { ok: false, error: b.error, cause: b.cause, prov: provOf(b.rec), text: t });
   }
   return out;
 }
@@ -296,7 +325,7 @@ export interface PlanV3Options {
   step: StepName;
   mode: StudyMode;
   base: string;
-  /** map step only: the completed S3 run (primary), or the completed primary composed run (recall check) */
+  /** map step only: the completed S3 run (primary), or the completed primary composed run (recall check, '<base>-c1') */
   upstream?: string;
   recall: boolean;
   pilotShaFile?: string;
@@ -324,6 +353,9 @@ async function newChain(ctx: EngineCtx, o: PlanV3Options): Promise<{ chain: V3Ch
   const primary = await requireUpstream(ctx, o.upstream, 'S4', 'pilot');
   const pc = primary.params.v3?.chain as V3Chain | undefined;
   if (!pc || primary.params.v3?.step !== 'compose' || pc.role !== 'primary') throw new RecallCheckError(`run ${primary.id} is not a primary align-v3 composed run`);
+  // as align-v2 (s4/stage.ts planS4Recall): the primary must descend from exactly the committed pilot sample
+  if (!o.pilotShaFile) throw new RecallCheckError('the recall check needs the committed pilot-sample.sha256 record (pilotShaFile); the primary run must descend from exactly that sample');
+  assertUpstreamPilotSha(primary.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), primary.id);
   if (!primary.model) throw new RecallCheckError(`primary run ${primary.id} has no model recorded`);
   const other = recallModelEnv(primary.model, o.env);
   const { plan, sampled } = recallPlan(pc.plan, RECALL_SEED, o.sampleSize ?? RECALL_PAIRS);
@@ -366,6 +398,17 @@ export function stepModel(chain: V3Chain, step: StepName, env: Env): string {
   return requireEnv(name, env);
 }
 
+/**
+ * A step with no request at all in this chain (no CONTRADICTORY to check, nothing left to propose or decide): no run is recorded for it, and
+ * the chain applies it with no answers (chainState). The command line reports it and names the next step; it is not an error.
+ */
+export class V3NoRequests extends Error {
+  constructor(public readonly step: StepName, public readonly base: string) {
+    super(`step ${step} of ${base} has no requests (nothing to send); no run is recorded for it: go on with the next step`);
+    this.name = 'V3NoRequests';
+  }
+}
+
 export async function planV3Step(ctx: EngineCtx, o: PlanV3Options): Promise<V3Planned> {
   assertBase(o.base);
   let chain: V3Chain, notes: string[] = [];
@@ -383,7 +426,7 @@ export async function planV3Step(ctx: EngineCtx, o: PlanV3Options): Promise<V3Pl
   const snapshotRows = await readSnapshot(ctx.db, chain.snapshot_run_id);
   const cps = await chainState(ctx, chain, o.step, snapshotRows);
   const work = cps.flatMap((cp) => requestsFor(o.step, cp).map((req) => ({ pair: cp.data.pair, req })));
-  if (work.length === 0) throw new Error(`step ${o.step} of ${o.base} has no requests (nothing to send); go on with the next step`);
+  if (work.length === 0) throw new V3NoRequests(o.step, o.base);
   const runId = stepRunId(o.base, o.step);
   const def = makeStepStage({ db: ctx.db, runId, step: o.step, model, prompt, snapshotRunId: chain.snapshot_run_id, role: chain.role, work });
   return {
@@ -411,6 +454,7 @@ export async function v3StepFromRun(ctx: EngineCtx, run: RunRow): Promise<StageD
 
 export interface ComposePlan {
   runId: string;
+  composeVersion: string;
   chain: V3Chain;
   model: string;
   params: Record<string, unknown>;
@@ -418,6 +462,7 @@ export interface ComposePlan {
   fingerprint: string;
   cps: ChainPair[];
   composed: ComposedRow[];
+  review: StoredReviewItem[];
 }
 
 function dbRow(chain: V3Chain, runId: string, p: V3PairData['pair'], r: ComposedRow): Record<string, unknown> {
@@ -429,8 +474,10 @@ function dbRow(chain: V3Chain, runId: string, p: V3PairData['pair'], r: Composed
   };
 }
 
-export async function planCompose(ctx: EngineCtx, o: { mode: StudyMode; base: string; recall: boolean; env: Env }): Promise<ComposePlan> {
+export async function planCompose(ctx: EngineCtx, o: { mode: StudyMode; base: string; recall: boolean; env: Env; composeVersion?: string }): Promise<ComposePlan> {
   assertBase(o.base);
+  const version = o.composeVersion ?? S4V3.composeVersion;
+  const runId = composedRunId(o.base, version);
   const chain = await chainOf(ctx, o.base);
   if ((chain.role === 'recall_check') !== o.recall) throw new Error(`chain ${o.base} is ${chain.role === 'recall_check' ? 'a recall check: add --recall-check' : 'not a recall check'}`);
   if (chain.mode !== o.mode) throw new Error(`chain ${o.base} is mode ${chain.mode}, not ${o.mode}`);
@@ -438,7 +485,8 @@ export async function planCompose(ctx: EngineCtx, o: { mode: StudyMode; base: st
   const cps = await chainState(ctx, chain, 'compose');
   const composed: ComposedRow[] = [];
   const rows: Array<Record<string, unknown>> = [];
-  for (const cp of cps) for (const r of composeRows(cp)) { composed.push(r); rows.push(dbRow(chain, o.base, cp.data.pair, r)); }
+  for (const cp of cps) for (const r of composeRows(cp)) { composed.push(r); rows.push(dbRow(chain, runId, cp.data.pair, r)); }
+  const review = cps.flatMap(reviewItemsStored);
   const prompt = promptOf('parts');
   const stepRuns: Record<string, string | null> = {};
   for (const s of chain.steps) stepRuns[s] = (await fetchRun(ctx.db, stepRunId(o.base, s))) ? stepRunId(o.base, s) : null;       // null: the step had no request
@@ -447,13 +495,13 @@ export async function planCompose(ctx: EngineCtx, o: { mode: StudyMode; base: st
     extra: {
       model_env: chain.model_env.map, span_rule: chain.span_rule, order_seed: chain.order_seed, upstream_run_id: chain.upstream_run_id, upstream_plan_sha256: chain.upstream_plan_sha256,
       ...(chain.pilot_sample_sha256 ? { pilot_sample_sha256: chain.pilot_sample_sha256 } : {}),
-      v3: { step: 'compose', chain, step_runs: stepRuns, rows: rows.length },
+      v3: { step: 'compose', compose_version: version, chain, step_runs: stepRuns, rows: rows.length, review, flags: flagsOf(cps) },
       ...(chain.recall ? {
         recall_check: recallParams({ primaryRunId: chain.recall.primary_run_id, primaryModel: chain.recall.primary_model, modelEnv: String(chain.model_env.map), seed: chain.recall.seed, sampleSize: chain.recall.sample_size, poolSize: chain.recall.pool_pairs, pairIds: chain.recall.pair_ids }),
       } : {}),
     },
   });
-  return { runId: o.base, chain, model, params, rows, fingerprint: sha256Hex(canonicalJson(rows)), cps, composed };
+  return { runId, composeVersion: version, chain, model, params, rows, fingerprint: sha256Hex(canonicalJson({ rows, review })), cps, composed, review };
 }
 
 /** Records the composed run (status 'estimated', cost and cap $0). The same rows again write nothing; different ones under the id are refused. */
@@ -461,7 +509,7 @@ export async function recordCompose(ctx: EngineCtx, c: ComposePlan, o: { script:
   const prev = await fetchRun(ctx.db, c.runId);
   if (prev) {
     if (prev.estimate?.fingerprint === c.fingerprint) return 'same';
-    throw new EngineError(`run ${c.runId} is already recorded with other rows (status "${prev.status}"); a run row cannot be changed, use a new base`);
+    throw new EngineError(`run ${c.runId} is already recorded with other rows (status "${prev.status}"); a run row cannot be changed: compose again under a new compose version (--compose-version c2, ...), which pays for no step again`);
   }
   await rtInsert(ctx.db, 'rt_runs', {
     id: c.runId, stage: 'S4', scope: c.chain.mode === 'pilot' ? 'pilot' : c.chain.mode === 'full' ? 'full' : null, snapshot_run_id: c.chain.snapshot_run_id, status: 'estimated',
@@ -490,32 +538,58 @@ export async function composeReport(ctx: EngineCtx, c: ComposePlan): Promise<str
   }
   const L = sameEventFlowLines(sameEventFlow(pairs, rows, billed));
   L.push(...v3FlowLines(c.cps, c.composed, c.chain.steps.includes('contra1')));
+  const f = flagsOf(c.cps);
+  L.push(`  flagged pairs (ids recorded in params.v3.flags of ${c.runId}): step 3 failed ${f.step3_failed.length}, start quotes unverified ${f.start_unverified.length}, contexts not located ${f.context_unlocated.length}`);
   if (c.chain.recall) L.push(...recallReportLines(await readRecallComparison(ctx.db, c.runId, c.chain.recall.primary_run_id, c.chain.recall.pair_ids)));
   return L;
 }
 
-/** --resume of the composed run: checks the rows against the recorded fingerprint, writes them in one INSERT, completes the run. */
-export async function writeCompose(ctx: EngineCtx, c: ComposePlan): Promise<{ status: string; rowsWritten: number; notes: string[] }> {
+/** The columns that identify a composed row when a --resume checks the chunks already written (no key column in rt_alignments). */
+const COMPOSE_CHECK_COLS = 'id, pair_id, detail_id_a, detail_id_b, change_code, similar_subtype, story_part, valid, error, raw_response_id';
+const checkOf = (r: Record<string, unknown>) => canonicalJson(['pair_id', 'detail_id_a', 'detail_id_b', 'change_code', 'similar_subtype', 'story_part', 'valid', 'error', 'raw_response_id'].map((k) => r[k] ?? null));
+
+/**
+ * --resume of the composed run: checks the rows against the recorded fingerprint, writes them in chunks of S4V3.composeChunkRows (one
+ * INSERT each, in a fixed order) and completes the run. After an interruption, --resume reads the rows already there: they must be exactly
+ * the first whole chunks, row for row, and it writes the rest. Anything else stops it (rows are append-only).
+ */
+export async function writeCompose(ctx: EngineCtx, c: ComposePlan, o: { chunkRows?: number } = {}): Promise<{ status: string; rowsWritten: number; notes: string[] }> {
   const run = await fetchRun(ctx.db, c.runId);
   if (!run) throw new EngineError(`no rt_runs row ${c.runId}; run --step compose --estimate first`);
   if (run.status === 'completed') return { status: 'completed', rowsWritten: 0, notes: ['already completed; nothing written'] };
   if (run.status !== 'estimated' && run.status !== 'collecting') throw new EngineError(`run ${c.runId} has status "${run.status}"`);
   if (run.estimate?.fingerprint !== c.fingerprint) throw new EngineError(`run ${c.runId}: the step runs no longer give the rows recorded at --estimate; refusing`);
   if (run.status === 'estimated') await rtUpdateRun(ctx.db, c.runId, { status: 'collecting' }, { ifStatus: 'estimated' });
-  const { count, error } = await ctx.db.from('rt_alignments').select('id', { count: 'exact', head: true }).eq('run_id', c.runId);
-  if (error) throw new Error(`read rt_alignments failed: ${error.message}`);
+  const size = o.chunkRows ?? S4V3.composeChunkRows;
+  const have = await selectAllKeyset<Record<string, unknown> & { id: number }>(ctx.db, 'rt_alignments', COMPOSE_CHECK_COLS, 'id', (q) => q.eq('run_id', c.runId));
+  if (have.length > c.rows.length || (have.length % size !== 0 && have.length !== c.rows.length)) {
+    throw new EngineError(`run ${c.runId} already holds ${have.length} rows, which is not a whole number of ${size}-row chunks of the ${c.rows.length} it should; stop and tell a human (rows are append-only)`);
+  }
+  have.forEach((r, i) => { if (checkOf(r) !== checkOf(c.rows[i])) throw new EngineError(`run ${c.runId}: stored row ${i + 1} (id ${r.id}) is not the row this compose writes there; stop and tell a human (rows are append-only)`); });
   let written = 0;
-  if ((count ?? 0) === 0) { await rtInsert(ctx.db, 'rt_alignments', c.rows, { validateRefs: false, chunkSize: 100_000 }); written = c.rows.length; }
-  else if (count !== c.rows.length) throw new EngineError(`run ${c.runId} already holds ${count} rows, not the ${c.rows.length} it should; stop and tell a human (rows are append-only)`);
+  for (let i = have.length; i < c.rows.length; i += size) {
+    const part = c.rows.slice(i, i + size);
+    await rtInsert(ctx.db, 'rt_alignments', part, { validateRefs: false, chunkSize: size });
+    written += part.length;
+  }
   const notes = await composeReport(ctx, c);
+  if (have.length) notes.unshift(`resumed: ${have.length} rows were already written (checked row for row); wrote the remaining ${written}`);
   await rtUpdateRun(ctx.db, c.runId, { status: 'completed', finished_at: ctx.now().toISOString(), actual_cost_usd: 0, actual_usage: { composed_rows: c.rows.length, api_calls: 0, cost_usd: 0 } });
   return { status: 'completed', rowsWritten: written, notes };
 }
 
-/** Every CONTRADICTORY of step 2 or 3 of a composed run, with step 4's answer (stored labelling; ids only). For the §8b review and s6. */
-export async function readV3Review(ctx: EngineCtx, composedRun: RunRow): Promise<ReturnType<typeof reviewItemsStored>> {
-  const chain = composedRun.params.v3?.chain as V3Chain | undefined;
-  if (!chain || composedRun.params.v3?.step !== 'compose') throw new Error(`run ${composedRun.id} is not an align-v3 composed run`);
-  return (await chainState(ctx, chain, 'compose')).flatMap(reviewItemsStored);
+/**
+ * Every CONTRADICTORY of step 2 or 3 of a composed run, with step 4's answer and result (stored labelling; ids only), as the composed run
+ * recorded it (covered by its fingerprint). For the §8b review, s6 and s7. `recheck`: also rebuild the chain from the step runs and refuse
+ * when it no longer gives the same items.
+ */
+export async function readV3Review(ctx: EngineCtx, composedRun: RunRow, o: { recheck?: boolean } = {}): Promise<StoredReviewItem[]> {
+  const items = v3ReviewOf(composedRun);
+  if (items === null) throw new Error(`run ${composedRun.id} is not an align-v3 composed run`);
+  if (o.recheck) {
+    const again = (await chainState(ctx, composedRun.params.v3.chain as V3Chain, 'compose')).flatMap(reviewItemsStored);
+    if (canonicalJson(again) !== canonicalJson(items)) throw new Error(`run ${composedRun.id}: its step runs no longer give the review items it recorded; refusing`);
+  }
+  return items;
 }
 

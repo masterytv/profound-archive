@@ -1,7 +1,7 @@
 /**
  * S4 align-v3, arm H (owner decision 2026-12-09; lib/config.ts S4V3; s4/v3-stage.ts). Paid steps; each is estimated, submitted and
  * collected on its own, with its own cap, and only after the step before it completed. In order, with one --run-id (the BASE, at most 24
- * characters; the composed S4 run gets the base as its id, each step run '<base>-<step>'):
+ * characters; each step run is '<base>-<step>', the composed S4 run '<base>-c1', or '<base>-c2', ... with --compose-version):
  *
  *   npx tsx scripts/retelling-study/s4/align-v3.ts --pilot --step map --estimate --budget-usd <cap> --run-id <base> --upstream-run <S3 run>
  *   npx tsx scripts/retelling-study/s4/align-v3.ts --pilot --step map --submit   --budget-usd <cap> --run-id <base>
@@ -11,7 +11,10 @@
  *   npx tsx scripts/retelling-study/s4/align-v3.ts --pilot --step compose --resume   --run-id <base>       (writes the rows, completes)
  *
  * The recall check (§8a, pilot, RT_MODEL_RECALL; steps map, parts, propose, code, then compose): add --recall-check, give it its own base,
- * and give --step map --upstream-run <the completed primary composed run>.
+ * and give --step map --upstream-run <the completed primary composed run, '<base>-c1'>.
+ *
+ * Compose is code only: when its rules change, compose the same step runs again with --compose-version c2 (a new composed run id); no step
+ * is paid for again. The readers (s6, s7, s8b) take the composed run id.
  *
  * --estimate counts input tokens with the free countTokens endpoint (an API call, no spend) and records an 'estimated' rt_runs row; with
  * --dry-run it makes no API call and writes nothing (characters / 3.5). Models come from RT_MODEL_ALIGN (map, parts, propose, code),
@@ -25,7 +28,7 @@ import { collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submi
 import { formatUsd, priceFor } from '../lib/model';
 import { createRtServiceClient, rtTablesExist } from '../lib/supabase';
 import { modeOf, type CliDeps } from '../lib/stage-cli';
-import { planCompose, planV3Step, recordCompose, stepModel, stepRunId, v3StepFromRun, writeCompose, type V3Chain } from './v3-stage';
+import { V3NoRequests, planCompose, planV3Step, recordCompose, stepModel, stepRunId, v3StepFromRun, writeCompose, type V3Chain } from './v3-stage';
 import type { StepName } from './v3-logic';
 
 const SCRIPT = 's4/align-v3.ts';
@@ -47,6 +50,7 @@ export const OPTIONS: Record<string, OptDef> = {
   'no-wait': { type: 'boolean', help: 'with --resume: do not wait for batches that have not ended' },
   'poll-seconds': { type: 'string', help: 'polling interval while waiting (default 30)' },
   'adopt-batch': { type: 'string', help: 'adopt a batch whose creation response was lost (checked against the pending marker)' },
+  'compose-version': { type: 'string', help: `--step compose only: the compose version, the suffix of the composed run id (default ${S4V3.composeVersion}; c2, c3, ... to compose the same step runs again under new rules)` },
 };
 
 function cap(v: string | boolean | undefined): number | undefined {
@@ -77,6 +81,8 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   const budgetUsd = cap(v['budget-usd']);
   if (step === 'compose' && budgetUsd !== undefined) throw new CliError('the composed run is code only ($0): no --budget-usd');
   if (step === 'compose' && action === 'submit') throw new CliError('the composed run sends nothing: use --estimate (records it) and --resume (writes the rows)');
+  const composeVersion = str(v['compose-version']);
+  if (composeVersion !== undefined && step !== 'compose') throw new CliError('--compose-version goes with --step compose only');
   const db = deps.db ?? createRtServiceClient(deps.env);
   const pollSeconds = Number(str(v['poll-seconds']) ?? 30);
   const ctx: EngineCtx = {
@@ -84,10 +90,10 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), pollMs: pollSeconds * 1000,
   };
   if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
-  const flags = `--${mode === 'long_run' ? 'long-run' : mode} --step ${step} --run-id ${base}${recall ? ' --recall-check' : ''}`;
+  const flags = `--${mode === 'long_run' ? 'long-run' : mode} --step ${step} --run-id ${base}${recall ? ' --recall-check' : ''}${composeVersion ? ` --compose-version ${composeVersion}` : ''}`;
 
   if (step === 'compose') {
-    const c = await planCompose(ctx, { mode, base, recall, env });
+    const c = await planCompose(ctx, { mode, base, recall, env, composeVersion });
     log(`S4 align-v3 compose ${action} (${mode}), run ${c.runId}: ${c.rows.length} rows from ${c.cps.length} pairs (code only, no API call, $0)`);
     if (action === 'estimate') {
       if (v['dry-run'] === true) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
@@ -105,7 +111,18 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   const runId = stepRunId(base, step as StepName);
   log(`S4 align-v3 ${step} ${action} (${mode}), run ${runId}`);
   if (action === 'estimate') {
-    const planned = await planV3Step(ctx, { step: step as StepName, mode, base, upstream: str(v['upstream-run']), recall, pilotShaFile: path.join(deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..'), PILOT_SHA_RELATIVE_PATH), env });
+    let planned: Awaited<ReturnType<typeof planV3Step>>;
+    try {
+      planned = await planV3Step(ctx, { step: step as StepName, mode, base, upstream: str(v['upstream-run']), recall, pilotShaFile: path.join(deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..'), PILOT_SHA_RELATIVE_PATH), env });
+    } catch (e) {
+      if (!(e instanceof V3NoRequests)) throw e;
+      const chain = await fetchRun(db, stepRunId(base, 'map'));
+      const steps = ((chain?.params.v3?.chain as V3Chain | undefined)?.steps ?? []) as StepName[];
+      const next = steps[steps.indexOf(step as StepName) + 1];
+      log(`  ${e.message}. Nothing was written and no API call was made ($0).`);
+      log(`  next: ${SCRIPT} --${mode === 'long_run' ? 'long-run' : mode} --step ${next ?? 'compose'} --run-id ${base}${recall ? ' --recall-check' : ''} --estimate${next ? ' --budget-usd <cap>' : ''}`);
+      return;
+    }
     priceFor(planned.def.model);
     for (const n of planned.notes) log(`  ${n}`);
     const dry = v['dry-run'] === true;

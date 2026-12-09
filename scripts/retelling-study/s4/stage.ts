@@ -50,11 +50,13 @@ export interface StoredDetail {
   detail_text: string | null;
   quote: string | null;
   quote_verified: boolean;
+  /** S3's own normalised offset of the quote (align-v3 places the detail and its context there) */
+  quote_norm_offset?: number | null;
   valid: boolean;
   error?: string | null;
 }
 
-const DETAIL_COLUMNS = 'id, video_id, attempt, row_kind, telling_code, seq, segment_id, segment_type, origin, detail_text, quote, quote_verified, valid, error';
+const DETAIL_COLUMNS = 'id, video_id, attempt, row_kind, telling_code, seq, segment_id, segment_type, origin, detail_text, quote, quote_verified, quote_norm_offset, valid, error';
 
 export async function readS3Details(db: Db, s3RunId: string, videoIds: readonly string[]): Promise<Map<string, StoredDetail[]>> {
   const out = new Map<string, StoredDetail[]>();

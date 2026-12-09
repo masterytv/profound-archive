@@ -23,6 +23,7 @@ import { chunk, planSha256 } from '../lib/stage-common';
 import type { StudyPerson } from '../lib/cohort';
 import { judgementOf, pairStates, type PairVerdict } from './flow';
 import type { PlannedPair, S4Plan } from './stage';
+import { v3ReviewOf, withContradictions } from './v3-review';
 
 export class RecallCheckError extends Error {
   constructor(message: string) { super(message); this.name = 'RecallCheckError'; }
@@ -172,8 +173,23 @@ async function readRows(db: Db, runId: string, role: 'primary' | 'recall_check',
   return out;
 }
 
+/**
+ * The primary rows the recall check is compared with. An align-v3 primary's step 4 recodes or unpairs some step-2 / step-3 CONTRADICTORY;
+ * the recall check has no step 4, so every recorded review item is put back as CONTRADICTORY first (s4/v3-review.ts): steps 1 to 3 against
+ * steps 1 to 3.
+ */
+export function primaryRowsForRecall<T extends AlignRowLite & { id: number }>(primaryRun: { id: string; params: Record<string, any> }, rows: ReadonlyArray<T>): T[] {
+  const items = v3ReviewOf(primaryRun);
+  if (items === null) return [...rows];
+  return withContradictions(rows.map((r) => ({ ...r, valid: r.valid === true })), items, () => true).rows;
+}
+
 /** Read-only: compares a recall run with its primary run, from rt_alignments. */
 export async function readRecallComparison(db: Db, recallRunId: string, primaryRunId: string, pairIds: readonly string[]): Promise<RecallComparison> {
   const [primary, recall] = [await readRows(db, primaryRunId, 'primary', pairIds), await readRows(db, recallRunId, 'recall_check', pairIds)];
-  return compareRecall(pairIds, primary, recall);
+  const { data, error } = await db.from('rt_runs').select('id, params').eq('id', primaryRunId);
+  if (error) throw new Error(`read rt_runs failed: ${error.message}`);
+  const run = ((data ?? []) as unknown as Array<{ id: string; params: Record<string, any> }>)[0];
+  if (!run) throw new Error(`no rt_runs row ${primaryRunId}`);
+  return compareRecall(pairIds, primaryRowsForRecall(run, primary as Array<AlignRowLite & { id: number }>), recall);
 }
