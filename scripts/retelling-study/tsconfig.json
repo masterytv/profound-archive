@@ -15,6 +15,6 @@
     "baseUrl": ".",
     "paths": { "@/*": ["../../src/*"] }
   },
-  "include": ["lib/**/*.ts", "s0/**/*.ts", "s1/**/*.ts", "s2/**/*.ts", "s3/**/*.ts", "s4/**/*.ts", "s6/**/*.ts", "s7/**/*.ts", "dupcheck/**/*.ts", "tests/**/*.ts", "vitest.config.ts"],
+  "include": ["lib/**/*.ts", "s0/**/*.ts", "s1/**/*.ts", "s2/**/*.ts", "s3/**/*.ts", "s4/**/*.ts", "s6/**/*.ts", "s7/**/*.ts", "s8b/**/*.ts", "dupcheck/**/*.ts", "tests/**/*.ts", "vitest.config.ts"],
   "exclude": ["node_modules", "out"]
 }

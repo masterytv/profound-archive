@@ -48,7 +48,7 @@ import {
   type Kind,
 } from './pilot-config';
 import { allocateStrata, rankSample, secondCheckerIds, shuffled, type Allocation } from './sampling';
-import { approxEndSeconds, approxStartSeconds, buildView, captionAnchors, captionIndex, captionsEnd, listenAt, listenEndSeconds, quoteContext, spanText, transcriptMarks, type Anchor, type CaptionIndex, type QuoteContext, type SpanText, type TextView } from './text-view';
+import { buildView, captionIndex, makeTimeCoder, quoteContext, spanText, transcriptMarks, type CaptionIndex, type QuoteContext, type SpanText, type TextView } from './text-view';
 import { OUT_DIR as RT_OUT_DIR } from '../s1/load';
 
 export const PILOT_MARKING_DIR = path.join(RT_OUT_DIR, 'pilot-marking');
@@ -179,29 +179,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const missingText = videos.filter((v) => !views.has(v));
   if (missingText.length) throw new CliError(`no transcript returned for ${missingText.length} video(s), e.g. ${missingText.slice(0, 3).join(', ')}`);
   const view = (v: string): TextView => views.get(v)!;
-  const anchorCache = new Map<string, Anchor[]>();
-  const anchorsOf = (v: string): Anchor[] => { let a = anchorCache.get(v); if (!a) { a = captionAnchors(captions.get(v) ?? null, view(v)); anchorCache.set(v, a); } return a; };
-  const hasTimes = (v: string): boolean => captions.get(v) !== null && captions.get(v) !== undefined;
-  /**
-   * The time to listen from for a passage starting at token tokFrom: exact (the caption line holding its first words), else, for a video that has
-   * caption times, approximate (the nearest matched caption line before it: the link lands before the passage). null: no caption times at all.
-   */
-  const timeAt = (v: string, tokFrom: number): { t: number; approx: boolean } | null => {
-    if (tokFrom < 0 || !hasTimes(v)) return null;
-    const exact = listenAt(captions.get(v) ?? null, view(v), tokFrom);
-    if (exact !== null) return { t: exact, approx: false };
-    const t = approxStartSeconds(anchorsOf(v), tokFrom);
-    return t === null ? null : { t, approx: true };
-  };
-  const timeFields = (x: { t: number; approx: boolean } | null) => ({ listen_t: x ? x.t : null, ...(x?.approx ? { t_approx: true } : {}) });
-  /** when the passage ends (exact from its last words, else the next matched caption line), only if not before where it starts */
-  const endAt = (v: string, t: { tokFrom: number; tokCount: number }, start: { t: number } | null): { t: number; approx: boolean } | null => {
-    if (!start || !hasTimes(v)) return null;
-    const e = listenEndSeconds(captions.get(v) ?? null, view(v), t.tokFrom, t.tokCount);
-    if (e !== null) return e >= start.t ? { t: e, approx: false } : null;
-    const f = approxEndSeconds(anchorsOf(v), t.tokFrom + t.tokCount - 1, captionsEnd(captions.get(v) ?? null));
-    return f !== null && f >= start.t ? { t: f, approx: true } : null;
-  };
+  const { hasTimes, timeAt, timeFields, endAt } = makeTimeCoder(view, captions);
   const normalizedFormVideos = [...views].filter(([, w]) => w.form === 'normalized').map(([v]) => v);
   if (normalizedFormVideos.length) report.push(`NOTE: ${normalizedFormVideos.length} video(s) are shown in normalised form (their original words could not be mapped one-to-one onto the normalised transcript)`);
   const noCaptions = videos.filter((v) => !captions.get(v));
@@ -432,10 +410,10 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
  * Per section, how many cards have an exact time code on every text side, an approximate one on at least one (the passage's words were not found in
  * the captions, so the nearest matched caption line before it is used), or none on at least one side (the video has no caption times).
  */
-export function missingTimeReport(sections: Record<string, ReadonlyArray<Record<string, unknown>>>, videosWithoutCaptions: readonly string[], blindLinks: boolean): string[] {
+export function missingTimeReport(sections: Record<string, ReadonlyArray<Record<string, unknown>>>, videosWithoutCaptions: readonly string[], blindLinks: boolean, blindKind = 's4_change_blind'): string[] {
   const out: string[] = [`time codes: videos without caption times: ${videosWithoutCaptions.length}${videosWithoutCaptions.length ? ` (${videosWithoutCaptions.join(', ')})` : ''}`];
   for (const [kind, items] of Object.entries(sections)) {
-    if (kind === 's4_change_blind' && !blindLinks) { out.push(`  ${kind}: time codes switched off (--no-blind-links)`); continue; }
+    if (kind === blindKind && !blindLinks) { out.push(`  ${kind}: time codes switched off (--no-blind-links)`); continue; }
     let exact = 0, approx = 0, none = 0, noCaptions = 0;
     for (const i of items) {
       const sides: Array<Record<string, unknown>> = 'span' in i || 'detail_text' in i ? [i] : (['a', 'b', 'earlier', 'later'] as const).map((k) => i[k] as Record<string, unknown> | undefined).filter((x): x is Record<string, unknown> => !!x && (x.present === true) && typeof x.detail_text === 'string');

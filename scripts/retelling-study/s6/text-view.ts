@@ -280,3 +280,31 @@ export function transcriptMarks(idx: CaptionIndex | null, v: TextView, opts: { e
   if (marks.length === 0 || marks[0][0] > 0) marks.unshift([0, null]);                // text before the first matched caption line has no time
   return marks;
 }
+
+/**
+ * The time of a passage on the page, per video: shared by the pilot (s6) and the full-run audit (s8b) builders.
+ *   timeAt:  exact (the caption line holding its first words), else, for a video that has caption times, approximate (the nearest matched caption line
+ *            before it: the link lands before the passage); null when the video has no caption times at all.
+ *   endAt:   when the passage ends (exact from its last words, else the next matched caption line), only if not before where it starts.
+ */
+export function makeTimeCoder(view: (videoId: string) => TextView, captions: ReadonlyMap<string, CaptionIndex | null>) {
+  const anchorCache = new Map<string, Anchor[]>();
+  const anchorsOf = (v: string): Anchor[] => { let a = anchorCache.get(v); if (!a) { a = captionAnchors(captions.get(v) ?? null, view(v)); anchorCache.set(v, a); } return a; };
+  const hasTimes = (v: string): boolean => captions.get(v) !== null && captions.get(v) !== undefined;
+  const timeAt = (v: string, tokFrom: number): { t: number; approx: boolean } | null => {
+    if (tokFrom < 0 || !hasTimes(v)) return null;
+    const exact = listenAt(captions.get(v) ?? null, view(v), tokFrom);
+    if (exact !== null) return { t: exact, approx: false };
+    const t = approxStartSeconds(anchorsOf(v), tokFrom);
+    return t === null ? null : { t, approx: true };
+  };
+  const timeFields = (x: { t: number; approx: boolean } | null) => ({ listen_t: x ? x.t : null, ...(x?.approx ? { t_approx: true } : {}) });
+  const endAt = (v: string, t: { tokFrom: number; tokCount: number }, start: { t: number } | null): { t: number; approx: boolean } | null => {
+    if (!start || !hasTimes(v)) return null;
+    const e = listenEndSeconds(captions.get(v) ?? null, view(v), t.tokFrom, t.tokCount);
+    if (e !== null) return e >= start.t ? { t: e, approx: false } : null;
+    const f = approxEndSeconds(anchorsOf(v), t.tokFrom + t.tokCount - 1, captionsEnd(captions.get(v) ?? null));
+    return f !== null && f >= start.t ? { t: f, approx: true } : null;
+  };
+  return { hasTimes, timeAt, timeFields, endAt };
+}

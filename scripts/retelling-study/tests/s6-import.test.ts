@@ -37,7 +37,7 @@ function line(l: L, prefix = false): string {
   const role = l.role ?? 'owner';
   const data = {
     build_id: l.build ?? key.build_id, ref: l.ref, kind: it.kind, target_id: it.target_id, n: it.n, marker_role: role, marker_name: NAME, marker_uid: uid,
-    presented_at: '2026-12-10T09:00:00.000Z', updated_at: l.at ?? '2026-12-10T09:30:00.000Z', complete: l.complete ?? true, fields: l.fields ?? answerFor(it.kind, l.ref), ...(l.note ? { note: l.note } : {}),
+    presented_at: '2026-12-10T09:00:00.000Z', updated_at: l.at ?? '2026-12-10T09:30:00.000Z', complete: l.complete ?? true, fields: l.fields ?? answerFor(it.kind as Kind, l.ref), ...(l.note ? { note: l.note } : {}),
   };
   const obj = JSON.stringify({ id: `${uid}__${role}__${l.ref}`, data, version: l.version ?? 1, updatedAt: '2026-12-10T09:30:01.000000Z' });
   return prefix ? `${NOTICE} ${obj}` : obj;

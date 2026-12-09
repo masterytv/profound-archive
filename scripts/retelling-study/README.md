@@ -767,6 +767,79 @@ $R/s6/score-pilot.ts
 
 **The sample is fixed once published:** the build compares the sampled refs, their numbers and second-checker flags with `items.json` / `items-after.json` already in the output folder (or `--previous <folder>`), prints "sample: IDENTICAL" or "DIFFERENT", and refuses to write on a difference unless `--allow-new-sample` is given. The format is now `rt-pilot-marking-v2`, so `build_id` changes and marks made on the old page are refused by the importer (none exist). Re-running the build on the same database gives byte-identical files and the same `build_id`; marks made on another build are refused by the importer. A re-import is safe: rows already in `rt_marks` with the same answer are skipped, a different answer for the same marker and target is refused (rows are append-only; a correction is a newer row, added by hand after review).
 
+## §8b full-run hand check, the "audit" (S8b)
+
+PROTOCOL 8b asks for two things after the full run: **(1)** every AI-reported `CONTRADICTORY` of the full S4 run goes to the owner, and only the ones the owner confirms are counted in the analysis; **(2)** a final random audit of **200 change codes and 100 details** to estimate full-run accuracy, the figures that are published (each with n and a Wilson 95% interval). `s8b/` builds, imports and scores both, reusing the pilot marking system of `s6/`. **None of it calls a model; the only database write is `s8b/import-audit-marks.ts --write` (INSERT into `rt_marks`, run by a human after a dry run); no migration is needed** (`audit_change` and `audit_detail` are already in the `mark_kind` list of the base migration). It has only been tested on synthetic data: the full S3 and S4 runs do not exist yet, and there are no default run ids. Everything that holds transcript text, quotes, titles, person codes or the answer key goes under `out/audit-8b/` (gitignored); `s8b/` holds code and the page only (a test fails otherwise).
+
+| File | Does |
+|---|---|
+| `s8b/build-audit.ts` | Read-only. `--s3-run <id> --s4-run <id>` (both required, both `scope = full`, completed). Draws the samples with fixed seeds and writes `items.json`, `items-after.json`, `transcripts.json` (only the videos behind the cards) and `key.json` |
+| `s8b/audit-marking.html` | The marking page (code only), a sibling of `s6/pilot-marking.html`: same look, saving and transcript view; three sections instead of five; collection `marks8b` |
+| `s8b/import-audit-marks.ts` | The pilot importer with the audit's profile (`runImport` in `s6/import-pilot-marks.ts`): dry run by default, role codes, append-only INSERT |
+| `s8b/score-audit.ts` | Read-only. The published figures with n and Wilson 95% intervals; no pass / fail (8b sets no threshold) |
+| `s8b/audit-config.ts` | Kinds, seeds, sample sizes, the answer checks (`auditCheckFields`) and the importer profile |
+
+**What was generalised, not copied.** The pilot importer now takes a `MarkProfile` (kinds, blind kinds, after-blind kinds, shown-AI flags, collection, key format, answer check, answer shape); its default is the pilot, so `s6/import-pilot-marks.ts` behaves as before (its tests pass unchanged apart from one cast). The per-video time code logic is `makeTimeCoder` in `s6/text-view.ts`, now used by both builders; `missingTimeReport` takes the name of the blind kind; `score-pilot.ts` exports `metric`, `marksOf`, `pct`, `prop`. Sampling (`rankSample`, `shuffled`, `secondCheckerIds`), the quote view, the codebook and the stats (`book-tally/lib/stats.ts` Wilson, kappa, confusion matrix) are the pilot's. The page is a trimmed sibling of the pilot page (the pilot page was left untouched because the owner marks on it); a test runs both pages' checking code against the TypeScript checks.
+
+### The samples (PROTOCOL 13 row to be committed before any audit mark is made)
+
+| Kind | Items | Drawn from |
+|---|---|---|
+| `audit_detail` | 100 | a **simple random sample** (seed `rt-audit8b-s3-v1`) of the valid `row_kind = 'detail'` rows of the final attempt of each telling of the full S3 run, whatever the origin; telling-code rows and invalid rows are not details. Target `rt_details.id` |
+| `audit_change` | 200 | a **simple random sample, no stratification** (seed `rt-audit8b-s4-v1`) of the valid change-coded rows of the final attempt of each pair of the full primary S4 run **whose same-event verdict is yes** (the pairs `s7/assemble.ts` aligns), all seven codes. Target `rt_alignments.id`. **Blind** |
+| `s4_contradiction_review` | all | **every** valid `CONTRADICTORY` row of those rows (a census, with the AI code shown, after the blind section). A row also drawn into the 200 is marked blind first and is flagged `also_in_blind_sample` in `key.json`; the sample stays simple random. Target `rt_alignments.id`, **the full S4 run's ids, the convention `s7/load.ts` reads** |
+
+Order, second checker: items are shown in the lowest-rank order under `rt-audit8b-order-v1:<kind>`; a seeded 20% (rounded up) of each kind, ranked under `rt-audit8b-second-v1:<kind>`, is flagged `second_checker` (owner decision 2026-12-07, item 5: a second person marks 20% of the hand-check samples); 20 / 40 of the details / change codes. Draws use `seedRank` (sha256 of seed and id, smallest first), so they depend only on the seed and the ids.
+
+**Why simple random for the 200 (the pilot stratified).** The pilot needed enough rows of every code to test the prompt. The audit's job is to estimate the accuracy of the full run, and PROTOCOL 8b says "random audit ... to estimate full-run accuracy". A simple random sample estimates that directly, with the Wilson interval valid as is, with no weights; and any subset of it (one AI code, two-sided pairs, rows that enter the rates) is itself a simple random sample of that subset of the run, so the per-code and per-kind figures printed beside the overall one are valid too. **Cost:** a rare code gets few rows (CONTRADICTORY is about 1% of rows, so about 2 of 200), so its own accuracy has a very wide interval; the contradiction census covers that code completely (the share the owner confirms is a full-population figure, not an estimate). Stratification is not needed for the published overall figure; if the owner wants a tighter per-code figure for OMITTED / NEW (the codes behind the "not mentioned" rates), the right tool is a separate, pre-registered top-up sample of that code, not a change to this draw. The key records the pool size and the sample size of every code.
+
+The pool for the change codes is the same one S7 uses (final attempt, valid, coded, same-event yes), including `NOT_COVERED` rows, which S7 leaves out of the rates (the audit checks the coverage decision too; the scorer prints the agreement over the rows that enter the rates beside the overall figure). A run that is not completed, not `scope = full`, a long-run (`reuse`) S3 run, an S4 run that read another S3 run, a recall-check run, or a span / detail rule other than `tiled-v1` / `reassign-v1` is refused (`--allow-pilot-scope` accepts pilot-scope runs for a rehearsal). The sample is fixed once published: re-running the build compares refs, numbers and flags with the files in the output folder and refuses to overwrite on a difference unless `--allow-new-sample`.
+
+### What the owner sees
+
+The page follows the owner's feedback on the pilot page: plain words (a test lexes the page's strings and rejects "span", "ref", "build", "origin", "kind", "S2/S3/S4/S8"), numbered "What you do here" steps and a made-up worked example in every section, and a glossary "Words used on this page" (telling, Telling A and B, AI, transcript, detail, quote, time code, **upload date**, experiencer, interviewer or host, someone else, story part, change code), open on a first visit. Three sections, in order:
+
+1. **Details** (`audit_detail`). Three questions per card: are the highlighted words in the video and do they back up the detail; **"Who is talking in the highlighted words?"** (the experiencer without being asked / the experiencer answering a specific question / the interviewer or host / someone else / **more than one person** / can't tell, each with a one-line definition; the AI's own label sits in the tinted line above); is it one single fact. Stored as the pilot's `s3_detail` fields, with `correct_origin` now able to be `MIXED`.
+2. **Compare two tellings, blind** (`audit_change`). The pilot's blind card: A and B as the model saw them (the run's recorded coin), the answers that fit the card, one-sided cards pointing to the other transcript. **A blind item holds no AI code, no subtype, no pair id, no person code, no title, no channel, no date, no story part, no event label, no segment type and no origin label** (a test checks every key and value of the 200). It carries a time code and a Listen link on every present side (`--no-blind-links` turns them off), and every blind card says "The YouTube page shows each video's upload date. Please don't look at the upload date: it would tell you which telling came first." One-sided cards are only partly blind (the present side settles which telling is A or B), as in the pilot.
+3. **Contradictions** (`s4_contradiction_review`). Locked until every blind card the marker was given is answered; the unlock record, the importer's order check (`blind_incomplete_at_unlock`, `blind_changed_after_unlock`, `no_unlock_record`) and the read-only blind answers are the pilot's. The card says the AI called the pair contradictory, and that only the pairs the owner agrees with are counted.
+
+**Time codes on every card** (owner's request): "at m:ss" and a "Listen" link on each side with text; "at about m:ss" with the approximate-time explanation when the words were not found in the captions (the nearest matched caption line before the passage); "No time codes for this video: use the transcript below." for a video without caption times. The build report counts exact / approximate / none per section. Every card also offers the full transcript with paragraph time codes and a search box. These time codes have only been tested on synthetic captions.
+
+### Marks in `rt_marks`
+
+| kind | target_table | answer | `shown_ai_answer` |
+|---|---|---|---|
+| `audit_detail` | `rt_details` | `correct` / `incorrect` / `cannot_tell` (fields: `quote_real`, `speaker_right`, `correct_origin` after a No (may be `MIXED`), `one_detail`) | true |
+| `audit_change` | `rt_alignments` | the code in the **stored** labelling (CONSISTENT, SIMILAR, CONTRADICTORY, OMITTED, NEW, OTHER, NOT_COVERED), `NOT_SAME_DETAIL`, `MISSED_MATCH` or `cannot_tell`; fields keep the code as marked and the model's A / B order | **false** (the schema forces it) |
+| `s4_contradiction_review` | `rt_alignments` | `agree` / `disagree` / `cannot_tell` (+ `owner_code` on a disagreement) | true |
+
+`sample_id` is the seed (`rt-audit8b-s3-v1`, `rt-audit8b-s4-v1`; `rt-audit8b-contra-v1` for the census). `marker_id` is a role code (`owner`, `second_checker_1`, ...) from `markerCodes`, numbered over the marks of the file given; names and platform user ids are not stored. The audit kinds are new kinds, so a pilot `s3_detail` or `s4_change_blind` mark can never be mistaken for an audit mark. The rulings keep the pilot's kind and target convention, which `s7/load.ts` reads (`rt_latest_marks`, kind `s4_contradiction_review`, latest owner mark per alignment id; only `agree` counts). If the owner marked the pilot under one platform user id and the audit under the same one, both imports give the marker id `owner`, which `s7/load.ts` needs (it refuses more than one owner id).
+
+### Scoring (`s8b/score-audit.ts`)
+
+Owner marks only (latest row per target from `rt_latest_marks`). **Policy (the pilot's):** "can't tell" counts as not correct and not in agreement and stays in the denominator (the figure among answered items is printed beside it); unmarked items are not in the denominator, every figure is tagged PARTIAL, and the report says NOT FINAL, until the owner has marked every item of every section. No pass / fail line: 8b sets no threshold.
+
+- **Details:** quote real (said in the video and supports the detail); speaker right **scored on who spoke** (the AI's origin label maps to a speaker: VOLUNTEERED and SPECIFIC_Q the experiencer, INTERVIEWER the interviewer; right when the owner says the label is right or names an origin with the same speaker; UNCLEAR is never right; "more than one person" and can't tell are not right); one single fact; and every question yes (strictest). The whole-label figure (unprompted against asked) is printed for information.
+- **Change codes:** agreement of the owner's blind code (stored labelling) with the AI code over the whole sample, the headline figure; for information: rows that enter the rates (all but NOT_COVERED), two-sided and one-sided pairs, per AI code with pool and sample size, SIMILAR subtype agreement, the confusion matrix, how often the owner said MISSED_MATCH.
+- **Contradiction census:** how many of every AI-reported CONTRADICTORY the owner confirmed, disagreed with (and the code they gave), could not tell, or has not ruled yet. The confirmed share is a precision figure (how many reported contradictions are real), not a recall; the recall check was a pilot instrument (8a).
+- Cohen's kappa between the owner and each second checker per question; otherwise the report says one person did the checking.
+- **Limits.** The Wilson interval treats rows as independent; rows of one person or pair are clustered, so the interval is a little too narrow. The pools are large against the samples, so no finite-population correction is applied. S2 segmentation is not audited (8b names change codes and details only).
+
+### Commands, in order
+
+```bash
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
+# needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (read-only use); only after the full S3 and S4 runs are completed
+$R/s8b/build-audit.ts --s3-run <full S3 run id> --s4-run <full primary S4 run id> --dry-run   # counts, pool sizes, time codes per section, sample IDENTICAL / DIFFERENT
+$R/s8b/build-audit.ts --s3-run <full S3 run id> --s4-run <full primary S4 run id>             # writes out/audit-8b/{items,items-after,transcripts,key}.json
+# publish audit-marking.html together with items.json, items-after.json and transcripts.json (NOT key.json) in one folder
+# the owner (and optionally a second checker) marks; export the collection marks8b as JSONL to out/audit-8b/marks8b_raw.jsonl
+$R/s8b/import-audit-marks.ts scripts/retelling-study/out/audit-8b/marks8b_raw.jsonl            # dry run
+$R/s8b/import-audit-marks.ts scripts/retelling-study/out/audit-8b/marks8b_raw.jsonl --check-db
+$R/s8b/import-audit-marks.ts scripts/retelling-study/out/audit-8b/marks8b_raw.jsonl --write
+$R/s8b/score-audit.ts [--json out/audit-8b/score.json]                                          # read-only
+```
+
 ## S7 analysis (`s7/`)
 
 Implements PROTOCOL section 9 and `PREREGISTRATION.md` (frozen 2026-12-07 at `39b9d9a4f95151ed33d07bfadb3526a28a5025bc`). **Read-only: it selects from `rt_*` tables (and from `nde_vids` only to count words) and writes files. No model call, no database write, no migration.** It has not been run on real data; the tests use small made-up fixtures only.

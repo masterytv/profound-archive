@@ -39,7 +39,7 @@ import { sameJson } from '../lib/hash';
 import { createRtServiceClient, rtInsert, rtTablesExist, selectAllKeyset, type Db } from '../lib/supabase';
 import { markerCodes, markerKey, parseJsonLine, type MarkerRole } from '../s1/import-dup-marks';
 import { PILOT_MARKING_DIR } from './build-pilot-marking';
-import { AFTER_BLIND_KINDS, BLIND_KINDS, COLLECTION, KEY_FORMAT, KINDS, SHOWN_AI_ANSWER, blindCodesFor, checkFields, summaryAnswer, type BlindCode, type Kind, type ShownSides } from './pilot-config';
+import { AFTER_BLIND_KINDS, BLIND_KINDS, COLLECTION, KEY_FORMAT, KINDS, SHOWN_AI_ANSWER, blindCodesFor, checkFields, summaryAnswer, type BlindCode, type FieldCheck, type Kind, type ShownSides } from './pilot-config';
 import { storedCode, storedSubtype, type SimilarSubtype } from '../s4/logic';
 
 const OPTIONS: Record<string, OptDef> = {
@@ -50,8 +50,30 @@ const OPTIONS: Record<string, OptDef> = {
   'allow-blind-order-violations': { type: 'boolean', help: 'import review / recall marks of a marker who did not finish the blind section first (rows are tagged)' },
 };
 
+/**
+ * What differs between the marking rounds that use this importer: the pilot (section 8a, the default) and the full-run audit (section 8b, s8b/audit-config.ts).
+ * Kinds are plain strings here; `shape` says which pilot kind an answer has the shape of (the audit's 'audit_change' is an 's4_change_blind' answer).
+ */
+export interface MarkProfile {
+  name: string;
+  keyFormat: string;
+  collection: string;
+  kinds: readonly string[];
+  blindKinds: readonly string[];
+  afterBlindKinds: readonly string[];
+  shownAiAnswer: Readonly<Record<string, boolean>>;
+  /** The answer fields complete and well formed for the kind. */
+  check: (kind: string, fields: Record<string, unknown> | null | undefined) => FieldCheck;
+  shape: (kind: string) => Kind;
+}
+
+export const PILOT_PROFILE: MarkProfile = {
+  name: 'pilot', keyFormat: KEY_FORMAT, collection: COLLECTION, kinds: KINDS, blindKinds: BLIND_KINDS, afterBlindKinds: AFTER_BLIND_KINDS, shownAiAnswer: SHOWN_AI_ANSWER,
+  check: (kind, f) => checkFields(kind as Kind, f), shape: (kind) => kind as Kind,
+};
+
 export interface KeyItem {
-  kind: Kind; target_table: string | null; target_id: string; sample_id: string; shown_ai_answer: boolean; second_checker: boolean; n: number;
+  kind: string; target_table: string | null; target_id: string; sample_id: string; shown_ai_answer: boolean; second_checker: boolean; n: number;
   swapped?: boolean; ai?: Record<string, unknown>;
   /** s4_change_blind: one side has no detail (present:false), so the present side settles which telling is A or B. */
   one_sided?: boolean;
@@ -61,28 +83,28 @@ export interface KeyItem {
 export interface Key { format: string; build_id: string; items: Record<string, KeyItem> }
 
 export interface Mark {
-  ref: string; kind: Kind; target_id: string; build_id: string; marker_role: MarkerRole; marker_uid: string; marker_name?: string;
+  ref: string; kind: string; target_id: string; build_id: string; marker_role: MarkerRole; marker_uid: string; marker_name?: string;
   presented_at: string; updated_at: string; complete: boolean; fields: Record<string, unknown>; note: string | null; artifact_id: string; artifact_version: number | null;
 }
 export interface Unlock { build_id: string; marker_role: MarkerRole; marker_uid: string; unlocked_at: string }
 
 export interface MarkRow {
-  run_id: null; marker_id: string; marker_role: MarkerRole; mark_kind: Kind; target_table: string | null; target_id: string; sample_id: string;
+  run_id: null; marker_id: string; marker_role: MarkerRole; mark_kind: string; target_table: string | null; target_id: string; sample_id: string;
   answer: string; fields: Record<string, unknown>; shown_ai_answer: boolean; note: string | null; presented_at: string; created_at: string;
 }
 
 const isIso = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 const iso = (v: string) => new Date(v).toISOString();
 
-export function parseKey(text: string): Key {
+export function parseKey(text: string, profile: MarkProfile = PILOT_PROFILE): Key {
   let k: Key;
   try { k = JSON.parse(text) as Key; } catch { throw new CliError('key.json is not valid JSON'); }
-  if (k.format !== KEY_FORMAT || typeof k.build_id !== 'string' || !k.items || typeof k.items !== 'object') throw new CliError(`key.json is not a ${KEY_FORMAT} file`);
+  if (k.format !== profile.keyFormat || typeof k.build_id !== 'string' || !k.items || typeof k.items !== 'object') throw new CliError(`key.json is not a ${profile.keyFormat} file`);
   return k;
 }
 
 /** Parses the export. Throws one CliError listing every bad line. Later answers of one marker for one ref replace earlier ones. */
-export function parseExport(text: string, key: Key): { marks: Mark[]; unlocks: Unlock[]; superseded: number; problems: string[] } {
+export function parseExport(text: string, key: Key, profile: MarkProfile = PILOT_PROFILE): { marks: Mark[]; unlocks: Unlock[]; superseded: number; problems: string[] } {
   const problems: string[] = [];
   const all: Mark[] = [];
   const unlocks: Unlock[] = [];
@@ -105,7 +127,7 @@ export function parseExport(text: string, key: Key): { marks: Mark[]; unlocks: U
       unlocks.push({ build_id: String(d.build_id), marker_role: d.marker_role as MarkerRole, marker_uid: String(d.marker_uid), unlocked_at: iso(d.unlocked_at as string) });
       return;
     }
-    if (typeof d.kind !== 'string' || !(KINDS as readonly string[]).includes(d.kind)) badFor.push('kind');
+    if (typeof d.kind !== 'string' || !profile.kinds.includes(d.kind)) badFor.push('kind');
     const item = typeof d.ref === 'string' ? key.items[d.ref] : undefined;
     if (!item) badFor.push(`ref (${String(d.ref)} is not in key.json)`);
     else {
@@ -120,7 +142,7 @@ export function parseExport(text: string, key: Key): { marks: Mark[]; unlocks: U
     if (badFor.length) { problems.push(`${where}: invalid ${badFor.join(', ')}`); return; }
     if (d.marker_role === 'second_checker' && !item!.second_checker) { problems.push(`${where}: a second checker marked ${String(d.ref)}, which was not given to the second checker`); return; }
     all.push({
-      ref: d.ref as string, kind: d.kind as Kind, target_id: String(d.target_id), build_id: String(d.build_id), marker_role: d.marker_role as MarkerRole, marker_uid: d.marker_uid as string, marker_name: typeof d.marker_name === 'string' ? d.marker_name : undefined,
+      ref: d.ref as string, kind: d.kind as string, target_id: String(d.target_id), build_id: String(d.build_id), marker_role: d.marker_role as MarkerRole, marker_uid: d.marker_uid as string, marker_name: typeof d.marker_name === 'string' ? d.marker_name : undefined,
       presented_at: iso(d.presented_at as string), updated_at: iso(d.updated_at as string), complete: d.complete as boolean, fields: d.fields as Record<string, unknown>,
       note: typeof d.note === 'string' && d.note.trim() !== '' ? d.note : null, artifact_id: o.id as string, artifact_version: typeof o.version === 'number' ? o.version : null,
     });
@@ -143,9 +165,9 @@ export function toStoredAnswer(code: BlindCode, swapped: boolean): string {
 }
 
 /** The answer of a complete, checked mark, and the fields to store (without the artifact bookkeeping). */
-export function answerAndFields(m: Pick<Mark, 'kind' | 'fields'>, item: KeyItem): { answer: string; fields: Record<string, unknown> } {
+export function answerAndFields(m: Pick<Mark, 'kind' | 'fields'>, item: KeyItem, profile: MarkProfile = PILOT_PROFILE): { answer: string; fields: Record<string, unknown> } {
   const f = m.fields;
-  switch (m.kind) {
+  switch (profile.shape(m.kind)) {
     case 's2_span': {
       const ai = item.ai as { speaker?: string; segment_type?: string } | undefined;
       if (f.correct_speaker != null && f.correct_speaker === ai?.speaker) throw new CliError(`${item.target_id}: correct_speaker equals the AI's speaker although the answer was "no"`);
@@ -195,8 +217,9 @@ export interface Plan {
  * Checks and maps the marks. Pure. `allowViolations` imports the marks of a marker that broke the blind order and tags their rows
  * (fields.blind_order_violation); otherwise those marks make planImport throw.
  */
-export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRole; allowViolations?: boolean } = {}): Plan {
-  const { marks, unlocks, superseded, problems } = parseExport(text, key);
+export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRole; allowViolations?: boolean; profile?: MarkProfile } = {}): Plan {
+  const profile = opts.profile ?? PILOT_PROFILE;
+  const { marks, unlocks, superseded, problems } = parseExport(text, key, profile);
   if (problems.length) throw new CliError(`cannot import:\n  ${problems.join('\n  ')}`);
   const codes = markerCodes(marks);
   const codeOf = (m: { marker_role: MarkerRole; marker_uid: string }) => codes.get(markerKey(m.marker_role, m.marker_uid))!;
@@ -205,10 +228,10 @@ export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRo
   const rows: MarkRow[] = [];
   const bad: string[] = [];
   for (const m of complete) {
-    const check = checkFields(m.kind, m.fields);
+    const check = profile.check(m.kind, m.fields);
     if (!check.ok) { bad.push(`${m.ref}: ${check.error}`); continue; }
     const shown = key.items[m.ref]?.shown_sides;
-    if (m.kind === 's4_change_blind' && shown !== undefined && !blindCodesFor(shown).includes(m.fields.code as BlindCode)) bad.push(`${m.ref}: the answer ${String(m.fields.code)} is not offered on a card that shows ${shown === 'ab' ? 'both tellings' : shown === '' ? 'neither telling' : `Telling ${shown.toUpperCase()} only`}`);
+    if (profile.shape(m.kind) === 's4_change_blind' && shown !== undefined && !blindCodesFor(shown).includes(m.fields.code as BlindCode)) bad.push(`${m.ref}: the answer ${String(m.fields.code)} is not offered on a card that shows ${shown === 'ab' ? 'both tellings' : shown === '' ? 'neither telling' : `Telling ${shown.toUpperCase()} only`}`);
   }
   if (bad.length) throw new CliError(`cannot import: marks marked complete whose answers do not pass the check:\n  ${bad.join('\n  ')}`);
 
@@ -218,13 +241,13 @@ export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRo
   for (const m of complete) (byMarker.get(markerKey(m.marker_role, m.marker_uid)) ?? byMarker.set(markerKey(m.marker_role, m.marker_uid), []).get(markerKey(m.marker_role, m.marker_uid))!).push(m);
   const violationRefs = new Map<string, Violation>();
   for (const [mk, ms] of byMarker) {
-    const after = ms.filter((m) => (AFTER_BLIND_KINDS as readonly Kind[]).includes(m.kind));
+    const after = ms.filter((m) => profile.afterBlindKinds.includes(m.kind));
     if (after.length === 0) continue;
     const role = ms[0].marker_role;
     const code = codeOf(ms[0]);
     const unlock = unlocks.filter((u) => markerKey(u.marker_role, u.marker_uid) === mk).sort((a, b) => (a.unlocked_at < b.unlocked_at ? -1 : 1))[0];
-    const blindItems = Object.entries(key.items).filter(([, it]) => (BLIND_KINDS as readonly Kind[]).includes(it.kind) && (role === 'owner' || it.second_checker)).map(([ref]) => ref);
-    const blindMarks = new Map(ms.filter((m) => (BLIND_KINDS as readonly Kind[]).includes(m.kind)).map((m) => [m.ref, m]));
+    const blindItems = Object.entries(key.items).filter(([, it]) => profile.blindKinds.includes(it.kind) && (role === 'owner' || it.second_checker)).map(([ref]) => ref);
+    const blindMarks = new Map(ms.filter((m) => profile.blindKinds.includes(m.kind)).map((m) => [m.ref, m]));
     let v: Violation | null = null;
     let refs: string[] = [];
     if (!unlock) { v = 'no_unlock_record'; refs = after.map((m) => m.ref); }
@@ -247,14 +270,14 @@ export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRo
     if (opts.markerRole !== undefined && m.marker_role !== opts.markerRole) continue;
     const item = key.items[m.ref];
     const code = codeOf(m);
-    const { answer, fields } = answerAndFields(m, item);
-    if (item.shown_ai_answer !== SHOWN_AI_ANSWER[m.kind]) throw new CliError(`key.json says shown_ai_answer ${String(item.shown_ai_answer)} for ${m.ref}, but ${m.kind} must be ${String(SHOWN_AI_ANSWER[m.kind])}`);
+    const { answer, fields } = answerAndFields(m, item, profile);
+    if (item.shown_ai_answer !== profile.shownAiAnswer[m.kind]) throw new CliError(`key.json says shown_ai_answer ${String(item.shown_ai_answer)} for ${m.ref}, but ${m.kind} must be ${String(profile.shownAiAnswer[m.kind])}`);
     const tag = violationRefs.get(`${markerKey(m.marker_role, m.marker_uid)}\u0000${m.ref}`);
     rows.push({
       run_id: null, marker_id: code, marker_role: m.marker_role, mark_kind: m.kind, target_table: item.target_table, target_id: item.target_id, sample_id: item.sample_id,
-      answer, shown_ai_answer: SHOWN_AI_ANSWER[m.kind], note: m.note, presented_at: m.presented_at, created_at: m.updated_at,
+      answer, shown_ai_answer: profile.shownAiAnswer[m.kind], note: m.note, presented_at: m.presented_at, created_at: m.updated_at,
       fields: {
-        ...fields, build_id: m.build_id, ref: m.ref, artifact_collection: COLLECTION, artifact_id: m.artifact_id.split(m.marker_uid).join(code), artifact_version: m.artifact_version,
+        ...fields, build_id: m.build_id, ref: m.ref, artifact_collection: profile.collection, artifact_id: m.artifact_id.split(m.marker_uid).join(code), artifact_version: m.artifact_version,
         ...(tag ? { blind_order_violation: tag } : {}),
       },
     });
@@ -281,9 +304,9 @@ const BOOKKEEPING = ['artifact_id', 'artifact_version'] as const;
 const comparable = (f: Record<string, unknown>) => Object.fromEntries(Object.entries(f).filter(([k]) => !(BOOKKEEPING as readonly string[]).includes(k)));
 
 /** Read-only: compares the rows with what rt_marks already holds for these kinds. */
-export async function findConflicts(db: Db, rows: readonly MarkRow[]): Promise<Conflicts> {
+export async function findConflicts(db: Db, rows: readonly MarkRow[], profile: MarkProfile = PILOT_PROFILE): Promise<Conflicts> {
   const have = await selectAllKeyset<{ id: number; marker_id: string; mark_kind: string; target_id: string; answer: string; fields: Record<string, unknown> }>(
-    db, 'rt_marks', 'id, marker_id, mark_kind, target_id, answer, fields', 'id', (q) => q.in('mark_kind', [...KINDS]),
+    db, 'rt_marks', 'id, marker_id, mark_kind, target_id, answer, fields', 'id', (q) => q.in('mark_kind', [...profile.kinds]),
   );
   const key = (k: string, m: string, t: string) => `${k}\u0000${m}\u0000${t}`;
   const by = new Map<string, typeof have>();
@@ -303,24 +326,28 @@ export async function findConflicts(db: Db, rows: readonly MarkRow[]): Promise<C
 
 export interface Deps { db?: Db; log?: (line: string) => void; env?: Env }
 
-export async function main(argv: string[], deps: Deps = {}): Promise<void> {
+/** What a round's command line says about itself (the pilot's is below; the audit's is in s8b/import-audit-marks.ts). */
+export interface ImportCli { profile: MarkProfile; script: string; summary: string; keyFile: string; buildHint: string; label: string }
+
+export async function runImport(argv: string[], deps: Deps, cli: ImportCli): Promise<void> {
+  const profile = cli.profile;
   const log = deps.log ?? ((l: string) => console.log(l));
   const file = argv[0] !== undefined && !argv[0].startsWith('--') ? argv[0] : undefined;
   const parsed = parseCli(file ? argv.slice(1) : argv, OPTIONS);
-  if (parsed.help) { log(helpText('s6/import-pilot-marks.ts <export.jsonl>', 'Import the section 8a pilot marks into rt_marks; dry run by default.', OPTIONS)); return; }
+  if (parsed.help) { log(helpText(`${cli.script} <export.jsonl>`, cli.summary, OPTIONS)); return; }
   if (!file) throw new CliError('give the path of the exported marks (JSONL) as the first argument');
   const write = parsed.values.write === true, checkDb = parsed.values['check-db'] === true;
   if (write && checkDb) throw new CliError('--check-db is for the dry run; --write always checks');
   const roleArg = str(parsed.values['marker-role']);
   if (roleArg !== undefined && roleArg !== 'owner' && roleArg !== 'second_checker') throw new CliError(`bad --marker-role "${roleArg}" (owner or second_checker)`);
-  const keyFile = str(parsed.values.key) ?? path.join(PILOT_MARKING_DIR, 'key.json');
+  const keyFile = str(parsed.values.key) ?? cli.keyFile;
   if (!existsSync(file)) throw new CliError(`missing ${file}`);
-  if (!existsSync(keyFile)) throw new CliError(`missing ${keyFile}: run s6/build-pilot-marking.ts first`);
-  const key = parseKey(readFileSync(keyFile, 'utf8'));
-  const plan = planImport(readFileSync(file, 'utf8'), key, { markerRole: roleArg as MarkerRole | undefined, allowViolations: parsed.values['allow-blind-order-violations'] === true });
+  if (!existsSync(keyFile)) throw new CliError(`missing ${keyFile}: run ${cli.buildHint} first`);
+  const key = parseKey(readFileSync(keyFile, 'utf8'), profile);
+  const plan = planImport(readFileSync(file, 'utf8'), key, { markerRole: roleArg as MarkerRole | undefined, allowViolations: parsed.values['allow-blind-order-violations'] === true, profile });
 
-  log(`pilot marks import (${write ? '--write' : 'dry run'}), build ${key.build_id}${roleArg ? `, marker role ${roleArg}` : ''}`);
-  for (const kind of KINDS) {
+  log(`${cli.label} marks import (${write ? '--write' : 'dry run'}), build ${key.build_id}${roleArg ? `, marker role ${roleArg}` : ''}`);
+  for (const kind of profile.kinds) {
     const rs = plan.rows.filter((r) => r.mark_kind === kind);
     const answers = new Map<string, number>();
     for (const r of rs) answers.set(r.answer, (answers.get(r.answer) ?? 0) + 1);
@@ -336,7 +363,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
     log('\nrt_* tables do not exist yet: no conflicts possible. Nothing was written.');
     return;
   }
-  const c = await findConflicts(db, plan.rows);
+  const c = await findConflicts(db, plan.rows, profile);
   log(`\n  already present with the same answer: ${c.identical.length} (skipped); to insert: ${c.toInsert.length}`);
   if (c.different.length) {
     const msg = `${c.different.length} row(s) already in rt_marks for the same (kind, marker, target) with a different answer, e.g. ${c.different.slice(0, 3).map((e) => `${e.kind} ${e.target_id} (have ${e.have}, would insert ${e.want})`).join('; ')}`;
@@ -348,6 +375,10 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   if (c.toInsert.length === 0) { log('nothing to insert'); return; }
   await rtInsert(db, 'rt_marks', c.toInsert as unknown as Record<string, unknown>[], { validateRefs: false });
   log(`inserted ${c.toInsert.length} rows into rt_marks; ${c.identical.length} already present, skipped.`);
+}
+
+export async function main(argv: string[], deps: Deps = {}): Promise<void> {
+  return runImport(argv, deps, { profile: PILOT_PROFILE, script: 's6/import-pilot-marks.ts', summary: 'Import the section 8a pilot marks into rt_marks; dry run by default.', keyFile: path.join(PILOT_MARKING_DIR, 'key.json'), buildHint: 's6/build-pilot-marking.ts', label: 'pilot' });
 }
 
 if (isDirectRun('s6/import-pilot-marks') || isDirectRun('s6\\import-pilot-marks')) runCli(main);

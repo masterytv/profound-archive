@@ -54,7 +54,7 @@ export interface Metric {
 const refByTarget = (key: Key): Map<string, string> => new Map(Object.entries(key.items).map(([ref, it]) => [`${it.kind}\u0000${it.target_id}`, ref]));
 
 /** latest marks of one marker role -> ref -> mark (owner: one marker id only). */
-function marksOf(rows: readonly LatestMark[], key: Key, role: 'owner' | 'second_checker'): Map<string, Map<string, LatestMark>> {
+export function marksOf(rows: readonly LatestMark[], key: Key, role: 'owner' | 'second_checker'): Map<string, Map<string, LatestMark>> {
   const byTarget = refByTarget(key);
   const markers = [...new Set(rows.filter((r) => r.marker_role === role).map((r) => r.marker_id))].sort();
   if (role === 'owner' && markers.length > 1) throw new CliError(`more than one owner marker id in rt_latest_marks (${markers.join(', ')}); score one owner`);
@@ -70,7 +70,7 @@ function marksOf(rows: readonly LatestMark[], key: Key, role: 'owner' | 'second_
 
 const field = (m: LatestMark, k: string): unknown => (m.fields ?? {})[k];
 
-function metric(label: string, items: number, marks: ReadonlyArray<LatestMark>, isRight: (m: LatestMark) => boolean, isCannotTell: (m: LatestMark) => boolean, t: { threshold?: number; lowerThreshold?: number } = {}): Metric {
+export function metric(label: string, items: number, marks: ReadonlyArray<LatestMark>, isRight: (m: LatestMark) => boolean, isCannotTell: (m: LatestMark) => boolean, t: { threshold?: number; lowerThreshold?: number } = {}): Metric {
   const marked = marks.length;
   const cannotTell = marks.filter(isCannotTell).length;
   const right = marks.filter(isRight).length;
@@ -236,8 +236,8 @@ export function scorePilot(rows: readonly LatestMark[], key: Key): Score {
 
 // ---- printing ---------------------------------------------------------------------------------------------------------------
 
-const pct = (x: number | null) => (x === null ? 'n/a' : `${(100 * x).toFixed(1)}%`);
-const prop = (p: Proportion) => (p.n === 0 ? 'n/a (n=0)' : `${p.k}/${p.n} = ${pct(p.p)} (Wilson 95%: ${pct(p.lo)} to ${pct(p.hi)})`);
+export const pct = (x: number | null) => (x === null ? 'n/a' : `${(100 * x).toFixed(1)}%`);
+export const prop = (p: Proportion) => (p.n === 0 ? 'n/a (n=0)' : `${p.k}/${p.n} = ${pct(p.p)} (Wilson 95%: ${pct(p.lo)} to ${pct(p.hi)})`);
 
 export function metricLine(m: Metric): string[] {
   const th = `threshold ${pct(m.threshold ?? null)}${m.lowerThreshold !== undefined ? ` and Wilson lower bound ${pct(m.lowerThreshold)}` : ''}`;
