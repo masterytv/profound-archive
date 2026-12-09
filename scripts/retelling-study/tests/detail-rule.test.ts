@@ -251,6 +251,8 @@ describe('re-parse run (zero API spend)', () => {
     // a NEW plan with no prompt option is on v2 and records name, version and hash
     const fresh = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s3-pilot-v2test' });
     expect(fresh.params.prompt).toEqual({ name: 'extract', version: 'v2', sha256: v2.sha256 });
+    expect(fresh.params.output_model).toEqual({ id: 's3-length-v2', thinking: 2500, perUnit: 70, wordsPerUnit: 8 });      // the denser v2 output model is recorded with it
+    expect(srcRun.params.output_model).toEqual({ id: 's3-length-v1', thinking: 2500, perUnit: 70, wordsPerUnit: 20 });   // the v1 source keeps its own
     expect((fresh.def as { prompt: { sha256: string } }).prompt.sha256).toBe(v2.sha256);
     // rebuilding the v1 run from its stored row (resume / collect) loads v1, not the current default
     expect((await s3FromRun(ctx, srcRun)).prompt.sha256).toBe(v1.sha256);

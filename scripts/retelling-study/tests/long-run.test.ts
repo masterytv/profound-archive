@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { OUTPUT_ASSUMPTION, outputModelOfRun, S3_LEGACY_OUTPUT_MODEL, S3_PROMPT_VERSION, STAGE_SETTINGS } from '../lib/config';
+import { OUTPUT_ASSUMPTION, outputModelOfRun, S3_LEGACY_OUTPUT_MODEL, S3_PROMPT_VERSION, S3_V2_OUTPUT_MODEL, STAGE_SETTINGS } from '../lib/config';
 import type { EngineCtx } from '../lib/engine';
 import { buildStudyCohort } from '../lib/cohort';
 import { sha256Hex, wordCount } from '../lib/hash';
@@ -119,7 +119,7 @@ describe('S1: long-run S3 reuses only the tellings the full S3 run actually extr
     expect(plan.reuse).toEqual({ s2_run_id: 'rt-s2-full-20261207', s3_run_id: 'rt-s3-full-20261207', videos: ['a1', 'a2'], s2_videos: ['a1', 'a2', 'a3', 'a4'] });
     expect(p.def.keys).toEqual(['a3', 'a4', 'a5']);                          // a3, a4 are extracted by the long run too
     // S3 records the output model its requests were sized with (owner decision 2026-12-08)
-    expect(p.params.output_model).toEqual({ id: 's3-length-v1', ...OUTPUT_ASSUMPTION.S3 });
+    expect(p.params.output_model).toEqual({ id: 's3-length-v2', ...S3_V2_OUTPUT_MODEL });         // a new plan is on extract-v2, so on its output model
     expect(p.params.span_rule).toBe('tiled-v1');
     // building the requests of a3 / a4 must find their S2 segments in the FULL S2 run, a5's in the long S2 run
     const built: string[] = [];

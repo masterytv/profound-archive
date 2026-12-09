@@ -235,6 +235,27 @@ export function s2OutputModelOfRun(params: Record<string, any> | null | undefine
 export const S3_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 2500, perUnit: 70, wordsPerUnit: 20 });
 export const S3_OUTPUT_MODEL_ID = 's3-length-v1';
 
+/**
+ * S3 output model for runs planned with extract-v2 (owner decision 2026-12-09, reviewer item 7). The v2 unit rule splits features off
+ * the event, so a telling yields about 2.5 times as many details as under v1 (one per about 8 words of the NDE and BACKSTORY text, instead
+ * of one per 20). thinking and perUnit are v1's; the S3 pilot actuals under v2 should replace these assumed numbers. Recorded in
+ * `params.output_model` like the v1 model (id `s3-length-v2`); a run that recorded v1's model is unchanged. Never change these numbers.
+ */
+export const S3_V2_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 2500, perUnit: 70, wordsPerUnit: 8 });
+export const S3_V2_OUTPUT_MODEL_ID = 's3-length-v2';
+
+/** The output model a NEW S3 plan is estimated with, by its prompt version: extract-v1 keeps OUTPUT_ASSUMPTION.S3 (id s3-length-v1), later versions use S3_V2_OUTPUT_MODEL. */
+export function s3OutputModelFor(promptVersion: string): { id: string; model: OutputModel } {
+  return promptVersion === 'v1'
+    ? { id: S3_OUTPUT_MODEL_ID, model: { ...OUTPUT_ASSUMPTION.S3 } }
+    : { id: S3_V2_OUTPUT_MODEL_ID, model: { ...S3_V2_OUTPUT_MODEL } };
+}
+
+/** Modelled output tokens (reasoning included, before the max_tokens clamp) of one S3 request, from the characters of its NDE and BACKSTORY spans (about 6 characters per word). */
+export function s3ExpectedOutputTokens(comparedChars: number, model: OutputModel): number {
+  return Math.ceil(model.thinking + Math.ceil(comparedChars / 6 / model.wordsPerUnit) * model.perUnit);
+}
+
 /** S4 (primary and recall check) records its output model the same way from 2026-12-08 on; none recorded = these numbers. Never change them. */
 export const S4_LEGACY_OUTPUT_MODEL: Readonly<OutputModel> = Object.freeze({ thinking: 3000, perUnit: 110, wordsPerUnit: 1 });
 export const S4_OUTPUT_MODEL_ID = 's4-rows-v1';

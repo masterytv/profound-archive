@@ -1,7 +1,7 @@
 /**
  * S3 stage definition: plan (the usable tellings of S2), request building, response storage, SET_PIECE by code.
  */
-import { RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, DETAIL_RULE_DEFAULT, detailSegmentRuleOfRun, OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, S3_PROMPT_VERSION, STAGE_SETTINGS, type DetailSegmentRule, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
+import { RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, DETAIL_RULE_DEFAULT, detailSegmentRuleOfRun, OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, s3ExpectedOutputTokens, s3OutputModelFor, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, S3_PROMPT_VERSION, STAGE_SETTINGS, type DetailSegmentRule, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
 import { assertReuseCompatible, groupByRun, ownVideos, s2Reuse, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, readPilotShaRecord, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, fetchRawRefs, fetchRun, storeInputsOf, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -263,10 +263,9 @@ export function makeS3Stage(i: S3StageInput): S3StageDef {
           const segs = spansOfTelling(segsByVideo.get(key) ?? [], i.spanRule, text);
           if (segs.length === 0) throw new Error(`no valid S2 segments for ${key} in run ${i.plan.s2_run_id}`);
           const comparedChars = segs.filter((s) => s.segment_type === 'NDE' || s.segment_type === 'BACKSTORY').reduce((n, s) => n + (s.endExcl - s.start), 0);
-          const units = Math.ceil(comparedChars / 6 / a.wordsPerUnit);
           yield makeRequest({
             def, key, person_code: personOf.get(key)!, user: segmentListing(segs) + text, words: wordCount(text),
-            expectedOutputTokens: Math.ceil(a.thinking + units * a.perUnit), overrides,
+            expectedOutputTokens: s3ExpectedOutputTokens(comparedChars, a), overrides,
           });
         }
       }
@@ -400,12 +399,13 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   }
   const plan: S3Plan = { s2_run_id: s2.id, people: ex.people, ...(reuse ? { reuse } : {}) };
   const rows = await readSnapshot(ctx.db, snapshotRunId);
-  const outputModel = { ...OUTPUT_ASSUMPTION.S3 };
+  const om = s3OutputModelFor(prompt.version);               // extract-v1: the v1 model; extract-v2: the denser v2 model
+  const outputModel = om.model;
   const def = makeS3Stage({ db: ctx.db, runId, model, effort, maxTokens, prompt, snapshotRunId, snapshotRows: rows, plan, outputModel, spanRule, detailRule });
   const params = stageParams({
     stage: 'S3', mode: o.mode, prompt, maxTokens, effort, snapshotRunId, s1RunId: String(s2.params.s1_run_id), plan,
     extra: {
-      output_model: recordedOutputModel(outputModel, S3_OUTPUT_MODEL_ID),
+      output_model: recordedOutputModel(outputModel, om.id),
       span_rule: spanRule,
       detail_segment_rule: detailRule,
       upstream_run_id: s2.id, upstream_plan_sha256: s2.params.plan_sha256,

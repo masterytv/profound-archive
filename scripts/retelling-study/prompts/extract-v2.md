@@ -18,7 +18,7 @@ For each detail give:
   - SPECIFIC_Q: It came after a specific or leading question ("was there a tunnel?")
   - INTERVIEWER: The interviewer said it (a recap, a suggestion, or an assumption in a question). Never counted as the experiencer's detail.
   - UNCLEAR: Who said it is uncertain. Reported and excluded from the main analysis
-  Judge the origin from the words just before the quote. "Asked" always means asked about this detail: a specific or leading question that names or points at the detail ("was there a tunnel?") makes that detail SPECIFIC_Q. An open or broad question ("tell us what happened", "what do you remember?") is not a question about the detail, so what the experiencer says in answer to it is VOLUNTEERED. When one answer holds the detail the question asked about and other details it did not ask about, only the first is SPECIFIC_Q. A detail in a segment spoken by the experiencer is VOLUNTEERED, SPECIFIC_Q or UNCLEAR. A detail in a segment spoken by the interviewer or someone else is INTERVIEWER.
+  Judge the origin from the words just before the quote. "Asked" always means asked about this detail: a specific or leading question that names or points at the detail ("was there a tunnel?") makes that detail SPECIFIC_Q. An open or broad question ("tell us what happened", "what do you remember?") is not a question about the detail, so what the experiencer says in answer to it is VOLUNTEERED. When one answer holds the detail the question asked about and other details it did not ask about, only the detail the question asked about is SPECIFIC_Q; the other details in that answer are VOLUNTEERED. A detail in a segment spoken by the experiencer is VOLUNTEERED, SPECIFIC_Q or UNCLEAR. A detail in a segment spoken by the interviewer or someone else is INTERVIEWER.
 - detail_text: one plain line of at most 15 words describing this one detail in neutral wording. It says only this detail and can be read without the quote: a detail that is a feature of something (a description, time, reason, place, extent, feeling) names what it is about, and does not repeat the rest of the sentence.
 - quote: copied exactly, character for character, as one contiguous span of the transcript inside that segment: at least 5 words and preferably 8 to 40 words. No ellipses, no joining of separate passages, no paraphrase, no corrections of caption errors, no added punctuation or brackets.
 
@@ -27,32 +27,38 @@ Make one detail for one piece of information. The unit rule:
 One event is one detail. Who did it, the action, who or what it was done to, and what was said all belong to the same event, so they stay together in one detail.
 
 Each of the following is a separate detail, with its own quote (the quotes may overlap, and the quote of a feature must contain the words of that feature):
-- a description: size, colour, brightness, sound, or how something felt or looked;
+- a description of a thing: size, colour, brightness, sound, or how something felt or looked;
 - a time: "yesterday", "last spring", "at night";
 - a reason: "because...", "so that...";
-- a place added on top of the event: where it happened, when the place is said in addition to the event itself;
+- a place added on top of the event: a place that only says where it happened is a separate detail; a place that is the destination or the object of the action ("was taken to the hospital") belongs to the event;
 - how far, how long or how much (the extent);
 - a feeling or thought about it;
 - a second event or an outcome: "and then...", "starting with...", "and could not...";
 - each item of a list;
 - a comparison ("it was like..."), taken as a description of the thing compared.
 
-Words of emphasis ("very", "really", "big", "soon") are not details on their own and are not split off from the detail they sit in.
+A word that says what a thing was like (its size, colour, brightness or sound: "a huge light", "a big white room") is a description and is a separate detail. A word that only adds weight or vagueness and says nothing you could check about the thing ("very", "really", "so", "big" in "big issues", "soon" in "go back soon") is emphasis: it is not a detail and is not split off. A vague time word that gives no point in time ("soon", "then", "now") is emphasis, not a time.
 
 Quick test: take the extra part away. If a complete event is still left, the extra part is a separate detail. If nothing complete is left, it belongs to the event.
 
-Made-up examples (they show the rule only; they are not from any transcript):
-- "The conductor told my aunt to leave the carriage." is one detail: who, the action, to whom, and what was said.
-- "I boarded a ferry that was painted orange." is two details: boarded a ferry; the ferry was orange.
-- "My neighbour repaired the fence last autumn." is two: repaired the fence; last autumn.
-- "The guard stopped us because the bridge was closed." is two: the guard stopped us; because the bridge was closed.
-- "The mayor greeted my sister outside the library." is two: the mayor greeted my sister; outside the library.
-- "We walked for about ten miles." is two: we walked; about ten miles.
-- "The choir sang and I felt proud." is two: the choir sang; I felt proud.
-- "Prices rose, starting with bread." is two: prices rose; bread rose first.
-- "She packed bread, cheese and apples." is three, one per item.
-- "The engine hummed like a sleeping cat." is two: the engine hummed; the hum was like a sleeping cat.
-- "The coach really did call us." is one: "really" is emphasis, not a detail.
+When you split a sentence into details, do not also list the whole sentence as a detail.
+
+Each split part gets its own detail_text, a self-standing line that names what the part is about. Made-up examples (they show the rule only; they are not from any transcript):
+- "The conductor told my aunt to alight at the next stop." is one detail: the conductor told my aunt to alight at the next stop.
+- "The nurse drove my uncle to the clinic." is one detail: the clinic is where he was taken, so it belongs to the event.
+- "I boarded a ferry that was painted orange." is two details: I boarded a ferry; the ferry was orange.
+- "My neighbour repaired the fence last autumn." is two: the neighbour repaired the fence; the fence repair was last autumn.
+- "The guard shut the gate because the bridge was closed." is two: the guard shut the gate; the shutting of the gate was because the bridge was closed.
+- "The mayor greeted my sister outside the library." is two: the mayor greeted my sister; the greeting was outside the library.
+- "We hiked for about ten miles." is two: we hiked; the hike was about ten miles.
+- "The choir sang and I felt proud." is two: the choir sang; I felt proud of the singing.
+- "Prices rose, starting with bread." is two: prices rose; bread prices rose first.
+- "She packed bread, cheese and apples." is three, one per item: she packed bread; she packed cheese; she packed apples.
+- "The engine hummed like a sleeping cat." is two: the engine hummed; the engine's hum was like a sleeping cat.
+- "We crossed a huge grey bridge." is three: we crossed a bridge; the bridge was huge; the bridge was grey.
+- "The club had big plans for the festival." is one: "big" only adds weight; it is emphasis, not a detail.
+- "The plumber promised to come soon." is one: "soon" gives no point in time, so it is emphasis, not a time.
+- "The referee really did blow the whistle." is one: "really" is emphasis, not a detail.
 
 Do not list the same piece of information twice unless it is truly said twice. Do not lean toward listing more or fewer details than this rule gives.
 

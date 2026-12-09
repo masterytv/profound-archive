@@ -436,8 +436,20 @@ Every later step (`--submit`, `--resume`, `--collect`, repair, and the `--repars
 version through `promptOfRun` and refuses if the file's hash differs from the recorded one, so v1 runs stay reproducible with v1 and a
 re-parse of a v1 run copies its prompt record and uses v1. **Long run:** reuse needs the identical prompt hash, so a long-run S3 plan
 (now on v2) is refused against a full S3 run made on v1; the full S3 run has to be made on v2 first. Switching S3 to v2 changes the number of
-details per telling (more, smaller details), which the S3 length model (`OUTPUT_ASSUMPTION.S3`, one detail per 20 words) was not fitted to;
-`--estimate` is a planning figure and the pilot's actual tokens should replace it.
+details per telling (about 2.5 times as many, smaller details), so a plan on extract-v2 is estimated with its own output model,
+`S3_V2_OUTPUT_MODEL` in `lib/config.ts` (id `s3-length-v2`: 2,500 thinking tokens + 70 per detail, one detail per 8 words of NDE and BACKSTORY
+text, against v1's one per 20), chosen by `s3OutputModelFor(prompt.version)` and recorded in `params.output_model` like v1's (`s3-length-v1`,
+unchanged for v1 runs). Under v2 a telling of about 7,000 compared words is expected to need more than the 64,000-token cap, so `--estimate`'s
+over-cap warning can fire for long tellings (under v1 it needed about 17,600 words). Both are assumed numbers: replace them with the pilot's
+actual tokens after the first v2 run.
+
+Review changes to the v2 text before any run used it (so the file was edited, not versioned): the worked examples give each split part as
+a self-standing line; a description is "of a thing" (size, colour, brightness, sound), a bare weight word ("very", "really", "big" in "big issues",
+"soon") is emphasis, and a vague time word ("soon", "then", "now") is not a time; a place that only says where it happened is separate, a
+destination or object of the action stays in the event; a split sentence is not also listed whole; in a mixed answer only the detail the question
+asked about is SPECIFIC_Q. The page's "How to decide" box (`s6/pilot-marking.html`, `ONE_FACT_RULES`) lists the same nine categories and the same
+emphasis rule; `tests/extract-v2.test.ts` compares the two. The made-up examples of both are checked against every S3 detail line and quote of
+`out/pilot-marking/items.json` when that private file exists (skipped with a message otherwise).
 
 ### Model settings
 
