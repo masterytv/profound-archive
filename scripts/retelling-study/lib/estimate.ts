@@ -171,13 +171,13 @@ export function assertRetryBudget(b: { capUsd: number; spentUsd: number; queuedW
   }
 }
 
-export interface RetryNeed { key: string; maxAttempt: number }
+export interface RetryNeed { key: string; maxAttempt: number; /** a low-priority first failure gets room only after every other one (S4 align-v2 incomplete answers) */ low?: boolean }
 
 /**
  * Who may be retried. `needs` are the requests that want a retry, in the stage's key order, each with the attempts made so far;
  * `retriedRequests` is how many requests of the run have already been retried at least once (the allowance counts requests).
  * A request already on its retries keeps going (it is inside the allowance already); a request that failed its first billed attempt
- * gets a retry only while the allowance has room, in the order of the recorded `seed` (seedRank of the key); the rest are `exhausted` and are not retried (they fail with
+ * gets a retry only while the allowance has room, low-priority ones last, each group in the order of the recorded `seed` (seedRank of the key); the rest are `exhausted` and are not retried (they fail with
  * RETRY_ALLOWANCE_EXHAUSTED). Pure and stable: before a retry batch is sent the first `allowance - retried` candidates are
  * allowed; once it is sent they have attempts > 1, the allowance is full and every remaining candidate stays exhausted.
  */
@@ -187,7 +187,7 @@ export function allocateRetries(needs: ReadonlyArray<RetryNeed>, retriedRequests
   let room = Math.max(0, allowance - retriedRequests);
   for (const n of needs) if (n.maxAttempt > 1) allowed.push(n.key);
   // first failures: in the order of a recorded seed (not key order, which would favour the same videos every time)
-  const first = needs.filter((n) => n.maxAttempt <= 1).map((n) => ({ key: n.key, r: seedRank(seed, n.key) })).sort((a, b) => compareStr(a.r, b.r) || compareStr(a.key, b.key));
+  const first = needs.filter((n) => n.maxAttempt <= 1).map((n) => ({ key: n.key, low: n.low === true ? 1 : 0, r: seedRank(seed, n.key) })).sort((a, b) => a.low - b.low || compareStr(a.r, b.r) || compareStr(a.key, b.key));
   for (const f of first) { if (room > 0) { allowed.push(f.key); room--; } else exhausted.push(f.key); }
   return { allowed, exhausted };
 }

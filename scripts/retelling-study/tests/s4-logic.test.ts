@@ -6,7 +6,9 @@ import {
   SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, labelDetails, parseAlignment, shapeError, storedCode, storedError, storedSubtype, verifyQuoteInSpans, type AlignDetail,
 } from '../s4/logic';
 import { alignUserMessage, incompleteAnswers } from '../s4/stage';
-import { OTHER_SPEAKER_LINE, experiencerText } from '../s4/logic';
+import { OTHER_SPEAKER_LINE, experiencerText, mergeSpans } from '../s4/logic';
+import { allocateRetries } from '../lib/estimate';
+import { sameEventFlow, sameEventFlowLines, type FlowRow } from '../s4/flow';
 import { checkRow } from './rt-checks';
 
 const TA = 'I was driving home on the highway in the rain when the truck hit me and I saw a bright light above the road.';
@@ -326,5 +328,44 @@ describe('align-v2: incompleteAnswers', () => {
     expect([...incompleteAnswers(bad).values()]).toEqual([{ key: 'x_y', attempt: 1 }]);
     expect(incompleteAnswers(bad.map((x) => (x.error === 'same_event_yes' ? { ...x, error: 'same_event_no' } : x))).size).toBe(0);
     expect([...incompleteAnswers([...bad, r(2, 'same_event_yes', null, null), r(2, null, 1, 2)]).keys()]).toEqual(['x_y|1']);  // per attempt
+  });
+});
+
+describe('align-v2 review fixes (2026-12-09)', () => {
+  const T = 'Host: so what happened then?I grew up on a farm with my parents. Then the car hit the tree and I left my body. Host: amazing.';
+  const nt = prepareTranscript(T);
+  const at = (q: string) => { const v = verifyQuoteInSpans(q, nt, [{ start: 0, endExcl: nt.normalized.length }]); return { start: v.offset!, endExcl: v.offset! + v.normalizedQuote.length }; };
+  // tiled: the BACKSTORY span ends where the NDE span starts
+  const back = at('I grew up on a farm with my parents'), nde = at('Then the car hit the tree and I left my body');
+  const tiled = [{ start: back.start, endExcl: nde.start }, nde];
+  it('a quote across the join of two touching experiencer spans verifies against the merged spans (as shown), not against each alone', () => {
+    const q = 'with my parents. Then the car hit the tree';
+    expect(verifyQuoteInSpans(q, nt, tiled).verified).toBe(false);
+    expect(verifyQuoteInSpans(q, nt, mergeSpans(tiled)).verified).toBe(true);
+    expect(mergeSpans(tiled)).toEqual([{ start: back.start, endExcl: nde.endExcl }]);
+    expect(experiencerText(T, tiled)).toContain('parents. Then the car');
+  });
+  it('a chunk shared with another speaker ("then?I") shows only the span\'s own tokens', () => {
+    const shown = experiencerText(T, tiled);
+    expect(shown).toBe(`${OTHER_SPEAKER_LINE}\n\ni grew up on a farm with my parents. Then the car hit the tree and I left my body.\n\n${OTHER_SPEAKER_LINE}`);
+    expect(shown).not.toMatch(/then\?/);
+  });
+  it('incomplete answers get the retry allowance only after every other first failure', () => {
+    const needs = [{ key: 'inc1', maxAttempt: 1, low: true }, { key: 'unv1', maxAttempt: 1 }, { key: 'inc2', maxAttempt: 1, low: true }, { key: 'unv2', maxAttempt: 1 }];
+    expect(allocateRetries(needs, 0, 2, 'seed').allowed.sort()).toEqual(['unv1', 'unv2']);
+    expect(allocateRetries(needs, 0, 3, 'seed').exhausted).toHaveLength(1);
+    expect(['inc1', 'inc2']).toContain(allocateRetries(needs, 0, 3, 'seed').exhausted[0]);
+  });
+  it('the flow counts aligned pairs kept incomplete, and pairs whose yes was lost on a retry', () => {
+    const r = (pair_id: string, attempt: number, error: string | null, valid: boolean, a: number | null = null, b: number | null = null): FlowRow => ({ pair_id, person_code: 'P1', attempt, valid, error, detail_id_a: a, detail_id_b: b });
+    const rows = [
+      r('P1:a:b', 1, 'same_event_yes', false), r('P1:a:b', 1, null, true, 1, 2), r('P1:a:b', 1, 'detail_not_aligned', false, 3), r('P1:a:b', 1, 'detail_not_aligned', false, null, 4),
+      r('P1:a:b', 1, 'retry_allowance_exhausted_incomplete', false),
+      r('P1:b:c', 1, 'same_event_yes', false), r('P1:b:c', 1, 'detail_not_aligned', false, 5), r('P1:b:c', 2, 'same_event_no', false),
+    ];
+    const f = sameEventFlow([{ pair_id: 'P1:a:b', person_code: 'P1' }, { pair_id: 'P1:b:c', person_code: 'P1' }], rows);
+    expect(f.pairs).toMatchObject({ yes: 1, no: 1, aligned: 1, not_retried_allowance: 0 });
+    expect(f.partial).toEqual({ incompleteKept: 1, missingDetails: 2, listedDetails: 4, yesLostOnRetry: 1 });
+    expect(sameEventFlowLines(f).join('\n')).toMatch(/aligned but incomplete .*: 1 pairs, 2 of their 4 details left out; verdict yes on an earlier attempt but not on the final one: 1 pairs/);
   });
 });

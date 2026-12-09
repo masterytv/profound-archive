@@ -27,19 +27,17 @@
 import { seedRank } from '../lib/hash';
 import { validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import { verifyQuote, verifyQuoteInRange, type NormalizedTranscript, type QuoteVerification } from '../lib/quotes';
-import { buildView, spanText } from '../s6/text-view';
+import { buildView, tokenIndexAt } from '../s6/text-view';
 
 /** Stands where anyone but the experiencer spoke, in the transcripts align-v2 shows (prompts/align-v2.md). */
 export const OTHER_SPEAKER_LINE = '[another speaker]';
 
 /**
- * align-v2: the transcript as the model sees it, the experiencer's own words only. Each experiencer span (normalised offsets, as
- * experiencerSpans gives them) becomes its original words; spans that touch are joined, and a line OTHER_SPEAKER_LINE stands for every gap
- * (before the first span, between spans, after the last) where other words were left out. Every quote the model can copy from this text
- * lies inside one span, so it verifies with verifyQuoteInSpans exactly as before; a quote across a gap does not.
+ * align-v2: the experiencer spans as the model sees them, merged where they touch (under tiled-v1 a span ends where the next begins, e.g.
+ * BACKSTORY then NDE). Quotes of an align-v2 answer are verified against THESE spans: a quote the model copies across such a join is still
+ * the experiencer's own words, shown as one paragraph (review 2026-12-09). Every merged span lies inside the experiencer's segments.
  */
-export function experiencerText(text: string, spans: ReadonlyArray<Span>): string {
-  const v = buildView(text);
+export function mergeSpans(spans: ReadonlyArray<Span>): Span[] {
   const sorted = [...spans].filter((x) => x.endExcl > x.start).sort((x, y) => x.start - y.start);
   const merged: Span[] = [];
   for (const x of sorted) {
@@ -47,15 +45,37 @@ export function experiencerText(text: string, spans: ReadonlyArray<Span>): strin
     if (last && x.start <= last.endExcl + 1) last.endExcl = Math.max(last.endExcl, x.endExcl);
     else merged.push({ ...x });
   }
+  return merged;
+}
+
+/**
+ * align-v2: the transcript as the model sees it, the experiencer's own words only. Each merged span (mergeSpans; normalised offsets) becomes
+ * its original words, and a line OTHER_SPEAKER_LINE stands for every gap (before the first span, between spans, after the last) where
+ * other words were left out. A whitespace chunk that also holds tokens outside the span (e.g. "then?I" at a change of speaker) is shown
+ * as the span's own normalised tokens only, so no other speaker's word is shown. Every quote the model can copy from this text lies inside
+ * one merged span, so it verifies with verifyQuoteInSpans against mergeSpans(spans); a quote across a gap does not.
+ */
+export function experiencerText(text: string, spans: ReadonlyArray<Span>): string {
+  const v = buildView(text);
+  const merged = mergeSpans(spans);
   if (merged.length === 0) throw new Error('experiencerText: no experiencer span');
   const parts: string[] = [];
   let tokAt = 0;
   for (const x of merged) {
-    const t = spanText(v, x.start, x.endExcl, { maxWords: Number.POSITIVE_INFINITY, contextWords: 0 });
-    if (t.tokCount === 0) continue;
-    if (t.tokFrom > tokAt) parts.push(OTHER_SPEAKER_LINE);
-    parts.push(t.head);
-    tokAt = t.tokFrom + t.tokCount;
+    const from = tokenIndexAt(v, x.start), to = Math.max(from, tokenIndexAt(v, x.endExcl));
+    if (to <= from) continue;
+    if (from > tokAt) parts.push(OTHER_SPEAKER_LINE);
+    const words: string[] = [];
+    for (let t = from; t < to;) {
+      const c = v.tokChunk[t];
+      let e = t;
+      while (e < to && v.tokChunk[e] === c) e++;
+      const whole = (t === 0 || v.tokChunk[t - 1] !== c) && (e >= v.tokChunk.length || v.tokChunk[e] !== c);
+      words.push(whole ? v.chunks[c] : v.tokens.slice(t, e).join(' '));
+      t = e;
+    }
+    parts.push(words.join(' '));
+    tokAt = to;
   }
   if (parts.length === 0) throw new Error('experiencerText: the experiencer spans hold no words');
   if (tokAt < v.tokens.length) parts.push(OTHER_SPEAKER_LINE);

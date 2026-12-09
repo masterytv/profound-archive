@@ -13,6 +13,7 @@
  *     'confirmed' counts (PROTOCOL 8b).
  *  A person is anyone with at least one aligned pair.
  */
+import { INCOMPLETE_MARKER_SUFFIX } from '../lib/config';
 import { extractStatedDate, type StatedDate } from '../lib/dates';
 import { tokensOf } from '../lib/text';
 import { judgementOf, sameEventFlow, type FlowRow, type SameEventFlow } from '../s4/flow';
@@ -187,7 +188,8 @@ export function assemble(raw: RawS7Data): Assembled {
   for (const pl of raw.plan.pairs) {
     if (!aligned.has(pl.pair_id)) continue;
     // the pair's final attempt (the highest over all its rows, as s4/flow.ts pairStates reads it), without the judgement rows
-    const mine = finalAttempt(rowsByPair.get(pl.pair_id) ?? []).filter((r) => judgementOf(r.error) === null);
+    // (and without the marker of an incomplete align-v2 answer that was not retried: a marker, not an alignment row)
+    const mine = finalAttempt(rowsByPair.get(pl.pair_id) ?? []).filter((r) => judgementOf(r.error) === null && !(r.error ?? '').endsWith(INCOMPLETE_MARKER_SUFFIX));
     const aligned_: AlignedRow[] = [];
     for (const r of mine) {
       const da = r.detail_id_a === null ? null : detailById.get(r.detail_id_a) ?? null;

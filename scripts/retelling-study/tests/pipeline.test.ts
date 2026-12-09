@@ -265,7 +265,9 @@ describe('S2 -> S3 -> S4', () => {
     const stripRule = (id: string) => { const r = f.tables.rt_runs.find((x) => x.id === id)!; const { span_rule: _drop, ...rest } = r.params as Record<string, unknown>; r.params = rest; return r; };
     const oldS3 = f.tables.rt_runs.find((x) => x.id === p3.def.runId)!.params;
     stripRule(p3.def.runId);
-    const legacy4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId });
+    // align-v2 shows the gaps between spans as another speaker: refused on the legacy rule, which leaves the experiencer's invalid segments out
+    await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId })).rejects.toThrow(/align-v2 needs the tiled-v1 span rule/);
+    const legacy4 = await planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId, promptVersion: 'v1' });
     expect(legacy4.params.span_rule).toBe('valid-quotes-v1');
     await expect(planS4(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s4-x', s3RunId: p3.def.runId, spanRule: 'tiled-v1' })).rejects.toThrow(/differs from upstream S3 run .* \(valid-quotes-v1\)/);
     f.tables.rt_runs.find((x) => x.id === p3.def.runId)!.params = oldS3;

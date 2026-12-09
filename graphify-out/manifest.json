@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796849815.2017488,
-    "seen": 1796849820.897576,
-    "ast_hash": "4df91c9c98ea52c18bca3f4691fc3229",
+    "mtime": 1796850215.8574924,
+    "seen": 1796850270.260337,
+    "ast_hash": "2dc849e05e434da23787a757432cbc9f",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7152,15 +7152,15 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/engine.ts": {
-    "mtime": 1796760739.555519,
-    "seen": 1796760809.7339375,
-    "ast_hash": "322d4621c59c4366b9d08426aad067d2",
+    "mtime": 1796850119.342451,
+    "seen": 1796850270.2438679,
+    "ast_hash": "a8dd425602c07011202c9faacc7728b4",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/estimate.ts": {
-    "mtime": 1796736950.397628,
-    "seen": 1796737238.7309263,
-    "ast_hash": "85080900b3073f57cdc85247f53a02bc",
+    "mtime": 1796850119.342768,
+    "seen": 1796850270.243888,
+    "ast_hash": "8e44e4c8a7c2dcfacecbe780bf22d82c",
     "semantic_hash": ""
   },
   "scripts/retelling-study/lib/model.ts": {
@@ -7254,15 +7254,15 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/logic.ts": {
-    "mtime": 1796849588.6562347,
-    "seen": 1796849820.8813472,
-    "ast_hash": "400439d3d16759e486aec33ebc991519",
+    "mtime": 1796850090.4148052,
+    "seen": 1796850270.2446878,
+    "ast_hash": "acc21bbd04154c774d206e5a9050f983",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/stage.ts": {
-    "mtime": 1796849677.3784158,
-    "seen": 1796849820.8813674,
-    "ast_hash": "3ce664f13806e1e597167b6b60c95e55",
+    "mtime": 1796850102.1866326,
+    "seen": 1796850270.2447064,
+    "ast_hash": "22f9bedaa330ca836e0bce93e0af5242",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/engine.test.ts": {
@@ -7284,9 +7284,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/pipeline.test.ts": {
-    "mtime": 1796849773.7705932,
-    "seen": 1796849820.8820477,
-    "ast_hash": "14002b46eee557030fd5bca36b4286dd",
+    "mtime": 1796850196.8512206,
+    "seen": 1796850270.2453768,
+    "ast_hash": "9823a3c2f836b5f5b651627943acc232",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/prompts.test.ts": {
@@ -7320,9 +7320,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/s4-logic.test.ts": {
-    "mtime": 1796849730.5292737,
-    "seen": 1796849820.8822203,
-    "ast_hash": "58c79982740447cbb32363e8b5de35cf",
+    "mtime": 1796850179.67051,
+    "seen": 1796850270.2455256,
+    "ast_hash": "53ac573837e1d230b6a1b57fb64ebf08",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/sql/load-dump.js": {
@@ -7368,9 +7368,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/flow.ts": {
-    "mtime": 1796685168.065206,
-    "seen": 1796685224.9145958,
-    "ast_hash": "51e5d31d8e52181999d414262548a8cd",
+    "mtime": 1796850147.4095407,
+    "seen": 1796850270.244686,
+    "ast_hash": "1747e644f8adeaccf1ee0892a569ed57",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s4/recall.ts": {
@@ -7386,9 +7386,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/study-decisions.test.ts": {
-    "mtime": 1796754878.7468665,
-    "seen": 1796754897.854046,
-    "ast_hash": "a3f564eaaf7bf22eaaaf396598a012b5",
+    "mtime": 1796850196.8508015,
+    "seen": 1796850270.2458794,
+    "ast_hash": "6fed63def2f47d2338c4369be9534dc8",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/long-run.test.ts": {
@@ -7536,9 +7536,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s7/assemble.ts": {
-    "mtime": 1796826068.080436,
-    "seen": 1796826164.1574228,
-    "ast_hash": "2e8cd85ffd39a51b36ec64ac6ab0f83f",
+    "mtime": 1796850147.4146695,
+    "seen": 1796850270.2448392,
+    "ast_hash": "db57aada676038361c5fb3ac78f4fd75",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s7/config.ts": {
@@ -7650,9 +7650,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/s7-review.test.ts": {
-    "mtime": 1796826134.596418,
-    "seen": 1796826164.1580877,
-    "ast_hash": "3e2acd61e1a34c1390008685bedcb45a",
+    "mtime": 1796850155.1302161,
+    "seen": 1796850270.2456894,
+    "ast_hash": "6a119d5777d196ace6c7f26b45c7f948",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/s8b-build.test.ts": {

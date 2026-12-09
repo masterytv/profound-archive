@@ -1,7 +1,7 @@
 /**
  * S4 stage definition: plan (the pairs of tellings), request building, response storage (PROTOCOL sections 5 to 7).
  */
-import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, S4_PROMPT_VERSION, S4_INCOMPLETE_SHARE, INCOMPLETE_MARKER_SUFFIX, outputModelOfRun, recordedOutputModel, S4_LEGACY_OUTPUT_MODEL, S4_OUTPUT_MODEL_ID, spanRuleOfRun, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
+import { ALIGN_ORDER_SEED, OUTPUT_ASSUMPTION, RECALL_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, STAGE_SETTINGS, SPAN_RULE_TILED, S4_PROMPT_VERSION, S4_INCOMPLETE_SHARE, INCOMPLETE_MARKER_SUFFIX, outputModelOfRun, recordedOutputModel, S4_LEGACY_OUTPUT_MODEL, S4_OUTPUT_MODEL_ID, spanRuleOfRun, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
 import { groupByRun, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, datedVideos, readPilotShaRecord, exclusionFlowLines, failedForGoodReason, pairsFor, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, customIdFor, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -18,7 +18,7 @@ import type { StoredSegment } from '../s2/logic';
 import { isAlignable } from '../s3/logic';
 import { readSameEventFlow, sameEventFlowLines } from './flow';
 import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
-import { SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, experiencerText, labelDetails, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
+import { SAME_EVENT_UNVERIFIED, alignmentRows, assignmentSwapped, experiencerText, labelDetails, mergeSpans, parseAlignment, type AlignDetail, type CheckRole, type Span } from './logic';
 
 export interface PlannedPair {
   pair_id: string;
@@ -261,7 +261,9 @@ export function makeS4Stage(i: S4StageInput): StageDef {
         const listA = labelDetails('A', alignableOf(details.get(mva) ?? [], eventOf));
         const listB = labelDetails('B', alignableOf(details.get(mvb) ?? [], eventOf));
         const body = input.message.content?.find((b) => b.type === 'text')?.text ?? '';
-        parse = parseAlignment(body, input.message.stop_reason, prepareTranscript(swapped ? tb : ta), prepareTranscript(swapped ? ta : tb), listA, listB, i.prompt.schema, spans.get(mva) ?? [], spans.get(mvb) ?? [], swapped);
+        // align-v2: quotes are checked against the spans as shown (merged where they touch; s4/logic.ts mergeSpans)
+        const shownSpans = (v: string) => (experiencerOnly ? mergeSpans(spans.get(v) ?? []) : spans.get(v) ?? []);
+        parse = parseAlignment(body, input.message.stop_reason, prepareTranscript(swapped ? tb : ta), prepareTranscript(swapped ? ta : tb), listA, listB, i.prompt.schema, shownSpans(mva), shownSpans(mvb), swapped);
       }
       // rt_alignments has no unique key: look for rows of this response first, so a second --resume that overlaps the first
       // (or a re-run after a lost reply) cannot insert them twice; and check afterwards that nobody else did meanwhile.
@@ -287,10 +289,11 @@ export function makeS4Stage(i: S4StageInput): StageDef {
       const id = (r: { video_id_a: string; video_id_b: string; attempt: number }) => `${pairKey(r.video_id_a, r.video_id_b)}|${r.attempt}`;
       const isMarker = (e: string | null) => e !== null && markers.some((m) => e === m || e === m + INCOMPLETE_MARKER_SUFFIX);
       const final = new Set(rows.filter((r) => isMarker(r.error)).map(id));
-      const want = new Map<string, { key: string; attempt: number }>();
+      const want = new Map<string, { key: string; attempt: number; lowPriority?: boolean }>();
       for (const r of rows) if (r.error === SAME_EVENT_UNVERIFIED) want.set(id(r), { key: pairKey(r.video_id_a, r.video_id_b), attempt: r.attempt });
       if (experiencerOnly) {
-        for (const [k, a] of incompleteAnswers(rows)) want.set(k, a);
+        // an incomplete answer stays in if not retried; an unverified one is excluded: unverified answers get the allowance first (engine)
+        for (const [k, a] of incompleteAnswers(rows)) if (!want.has(k)) want.set(k, { ...a, lowPriority: true });
       }
       return [...want].filter(([k]) => !final.has(k)).map(([, a]) => a);
     },
@@ -380,6 +383,9 @@ export async function planS4(ctx: EngineCtx, o: PlanS4Options): Promise<S4Planne
     }
   }
   const prompt = loadStagePrompt(STAGE_SETTINGS.S4.promptName, o.promptVersion ?? S4_PROMPT_VERSION);
+  // align-v2 shows the gaps between experiencer spans as another speaker: only true under the tiled rule (the legacy rule leaves the
+  // experiencer's own invalid segments out of the spans)
+  if (prompt.version !== 'v1' && spanRule !== SPAN_RULE_TILED) throw new Error(`align-${prompt.version} needs the ${SPAN_RULE_TILED} span rule; upstream S3 run ${s3.id} uses ${spanRule}`);
   const model = modelFor('S4', o.env);
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S4.maxTokens;
   const effort = STAGE_SETTINGS.S4.effort;

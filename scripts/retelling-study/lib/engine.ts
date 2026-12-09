@@ -123,7 +123,7 @@ export interface StageDef {
    * evidence quotes do not verify). Each entry is the key and the attempt whose stored rows are such an answer; only the
    * newest attempt of a key matters. Retried like any other retry: inside the run's cap, at most RT_MAX_ATTEMPTS attempts.
    */
-  retryableAnswers?(): Promise<ReadonlyArray<{ key: string; attempt: number }>>;
+  retryableAnswers?(): Promise<ReadonlyArray<{ key: string; attempt: number; /** retried only after every other first failure (S4 align-v2 incomplete answers) */ lowPriority?: boolean }>>;
   /**
    * Records that a request whose answer is already stored (a retryable one) will NOT be retried (`reason`: RETRY_ALLOWANCE_EXHAUSTED or
    * RETRY_REFUSED_BY_CAP). Must be idempotent, and `retryableAnswers` must stop listing the answer afterwards. Stages without
@@ -438,7 +438,7 @@ function wantOf(key: string, s: KeyState, contentRetry: ReadonlySet<string>, cou
 interface RetryPlan { allowed: string[]; exhausted: string[]; retried: number }
 
 /** Which requests are retried now and which are beyond the allowance (pure; the seeded order is recorded in rt_runs.params). */
-export function planRetries(i: { keys: readonly string[]; states: ReadonlyMap<string, KeyState>; contentRetry: ReadonlySet<string>; counts: ReadonlyMap<number, number>; allowance: number; seed: string; claimed?: ReadonlySet<string> }): RetryPlan {
+export function planRetries(i: { keys: readonly string[]; states: ReadonlyMap<string, KeyState>; contentRetry: ContentRetry; counts: ReadonlyMap<number, number>; allowance: number; seed: string; claimed?: ReadonlySet<string> }): RetryPlan {
   const free: string[] = [];
   const needs: RetryNeed[] = [];
   let retried = 0;
@@ -452,7 +452,7 @@ export function planRetries(i: { keys: readonly string[]; states: ReadonlyMap<st
     const w = wantOf(key, s, i.contentRetry, i.counts);
     if (w === 'free') free.push(key);
     else if (w === 'continuing') needs.push({ key, maxAttempt: 2 });
-    else if (w === 'candidate') needs.push({ key, maxAttempt: 1 });
+    else if (w === 'candidate') needs.push({ key, maxAttempt: 1, ...(i.contentRetry.low?.has(`${key}|${s.maxAttempt}`) ? { low: true } : {}) });
   }
   const a = allocateRetries(needs, retried, i.allowance, i.seed);
   const order = new Map(i.keys.map((k, n) => [k, n]));
@@ -913,8 +913,14 @@ export async function assertNoConcurrentSubmit(ctx: Pick<EngineCtx, 'db' | 'now'
   }
 }
 
-async function contentRetrySet(def: Pick<StageDef, 'retryableAnswers'>): Promise<Set<string>> {
-  return new Set(def.retryableAnswers ? (await def.retryableAnswers()).map((r) => `${r.key}|${r.attempt}`) : []);
+/** Retryable stored answers as `key|attempt`; `low` holds those the stage marked lowPriority (they get the allowance last). */
+export type ContentRetry = ReadonlySet<string> & { low?: ReadonlySet<string> };
+
+async function contentRetrySet(def: Pick<StageDef, 'retryableAnswers'>): Promise<ContentRetry> {
+  const list = def.retryableAnswers ? await def.retryableAnswers() : [];
+  const set = new Set(list.map((r) => `${r.key}|${r.attempt}`)) as Set<string> & { low?: ReadonlySet<string> };
+  set.low = new Set(list.filter((r) => r.lowPriority).map((r) => `${r.key}|${r.attempt}`));
+  return set;
 }
 
 export async function submitRun(ctx: EngineCtx, def: StageDef, run: RunRow, o: SubmitOptions): Promise<{ batches: number; requests: number; retries: number }> {
