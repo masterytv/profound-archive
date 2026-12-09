@@ -293,8 +293,8 @@ describe('the words on the page are plain', () => {
       'No time codes for this video: use the transcript below.', 'Find in this transcript', 'Next match',
     ]) expect(script, q).toContain(q);
     for (const v of ['The experiencer', 'The interviewer or host', 'Someone else', 'More than one person']) expect(script).toContain(`'${v}'`.replace(/^'|'$/g, ''));
-    expect(script).toContain('The experiencer, without being asked');
-    expect(script).toContain('The experiencer, answering a specific question');
+    expect(script).toContain('The experiencer, not asked about this detail');
+    expect(script).toContain('The experiencer, answering a question about this detail');
   });
   it('the codes of the codebook read as the owner asked, and each card offers only those that fit it', () => {
     const label = (c: string) => CODEBOOK.find((e) => e.code === c)!.label;
