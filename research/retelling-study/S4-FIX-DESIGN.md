@@ -1,6 +1,6 @@
 # S4 fix: design and estimate (draft 2, after independent review, 2026-12-09)
 
-Status: **built (arm H, 2026-12-09), not run, nothing spent.** Code: `scripts/retelling-study/s4/align-v3.ts`; deviations in "Build notes" at the end. Aggregate figures only; no person codes or pair ids.
+Status: **built (arm H, 2026-12-09), review fixes in, not run, nothing spent.** Code: `scripts/retelling-study/s4/align-v3.ts`; deviations in "Build notes" at the end. Aggregate figures only; no person codes or pair ids.
 Draft 1 was reviewed and found to need changes; this draft takes in every finding (section 7).
 
 ## 1. What failed
@@ -214,14 +214,51 @@ The independent review (read-only, 2026-12-09) required changes. Each finding an
 
 1. Step runs store one receipt row per response in `rt_alignments` (story_part `v3:<key>`, valid false); answers are
    re-parsed from the stored raw responses. No migration was needed.
-2. A step-4 answer of `similar` or `consistent` keeps the pair CONTRADICTORY on the composed row (it goes to review with
-   that answer); only `not_same` unpairs the two details.
+2. Step 4 RECODES the pair (owner's §13 rule): `keep` stays CONTRADICTORY, `similar` becomes SIMILAR with its subtype,
+   `consistent` becomes CONSISTENT, `not_same` unpairs the two details (coded by coverage; step 3 may not pair them again).
+   EVERY step-2 / step-3 CONTRADICTORY still goes to the owner's review with step 4's answer and the code it left: the
+   composed run records them in `params.v3.review`, and s6, s8b and s7 read them from there, not from the composed rows.
 3. OTHER rows are stored with covered true, as the table's constraint requires.
 4. OTHER entries in a step-3 (code) answer are dropped and counted.
 5. A part over 40 details is cut on both sides into the same number of equal slices, in quote order.
 6. Each step-3 propose request shows the other side's unpaired details from the neighbouring parts (k-1 to k+1).
-7. Not done: the s6 marking page does not yet show step-4 answers, pairs unpaired by `not_same`, or the earlier detail of
-   an OTHER. `readV3Review` provides them.
+7. The marking pages (s6, s8b) show step 4's answer and the code it left on every review card, including pairs it
+   unpaired. Still not done: an OTHER card does not show the earlier detail it repeats or corrects (that id is not stored
+   on the composed row).
 8. The v3 CLI does not print the pilot's projected full-run cost.
 9. Map expected output stays at 9,000 tokens; max_tokens is fixed per step (new `fixedMaxTokens` engine option).
 10. A contra-2 `not_same` sends both details to coverage coding; there is no further step 3.
+
+### After the build review (2026-12-09)
+
+11. A review ruling is keyed by the detail pair (`rt_marks.target_id` `v3cx:<detail a>:<detail b>`, target_table null),
+    not by a composed row id. In S7 an owner-confirmed contradiction counts as CONTRADICTORY whatever step 4 made of it
+    (a recoded row is set back; an unpaired pair's two one-sided rows become one CONTRADICTORY row). Recoded or unpaired
+    items without a ruling keep C2 provisional, as unreviewed rows do.
+12. The composed run is `<base>-c1`; `--compose-version c2, ...` composes the same completed step runs again under a new
+    run id (code only, $0), so a change to the compose rules never means paying for a step again. The compose write goes
+    in chunks of 500 rows, and `--resume` continues after the chunks already written (checked row for row).
+13. Coverage comes only from a VERIFIED start quote. A start that does not verify makes the map answer bad (retried
+    within the allowance); the last answer after the retries is used with that part not covered in that telling. The
+    pair is flagged.
+14. The parts and code answers list every detail they do not pair or put under others in `unmatched`. A detail in none of
+    the three makes the answer bad (retried); in the last answer it becomes an invalid `detail_not_accounted` row, never a
+    change code.
+15. The code step lists each proposal ("A3 and B5") and asks the model to decide each one.
+16. max_tokens of the FIRST attempt: map 32,000; parts, propose and code 16,000; contra 8,000. A retry after a truncation
+    doubles it (up to 64,000), as in every other stage.
+17. s6, s7 and s8b refuse a step run; they take the composed run.
+18. A detail's context is taken at its own occurrence of its quote (its S3 offset), not the first. A context that cannot
+    be located is left empty, counted, and its pair flagged.
+19. The composed run records the flagged pair ids in `params.v3.flags`: step 3 failed, start quotes unverified, contexts
+    not located. They are ids for a sensitivity analysis, never shown in a report.
+20. One conflict rule in step 3: a detail proposed with more than one partner, in one answer or across answers, has every
+    proposal dropped, counted.
+21. A part label that names a year or the order of the tellings ("first telling", "later version") makes the map answer
+    bad. The marking pages show a free-text part label without an empty "()".
+22. The v3 recall check re-checks the committed pilot-sample hash, as align-v2 does, and is compared with the primary's
+    step-2 / step-3 view (the recall check has no step 4).
+23. Contra-1 and contra-2 have their own pass tags (`s4c`, `s4d`). Step-4 results by segment report pairs whose details are
+    in different segments as MIXED.
+24. A step with nothing to send (no CONTRADICTORY to check, nothing to propose) records no run; the command line says so
+    and names the next step.

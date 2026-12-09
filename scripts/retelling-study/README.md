@@ -719,9 +719,18 @@ $R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-r --upstream-run rt-s3-pilo
 Design: `research/retelling-study/S4-FIX-DESIGN.md`. Code: `s4/align-v3.ts` (CLI), `s4/v3-stage.ts`, `s4/v3-logic.ts`;
 prompts `map-v1`, `align-v3`, `match-v1`, `contra-v1`. Each step is its own `rt_runs` row with one prompt and one model,
 run id `<base>-<step>` (base at most 24 characters). Each step can only be estimated once the step before it has completed.
-A step with no requests (for example no CONTRADICTORY pair) is skipped: planning says "has no requests; go on with the next step".
-`compose` is code only ($0): it writes the final S4 rows, all at attempt 1, under the run id `<base>`, which s6, s7, the
-flow report and the recall comparison read like any S4 run. `s4/align.ts` refuses align-v3 runs.
+A step with no requests (for example no CONTRADICTORY pair) is skipped: `--estimate` says "has no requests", records nothing,
+spends nothing and names the next step. Every max_tokens in `lib/config.ts` S4V3 is the FIRST attempt's (map 32,000; parts,
+propose, code 16,000; contra 8,000); a retry after a truncation doubles it.
+`compose` is code only ($0): it writes the final S4 rows, all at attempt 1, in chunks of 500 (a `--resume` continues after the
+chunks already written), under the run id `<base>-c1`; `--compose-version c2, ...` composes the same step runs again under new
+rules without paying for any step. s6, s7, s8b, the flow report and the recall comparison read the composed run like any S4
+run and refuse a step run. `s4/align.ts` refuses align-v3 runs.
+
+Step 4 recodes (keep / SIMILAR / CONSISTENT / unpaired), and EVERY step-2 / step-3 CONTRADICTORY still goes to the owner's
+review with step 4's answer: the composed run records them in `params.v3.review` (with the flagged pair ids in
+`params.v3.flags`). The review cards' `rt_marks.target_id` is the detail pair, `v3cx:<detail a>:<detail b>` (`s4/v3-review.ts`);
+S7 counts an owner-confirmed one as CONTRADICTORY whatever step 4 made of it.
 
 Step runs store one receipt row per response (story_part `v3:<key>`, valid false); their answers are re-parsed from the
 raw responses. Models: `RT_MODEL_ALIGN` (map, parts, propose, code), `RT_MODEL_CONTRA` (contra1, contra2), `RT_MODEL_RECALL`
@@ -738,7 +747,8 @@ $R/s4/align-v3.ts --pilot --run-id $B --step map --resume
 $R/s4/align-v3.ts --pilot --run-id $B --step compose --estimate   # records the $0 run
 $R/s4/align-v3.ts --pilot --run-id $B --step compose --resume     # writes the rows, prints the flow
 # recall check (own base): steps map, parts, propose, code, compose; map reads the primary composed run
-$R/s4/align-v3.ts --pilot --recall-check --run-id <recall base> --step map --upstream-run $B --estimate --budget-usd <CAP>
+$R/s4/align-v3.ts --pilot --run-id $B --step compose --compose-version c2 --estimate   # only if the compose rules change
+$R/s4/align-v3.ts --pilot --recall-check --run-id <recall base> --step map --upstream-run $B-c1 --estimate --budget-usd <CAP>
 ```
 
 ## §8a pilot marking (S6)
