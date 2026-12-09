@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { planSha256 } from '../lib/stage-common';
-import { analyse } from '../s7/analyse';
+import { analyse, type AnalyseOptions } from '../s7/analyse';
 import { assemble, normTerm, rulingOf, statedMs, type RawAlignment, type RawDetail, type RawS7Data } from '../s7/assemble';
 import { BOOTSTRAP_RESAMPLES, FROZEN_PLAN_COMMIT, RESEARCH_DIR } from '../s7/config';
 import { loadS7, S7LoadError } from '../s7/load';
@@ -11,6 +11,8 @@ import { assertNoIdentifiers, buildFlow, buildReport, buildTables, decisionText,
 import { main } from '../s7/run';
 import { writeCount, fakeDb } from './fakes';
 import { IDS, makeWorld } from './s6-world';
+
+const FULL: AnalyseOptions = { confirmatoryRun: true };
 
 // ---- a small raw world, every number countable on paper -------------------------------------------------------------------------
 // Person P0001: tellings v1a < v1b < v1c ; person P0002: v2a < v2b.
@@ -77,6 +79,7 @@ function rawWorld(): RawS7Data {
     ],
     reviews: new Map([[contra.id, 'agree']]),
     experiencerWords: new Map([['v1a', 1000], ['v1b', 600], ['v1c', null], ['v2a', 200], ['v2b', 300]]),
+    snapshotTellings: new Map([['P0001', 5], ['P0002', 2]]),       // the snapshot holds more tellings of P0001 than the 3 coded
   };
 }
 
@@ -92,11 +95,18 @@ describe('S7 assemble: the rules of the loader-to-model step, on a small raw wor
     expect([p1.pairs.length, p2.pairs.length]).toEqual([1, 1]);
   });
 
-  it('flow counts of rows: final attempt only, each exclusion counted once', () => {
+  it('flow counts of rows, by part: final attempt only, each exclusion counted once', () => {
+    // rows of the final attempt of pair AB (attempt 1 is superseded) + 1 of person 2
     expect(a.rows).toEqual({
-      rowsTotal: 9,          // 8 rows of the final attempt of pair AB (attempt 1 is superseded) + 1 of person 2
-      rowsInvalid: 1, rowsMissingDetail: 1, rowsNotCovered: 1, rowsMixedPart: 1,
-      rowsKept: 5, rowsNotVolunteered: 1, rowsByPart: { NDE: 4, BACKSTORY: 1 },
+      // NDE: consistent, omitted, new, not covered, the invalid detail_not_aligned row (it names detail 5) and person 2's consistent row;
+      // BACKSTORY: the contradiction; neither: the mixed-part row and the row naming a detail that was never loaded
+      total: { NDE: 6, BACKSTORY: 1, neither: 2 },
+      invalid: { NDE: 1, BACKSTORY: 0, neither: 0 },
+      missingDetail: { NDE: 0, BACKSTORY: 0, neither: 1 },
+      notCovered: { NDE: 1, BACKSTORY: 0, neither: 0 },
+      mixedPart: 1,
+      kept: { NDE: 4, BACKSTORY: 1, neither: 0 },
+      notVolunteered: { NDE: 1, BACKSTORY: 0, neither: 0 },
     });
     expect(p1.pairs[0].rows.length).toBe(5);       // kept rows incl. the MIXED one
     expect(p1.pairs[0].rows.some((r) => r.code === 'NOT_COVERED' as string)).toBe(false);
@@ -141,7 +151,9 @@ describe('S7 assemble: the rules of the loader-to-model step, on a small raw wor
   });
 
   it('telling-level codes: valid rows only, per telling in time order; terms are normalised; the set-piece share is words in runs over experiencer words', () => {
-    expect(p1.nTellings).toBe(3);
+    expect(p1.nTellings).toBe(5);               // the person's total in the snapshot (PROTOCOL 4.6), not the 3 coded
+    expect(p1.tellings.length).toBe(3);
+    expect(p2.nTellings).toBe(2);
     expect(p1.tellings.map((t) => t.order)).toEqual([0, 1, 2]);
     expect(p1.tellings[0].counts).toEqual({ MEANING: 1, CERTAINTY: 0, TEMPLATE_TERM: 1 });      // the invalid CERTAINTY row is not counted
     expect(p1.tellings[1].counts).toEqual({ MEANING: 2, CERTAINTY: 0, TEMPLATE_TERM: 2 });
@@ -158,7 +170,7 @@ describe('S7 assemble: the rules of the loader-to-model step, on a small raw wor
     const shuffled: RawS7Data = { ...raw, alignments: [...raw.alignments].reverse(), details: [...raw.details].reverse(), plan: { ...raw.plan, people: [...raw.plan.people].reverse(), pairs: [...raw.plan.pairs].reverse() } };
     const b = assemble(shuffled);
     expect(b.persons.map((p) => p.key)).toEqual(['P0001', 'P0002']);
-    expect(analyse(b).confirmatory.c1.diff).toEqual(analyse(a).confirmatory.c1.diff);
+    expect(analyse(b, FULL).confirmatory.c1.diff).toEqual(analyse(a, FULL).confirmatory.c1.diff);
   });
 });
 
@@ -216,7 +228,7 @@ describe('S7 loader: read-only, on the synthetic world', () => {
 
   it('refuses more than one owner marker id', async () => {
     const w = loaderWorld();
-    w.f.tables.rt_latest_marks.push({ mark_id: 9, marker_id: 'owner2', marker_role: 'owner', mark_kind: 's4_contradiction_review', target_id: '1', answer: 'agree' });
+    w.f.tables.rt_latest_marks.push({ mark_id: 9, marker_id: 'owner2', marker_role: 'owner', mark_kind: 's4_contradiction_review', target_id: String(w.rowsByCode.get('CONTRADICTORY')![3]), answer: 'agree' });
     await expect(loadS7(w.f.db, IDS.s4)).rejects.toThrow(/more than one owner/);
   });
 });
@@ -232,7 +244,7 @@ describe('S7 end to end on the synthetic world: aggregates only', () => {
     expect(writeCount(w.f)).toBe(0);
     const dir = path.join(out, IDS.s4);
     const names = readdirSync(path.join(dir, 'tables')).sort();
-    expect(names).toEqual(['code_shares.csv', 'confirmatory.csv', 'contradiction_review.csv', 'flow.csv', 'new_by_origin.csv', 'reference_wardell.csv', 'relations.csv', 'telling_codes.csv']);
+    expect(names).toEqual(['code_shares.csv', 'confirmatory.csv', 'contradiction_review.csv', 'flow.csv', 'new_by_origin.csv', 'reference_wardell.csv', 'relations.csv', 'row_flow.csv', 'telling_codes.csv']);
     const texts = [readFileSync(path.join(dir, 'REPORT.md'), 'utf8'), ...names.map((n) => readFileSync(path.join(dir, 'tables', n), 'utf8')), lines.join('\n')];
     const ids = [...w.people.map((p) => p.person_code), ...w.videos, ...w.pairs.map((p) => p.pair_id)];
     for (const t of texts) for (const id of ids) expect(t.includes(id)).toBe(false);
@@ -243,7 +255,7 @@ describe('S7 end to end on the synthetic world: aggregates only', () => {
     const w = loaderWorld();
     const { raw, meta: runMeta } = await loadS7(w.f.db, IDS.s4);
     const a = assemble(raw);
-    const results = analyse(a);
+    const results = analyse(a, FULL);
     const flow = buildFlow(results);
     const md = buildReport(results, meta(runMeta), flow);
     expect(md).toContain('hand-checked, not peer-reviewed');
@@ -276,10 +288,10 @@ describe('S7 end to end on the synthetic world: aggregates only', () => {
   it('the CSV tables hold n and an interval for every estimate, and values only as aggregates', async () => {
     const w = loaderWorld();
     const { raw } = await loadS7(w.f.db, IDS.s4);
-    const results = analyse(assemble(raw));
+    const results = analyse(assemble(raw), FULL);
     const t = buildTables(results, buildFlow(results));
     const conf = t['confirmatory.csv'].trim().split('\n');
-    expect(conf[0]).toBe('analysis,group,people,pairs,nde,nde_lo,nde_hi,backstory,backstory_lo,backstory_hi,diff_nde_minus_backstory,diff_lo,diff_hi,margin,decision');
+    expect(conf[0]).toBe('analysis,group,people,pairs,nde,nde_lo,nde_hi,backstory,backstory_lo,backstory_hi,diff_nde_minus_backstory,diff_lo,diff_hi,margin,decision,decision_note,analysis_status');
     expect(conf.length).toBe(1 + 2 + 4);          // C1 and C2 for all, below and above
     expect(conf[1].split(',')[2]).toBe(String(results.confirmatory.c1.people));
     expect(t['code_shares.csv'].trim().split('\n').length).toBe(1 + 3 * 7);
@@ -288,10 +300,10 @@ describe('S7 end to end on the synthetic world: aggregates only', () => {
   it('is deterministic: the same input and seed give byte-identical tables and report', async () => {
     const w = loaderWorld();
     const { raw, meta: runMeta } = await loadS7(w.f.db, IDS.s4);
-    const one = analyse(assemble(raw)), two = analyse(assemble(raw));
+    const one = analyse(assemble(raw), FULL), two = analyse(assemble(raw), FULL);
     expect(buildReport(one, meta(runMeta), buildFlow(one))).toBe(buildReport(two, meta(runMeta), buildFlow(two)));
     expect(buildTables(one, buildFlow(one))).toEqual(buildTables(two, buildFlow(two)));
-    const three = analyse(assemble(raw), 'another-seed');
+    const three = analyse(assemble(raw), { confirmatoryRun: true, seed: 'another-seed' });
     expect(buildTables(three, buildFlow(three))['confirmatory.csv']).not.toBe(buildTables(one, buildFlow(one))['confirmatory.csv']);
   });
 
@@ -331,7 +343,7 @@ describe('S7 frozen plan and wording rules', () => {
     for (const f of files) for (const w of banned) expect(readFileSync(f, 'utf8').toLowerCase().includes(w), `${f} contains a forbidden word`).toBe(false);
     const w = loaderWorld();
     const { raw, meta: runMeta } = await loadS7(w.f.db, IDS.s4);
-    const results = analyse(assemble(raw));
+    const results = analyse(assemble(raw), FULL);
     const text = buildReport(results, { run: runMeta, frozen: { commit: FROZEN_PLAN_COMMIT, source: 'test' }, codeGitSha: null, seed: 's', resamples: 2000 }, buildFlow(results)) + Object.values(buildTables(results, buildFlow(results))).join('\n');
     for (const word of banned) expect(text.toLowerCase().includes(word)).toBe(false);
     expect(existsSync(path.resolve(__dirname, '..', 's7', 'run.ts'))).toBe(true);
@@ -340,11 +352,11 @@ describe('S7 frozen plan and wording rules', () => {
   it('writeOutputs writes under <out>/<run id>/ and nowhere else', async () => {
     const w = loaderWorld();
     const { raw, meta: runMeta } = await loadS7(w.f.db, IDS.s4);
-    const results = analyse(assemble(raw));
+    const results = analyse(assemble(raw), FULL);
     const out = mkdtempSync(path.join(os.tmpdir(), 's7w-'));
     const r = writeOutputs(results, { run: runMeta, frozen: { commit: FROZEN_PLAN_COMMIT, source: 'test' }, codeGitSha: null, seed: 's', resamples: 2000 }, out, { personCodes: [], videoIds: [], pairIds: [] });
     expect(r.dir).toBe(path.join(out, IDS.s4));
     expect(r.files.every((f) => f.startsWith(r.dir))).toBe(true);
-    expect(r.files.length).toBe(9);
+    expect(r.files.length).toBe(10);
   });
 });

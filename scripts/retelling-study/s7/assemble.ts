@@ -14,6 +14,7 @@
  *  A person is anyone with at least one aligned pair.
  */
 import { extractStatedDate, type StatedDate } from '../lib/dates';
+import { tokensOf } from '../lib/text';
 import { judgementOf, sameEventFlow, type FlowRow, type SameEventFlow } from '../s4/flow';
 import { DAYS_PER_YEAR } from './config';
 import { RATE_CODES, TELLING_CODES, byKey, type AlignedRow, type PairData, type PersonData, type RateCode, type Ruling, type TellingCode, type TellingData } from './model';
@@ -71,21 +72,31 @@ export interface RawS7Data {
   reviews: ReadonlyMap<number, string>;
   /** Experiencer word count per video (S2 spans, PROTOCOL 4.4); absent / null when it could not be measured. */
   experiencerWords: ReadonlyMap<string, number | null>;
+  /**
+   * PROTOCOL 4.6: each person's total number of tellings in the frozen snapshot (rows of rt_snapshot per person code, before duplicates,
+   * the language check, the 1,000-word minimum and the cap of 4). A person absent from the map has an unknown count.
+   */
+  snapshotTellings: ReadonlyMap<string, number>;
 }
 
+/** Rows by the part they belong to; `neither` = no detail could be read for the row, or its two details are in different parts. */
+export interface PartCount { NDE: number; BACKSTORY: number; neither: number }
+
 export interface RowFlow {
-  /** Primary rows of aligned pairs in their final attempt, valid or not. */
-  rowsTotal: number;
-  rowsInvalid: number;
+  /** Primary rows of aligned pairs in their final attempt (judgement rows excluded), valid or not. */
+  total: PartCount;
+  /** Not valid (detail_not_aligned, a quote that did not verify, ...), by the part of the details they name when those are loaded. */
+  invalid: PartCount;
   /** A detail id that was not loaded, or a detail with no NDE / BACKSTORY part (cannot happen for S4 rows; counted so that it would show). */
-  rowsMissingDetail: number;
-  rowsNotCovered: number;
-  rowsMixedPart: number;
+  missingDetail: PartCount;
+  /** The other telling did not cover that part of the story (left out of the rates, PROTOCOL 6d). */
+  notCovered: PartCount;
+  /** The two details belong to different parts: in neither part. */
+  mixedPart: number;
   /** Rows entering the analysis (any origin): valid, covered, one part. */
-  rowsKept: number;
-  /** Of the kept rows: left out of the volunteered-only score because a detail came after a specific question or is unclear (counted per row, once, over both parts). */
-  rowsNotVolunteered: number;
-  rowsByPart: { NDE: number; BACKSTORY: number };
+  kept: PartCount;
+  /** Of the kept rows: left out of the volunteered-only score because a detail came after a specific question or is unclear. */
+  notVolunteered: PartCount;
 }
 
 export interface ContradictionFlow {
@@ -107,6 +118,11 @@ export interface Assembled {
   /** Tellings with no measurable experiencer word count (length-based results skip them). */
   tellingsWithoutWords: number;
   tellingsTotal: number;
+  /** Tellings with no upload date, dated from ingestion time (nde_vids.created_at) instead; and aligned pairs in which either telling is. */
+  tellingsDatedFromIngestion: number;
+  pairsDatedFromIngestion: number;
+  /** People whose total number of snapshot tellings is unknown (left out of the number-of-tellings results). */
+  peopleWithoutSnapshotCount: number;
 }
 
 export const RULING_OF_ANSWER: Readonly<Record<string, Ruling>> = { agree: 'confirmed', disagree: 'rejected', cannot_tell: 'cannot_tell' };
@@ -151,10 +167,13 @@ export function assemble(raw: RawS7Data): Assembled {
   const rowsByPair = new Map<string, RawAlignment[]>();
   for (const r of raw.alignments) (rowsByPair.get(r.pair_id) ?? rowsByPair.set(r.pair_id, []).get(r.pair_id)!).push(r);
 
-  const rows: RowFlow = { rowsTotal: 0, rowsInvalid: 0, rowsMissingDetail: 0, rowsNotCovered: 0, rowsMixedPart: 0, rowsKept: 0, rowsNotVolunteered: 0, rowsByPart: { NDE: 0, BACKSTORY: 0 } };
+  const zero = (): PartCount => ({ NDE: 0, BACKSTORY: 0, neither: 0 });
+  const rows: RowFlow = { total: zero(), invalid: zero(), missingDetail: zero(), notCovered: zero(), mixedPart: 0, kept: zero(), notVolunteered: zero() };
   const contra: ContradictionFlow = { aiReported: 0, confirmed: 0, rejected: 0, cannotTell: 0, unreviewed: 0, inVolunteeredScore: 0 };
 
   const dateMsOf = (v: string): number | null => { const s = snap.get(v); return s ? Date.parse(s.upload_date ?? s.created_at_source) : null; };
+  /** A telling with no upload date is dated from its ingestion time (nde_vids.created_at): a later date than the real upload, so it is labelled and counted. */
+  const fromIngestion = (v: string): boolean => { const s = snap.get(v); return !!s && s.upload_date === null; };
   const statedOf = (v: string): number | null => {
     const s = snap.get(v);
     if (!s) return null;
@@ -163,6 +182,7 @@ export function assemble(raw: RawS7Data): Assembled {
   };
   const wordsOf = (v: string): number | null => raw.experiencerWords.get(v) ?? null;
 
+  let pairsDatedFromIngestion = 0;
   const pairsOfPerson = new Map<string, PairData[]>();
   for (const pl of raw.plan.pairs) {
     if (!aligned.has(pl.pair_id)) continue;
@@ -170,24 +190,26 @@ export function assemble(raw: RawS7Data): Assembled {
     const mine = finalAttempt(rowsByPair.get(pl.pair_id) ?? []).filter((r) => judgementOf(r.error) === null);
     const aligned_: AlignedRow[] = [];
     for (const r of mine) {
-      rows.rowsTotal++;
-      if (!r.valid || r.change_code === null) { rows.rowsInvalid++; continue; }
-      if (!(RATE_CODES as readonly string[]).includes(r.change_code) && r.change_code !== 'NOT_COVERED') { rows.rowsInvalid++; continue; }
-      if (r.change_code === 'NOT_COVERED') { rows.rowsNotCovered++; continue; }
       const da = r.detail_id_a === null ? null : detailById.get(r.detail_id_a) ?? null;
       const db = r.detail_id_b === null ? null : detailById.get(r.detail_id_b) ?? null;
-      if ((r.detail_id_a !== null && !da) || (r.detail_id_b !== null && !db)) { rows.rowsMissingDetail++; continue; }
-      const types = [da?.segment_type, db?.segment_type].filter((x): x is string => !!x);
+      // the part of the details the row names, when they are loaded (also for invalid rows, so that they can be counted by part)
       const partOf = (t: string | null | undefined) => (t === 'NDE' || t === 'BACKSTORY' ? t : null);
       const pa = da ? partOf(da.segment_type) : undefined, pb = db ? partOf(db.segment_type) : undefined;
-      if (types.length === 0 || pa === null || pb === null) { rows.rowsMissingDetail++; continue; }
-      let part: AlignedRow['part'];
-      if (pa && pb && pa !== pb) part = 'MIXED'; else part = (pa ?? pb) as 'NDE' | 'BACKSTORY';
+      const idsLoaded = (r.detail_id_a === null || da !== null) && (r.detail_id_b === null || db !== null);
+      const readable = idsLoaded && pa !== null && pb !== null && (pa !== undefined || pb !== undefined);
+      let part: AlignedRow['part'] | null = null;
+      if (readable) part = pa && pb && pa !== pb ? 'MIXED' : ((pa ?? pb) as 'NDE' | 'BACKSTORY');
+      const bucket: keyof PartCount = part === 'NDE' || part === 'BACKSTORY' ? part : 'neither';
+      rows.total[bucket]++;
+      if (!r.valid || r.change_code === null) { rows.invalid[bucket]++; continue; }
+      if (!(RATE_CODES as readonly string[]).includes(r.change_code) && r.change_code !== 'NOT_COVERED') { rows.invalid[bucket]++; continue; }
+      if (r.change_code === 'NOT_COVERED') { rows.notCovered[bucket]++; continue; }
+      if (part === null) { rows.missingDetail[bucket]++; continue; }
       const code = r.change_code as RateCode;
       let ruling: Ruling | null = null;
       const row: AlignedRow = { code, hasA: da !== null, hasB: db !== null, part, originA: da?.origin ?? null, originB: db?.origin ?? null, ruling };
-      if (part === 'MIXED') { rows.rowsMixedPart++; }
-      else { rows.rowsKept++; rows.rowsByPart[part]++; }
+      if (part === 'MIXED') { rows.mixedPart++; }
+      else { rows.kept[part]++; }
       if (code === 'CONTRADICTORY') {
         ruling = rulingOf(raw.reviews.get(r.id));
         row.ruling = ruling;
@@ -202,7 +224,7 @@ export function assemble(raw: RawS7Data): Assembled {
     for (const r of aligned_) {
       if (r.part === 'MIXED') continue;
       const vol = (!r.hasA || r.originA === 'VOLUNTEERED') && (!r.hasB || r.originB === 'VOLUNTEERED');
-      if (!vol) rows.rowsNotVolunteered++;
+      if (!vol) rows.notVolunteered[r.part]++;
       else if (r.code === 'CONTRADICTORY') contra.inVolunteeredScore++;
     }
     const dA = dateMsOf(pl.a), dB = dateMsOf(pl.b), sA = statedOf(pl.a), sB = statedOf(pl.b);
@@ -212,12 +234,14 @@ export function assemble(raw: RawS7Data): Assembled {
       yearsAll: dA !== null && dB !== null && Number.isFinite(dA) && Number.isFinite(dB) ? yearsBetween(dA, dB) : null,
       yearsStated: sA !== null && sB !== null ? yearsBetween(sA, sB) : null,
       lengthDiffWords: wa !== null && wb !== null ? Math.abs(wb - wa) : null,
+      datedFromIngestion: fromIngestion(pl.a) || fromIngestion(pl.b),
     };
+    if (pair.datedFromIngestion) pairsDatedFromIngestion++;
     (pairsOfPerson.get(pl.person_code) ?? pairsOfPerson.set(pl.person_code, []).get(pl.person_code)!).push(pair);
   }
 
   // persons: anyone with an aligned pair
-  let tellingsWithoutWords = 0, tellingsTotal = 0;
+  let tellingsWithoutWords = 0, tellingsTotal = 0, tellingsDatedFromIngestion = 0, peopleWithoutSnapshotCount = 0;
   const persons: PersonData[] = [];
   for (const pp of raw.plan.people) {
     const pairs = pairsOfPerson.get(pp.person_code);
@@ -227,13 +251,21 @@ export function assemble(raw: RawS7Data): Assembled {
       return dx - dy || (x < y ? -1 : x > y ? 1 : 0);
     });
     const tellings: TellingData[] = ordered.map((v, order) => {
-      const ds = finalAttempt(detailsByVideo.get(v) ?? []).filter((d) => d.row_kind === 'telling_code' && d.valid);
+      // The model's rows carry the attempt that produced them; SET_PIECE rows are made by code and are always stored as attempt 1 (s3/logic.ts
+      // setPieceDetailRows), also when the telling's S3 answer was retried. So the final attempt is taken over the MODEL's rows only, and every
+      // valid SET_PIECE row of the telling is kept. (The long run's reused tellings: s4/stage.ts readS3DetailsFor already swaps in the long
+      // run's own SET_PIECE rows, so no telling has SET_PIECE rows from two runs.)
+      const all = detailsByVideo.get(v) ?? [];
+      const ds = [
+        ...finalAttempt(all.filter((d) => d.telling_code !== 'SET_PIECE')),
+        ...all.filter((d) => d.telling_code === 'SET_PIECE'),
+      ].filter((d) => d.row_kind === 'telling_code' && d.valid);
       const counts = { MEANING: 0, CERTAINTY: 0, TEMPLATE_TERM: 0 } as Record<TellingCode, number>;
       const terms: string[] = [];
       let setPieceWords = 0;
       for (const d of ds) {
         const c = d.telling_code;
-        if (c === 'SET_PIECE') setPieceWords += (d.quote ?? '').trim() === '' ? 0 : (d.quote ?? '').trim().split(/\s+/).length;
+        if (c === 'SET_PIECE') setPieceWords += tokensOf(d.quote ?? '').length;
         else if ((TELLING_CODES as readonly string[]).includes(c ?? '')) {
           counts[c as TellingCode]++;
           if (c === 'TEMPLATE_TERM' && d.term) { const t = normTerm(d.term); if (t) terms.push(t); }
@@ -242,15 +274,19 @@ export function assemble(raw: RawS7Data): Assembled {
       tellingsTotal++;
       const w = wordsOf(v);
       if (w === null) tellingsWithoutWords++;
-      return { order, experiencerWords: w, counts, terms, setPieceWords };
+      const ing = fromIngestion(v);
+      if (ing) tellingsDatedFromIngestion++;
+      return { order, experiencerWords: w, counts, terms, setPieceWords, dateSource: ing ? 'ingestion' : 'upload' };
     });
     const known = tellings.filter((t) => t.experiencerWords !== null && t.experiencerWords > 0);
     const wordsSum = known.reduce((s, t) => s + (t.experiencerWords as number), 0);
+    const snapCount = raw.snapshotTellings.get(pp.person_code) ?? null;
+    if (snapCount === null) peopleWithoutSnapshotCount++;
     persons.push({
-      key: pp.person_code, nTellings: pp.videos.length,
+      key: pp.person_code, nTellings: snapCount,
       setPieceShare: wordsSum > 0 ? known.reduce((s, t) => s + t.setPieceWords, 0) / wordsSum : null,
       pairs, tellings,
     });
   }
-  return { persons: byKey(persons), sameEvent, rows, contradictions: contra, tellingsWithoutWords, tellingsTotal };
+  return { persons: byKey(persons), sameEvent, rows, contradictions: contra, tellingsWithoutWords, tellingsTotal, tellingsDatedFromIngestion, pairsDatedFromIngestion, peopleWithoutSnapshotCount };
 }

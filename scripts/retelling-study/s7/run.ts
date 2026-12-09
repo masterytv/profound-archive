@@ -1,5 +1,5 @@
 /**
- * S7 Analysis (PROTOCOL 9; PREREGISTRATION.md). READ-ONLY: it selects from rt_* tables and writes files only. No model call, no database write.
+ * S7 Analysis (PROTOCOL 9; PREREGISTRATION.md). READ-ONLY: it selects from rt_* tables and writes files only; the client it uses cannot insert, update, upsert, delete or call rpc. No model call, no database write.
  *
  *   npx tsx scripts/retelling-study/s7/run.ts --s4-run <S4 run id> [--out scripts/retelling-study/out/s7] [--seed <string>]
  *
@@ -16,6 +16,8 @@ import { assemble } from './assemble';
 import { analyse } from './analyse';
 import { BOOTSTRAP_SEED, DEFAULT_S7_OUT } from './config';
 import { loadS7 } from './load';
+import { readOnlyDb } from './readonly';
+import { shownDecision, isSmall, SMALL } from './report';
 import { defaultMeta, writeOutputs } from './report';
 
 const OPTIONS: Record<string, OptDef> = {
@@ -34,18 +36,22 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   if (!runId) throw new CliError('--s4-run <S4 run id> is required');
   const seed = str(parsed.values.seed) ?? BOOTSTRAP_SEED;
   const outDir = path.resolve(str(parsed.values.out) ?? DEFAULT_S7_OUT);
-  const db = deps.db ?? createRtServiceClient();
+  const db = readOnlyDb(deps.db ?? createRtServiceClient());       // select only: any write verb or rpc throws
 
   const { raw, meta } = await loadS7(db, runId, log);
   const assembled = assemble(raw);
-  const results = analyse(assembled, seed);
+  const results = analyse(assembled, { seed, confirmatoryRun: meta.confirmatory, notConfirmatoryReason: meta.notConfirmatoryReason });
   const written = writeOutputs(results, defaultMeta(meta, deps.gitSha !== undefined ? deps.gitSha : gitSha(), seed), outDir, {
     personCodes: raw.plan.people.map((p) => p.person_code),
     videoIds: [...new Set(raw.plan.people.flatMap((p) => p.videos))],
     pairIds: raw.plan.pairs.map((p) => p.pair_id),
   });
   log(`wrote ${written.files.length} files under ${written.dir} (aggregates only)`);
-  log(`C1: ${results.confirmatory.c1.decision ?? 'n/a'} (people ${results.confirmatory.c1.people}); C2: ${results.confirmatory.c2.decision ?? 'n/a'} (people ${results.confirmatory.c2.people})`);
+  // the log carries the same gating as the report: a decision only when the run, the seed and the rulings allow it, and never for a cell under 5 people
+  const c = results.confirmatory;
+  const line = (id: 'C1' | 'C2', x: typeof c.c1) => `${id}: ${isSmall(x.people) ? SMALL : `${shownDecision(id, x, results.gate).decision ?? shownDecision(id, x, results.gate).text} (people ${x.people})`}`;
+  log(`status: ${results.gate.status}`);
+  log(`${line('C1', c.c1)}; ${line('C2', c.c2)}`);
 }
 
 if (isDirectRun('s7/run') || isDirectRun('s7\\run')) runCli(main);

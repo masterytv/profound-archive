@@ -36,3 +36,8 @@ export const RESEARCH_DIR = path.resolve(__dirname, '..', '..', '..', 'research'
 
 /** The frozen-plan commit written at the top of PROTOCOL.md and PREREGISTRATION.md (a test checks both files still say so). */
 export const FROZEN_PLAN_COMMIT = '39b9d9a4f95151ed33d07bfadb3526a28a5025bc';
+
+/** PROTOCOL 11 (aggregates only): any reported cell, group or relation with fewer people than this is not shown. */
+export const MIN_PEOPLE = 5;
+/** A bootstrap interval is shown only when at least this share of the resamples gave a defined statistic (1,900 of 2,000). */
+export const MIN_VALID_RESAMPLE_SHARE = 0.95;

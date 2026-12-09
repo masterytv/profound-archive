@@ -48,6 +48,8 @@ export interface PairData {
   yearsStated: number | null;
   /** Absolute difference of the two tellings' experiencer word counts; null when either is unknown. */
   lengthDiffWords: number | null;
+  /** Either telling has no upload date and is dated from its ingestion time (counted in the flow; its years between tellings is approximate). */
+  datedFromIngestion?: boolean;
 }
 
 export type TellingCode = 'MEANING' | 'CERTAINTY' | 'TEMPLATE_TERM';
@@ -63,13 +65,15 @@ export interface TellingData {
   terms: string[];
   /** Words inside SET_PIECE runs (by code, experiencer segments only). */
   setPieceWords: number;
+  /** 'ingestion': no upload date, dated from nde_vids.created_at. */
+  dateSource?: 'upload' | 'ingestion';
 }
 
 export interface PersonData {
   /** Opaque in-memory key (the person code). It is NEVER written to an output. */
   key: string;
-  /** Tellings of the person coded in the S4 plan. */
-  nTellings: number;
+  /** The person's TOTAL number of tellings in the frozen snapshot (PROTOCOL 4.6), not the capped number coded; null when unknown. */
+  nTellings: number | null;
   /** SET_PIECE words / experiencer words over the person's tellings (the rehearsal measure); null when unknown. */
   setPieceShare: number | null;
   pairs: PairData[];
