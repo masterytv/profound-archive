@@ -1,0 +1,428 @@
+/**
+ * Builds the data of the section 8a pilot marking page (S6). READ-ONLY on the database (the guarded client: select only) and no model call.
+ * Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment.
+ *
+ *   npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study/s6/build-pilot-marking.ts [options]
+ *
+ * Reads the completed pilot runs (defaults in pilot-config.ts DEFAULT_RUNS), draws the marking sample with fixed seeds and writes, under
+ * scripts/retelling-study/out/pilot-marking/ (gitignored: it holds transcript text, quotes, titles, person codes and the answer key):
+ *
+ *   items.json         the page data: the S2 spans, the S3 details and the blind S4 items (NO AI code of an S4 item appears in it)
+ *   items-after.json   the contradiction review and the recall rulings (they show AI answers); the page fetches it only after the marker
+ *                      has answered every blind item they were given
+ *   transcripts.json   the readable transcripts of the videos of the S4 items (so a marker can check coverage); --no-transcripts omits it
+ *   key.json           the answer key: AI answers for the blind items, sampling metadata, target ids, the S4 allocation. Never publish it.
+ *
+ * Sample definitions (also in the README):
+ *   s2_span     60 spans drawn at random from EVERY span (any speaker, any type) of the tellings in the plan of the S3 run, spans made with the
+ *               span rule the run recorded (tiled-v1; s3/stage.ts spansOfTelling), rows of each telling's final S2 attempt.
+ *   s3_detail   100 details drawn at random from the VALID detail rows (row_kind 'detail', valid = true) of the final attempt of each telling in
+ *               the S3 run, whatever the origin (VOLUNTEERED, SPECIFIC_Q, INTERVIEWER, UNCLEAR). Telling-code rows (MEANING, CERTAINTY,
+ *               TEMPLATE_TERM, SET_PIECE) are not details and are left out.
+ *   s4_change_blind  150 valid change-coded rows of the final attempt of each pair of the primary S4 run (check_role primary), allocated
+ *               across the seven codes: each code first gets min(count, 10), the rest is shared in proportion to what is left of each code.
+ *   s4_contradiction_review  EVERY valid CONTRADICTORY row of that run.
+ *   recall_ruling  every disagreement of the recall check (s4/recall.ts compareRecall): a different same-event verdict, a CONTRADICTORY of
+ *               the recall model that the primary run lacks, a CONTRADICTORY of the primary run that the recall model lacks.
+ *   second checker: a seeded 20% (rounded up) of each kind, flagged `second_checker` in the items.
+ *
+ * Deterministic: the same database state gives byte-identical files (no timestamps; build_id is a hash of the seeds, runs and target ids).
+ */
+import { mkdirSync, writeFileSync } from 'fs';
+import path from 'path';
+import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
+import { ALIGN_ORDER_SEED, DETAIL_RULE_REASSIGN, SPAN_RULE_TILED, detailSegmentRuleOfRun, spanRuleOfRun } from '../lib/config';
+import { fetchRun, type RunRow } from '../lib/engine';
+import { canonicalJson, compareStr, sha256Hex } from '../lib/hash';
+import { chunk } from '../lib/stage-common';
+import { readSnapshot, fetchVerifiedTranscripts, type SnapshotRow } from '../lib/snapshot';
+import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase';
+import type { TimestampedSegment } from '../../book-tally/lib/transcript';
+import { readS2SegmentsFor, spansOfTelling } from '../s3/stage';
+import type { StoredSegment } from '../s2/logic';
+import { compareRecall, type AlignRowLite } from '../s4/recall';
+import { pairStates, judgementOf, type PairVerdict } from '../s4/flow';
+import { assignmentSwapped, storedCode, storedSubtype, type ChangeCode, type ModelCode, type SimilarSubtype } from '../s4/logic';
+import {
+  AFTER_BLIND_KINDS, CODEBOOK, COLLECTION, DEFAULT_RUNS, FORMAT, KEY_FORMAT, SAMPLE_ID, SAMPLE_SIZES, S4_MIN_PER_CODE, SEEDS, SECOND_CHECKER_SHARE, SHOWN_AI_ANSWER, TARGET_TABLE,
+  type Kind,
+} from './pilot-config';
+import { allocateStrata, rankSample, secondCheckerIds, shuffled, type Allocation } from './sampling';
+import { buildView, captionIndex, listenAt, quoteContext, spanText, type CaptionIndex, type QuoteContext, type SpanText, type TextView } from './text-view';
+import { OUT_DIR as RT_OUT_DIR } from '../s1/load';
+
+export const PILOT_MARKING_DIR = path.join(RT_OUT_DIR, 'pilot-marking');
+
+const OPTIONS: Record<string, OptDef> = {
+  's2-run': { type: 'string', help: `the S2 run (default ${DEFAULT_RUNS.s2})` },
+  's3-run': { type: 'string', help: `the S3 re-parse run, span rule tiled-v1, detail rule reassign-v1 (default ${DEFAULT_RUNS.s3})` },
+  's4-run': { type: 'string', help: `the primary S4 run (default ${DEFAULT_RUNS.s4})` },
+  'recall-run': { type: 'string', help: `the S4 recall-check run (default ${DEFAULT_RUNS.recall})` },
+  'out-dir': { type: 'string', help: `output folder (default ${PILOT_MARKING_DIR}; keep it under out/, which is gitignored)` },
+  'blind-links': { type: 'boolean', help: 'OPT IN: "Listen" links on the blind S4 items. Off by default: the YouTube page shows the upload date, which reveals which telling is earlier' },
+  'no-transcripts': { type: 'boolean', help: 'do not write transcripts.json (the page then offers no full-transcript view)' },
+  'dry-run': { type: 'boolean', help: 'read and sample, print the counts, write no file' },
+};
+
+// ---- rows as read -----------------------------------------------------------------------------------------------------------
+
+interface DetailRow {
+  id: number; video_id: string; attempt: number; seq: number; row_kind: string; segment_id: number | null; segment_type: 'NDE' | 'BACKSTORY' | null; origin: string | null;
+  telling_code: string | null; detail_text: string | null; quote: string | null; quote_verified: boolean; quote_norm_offset: number | null; valid: boolean; error: string | null;
+}
+const DETAIL_COLS = 'id, video_id, attempt, seq, row_kind, segment_id, segment_type, origin, telling_code, detail_text, quote, quote_verified, quote_norm_offset, valid, error';
+
+interface AlignRow extends AlignRowLite {
+  id: number; person_code: string; pair_kind: string; video_id_a: string; video_id_b: string; story_part: string | null; covered: boolean | null;
+  similar_subtype: SimilarSubtype | null; quote_a: string | null; quote_b: string | null; quote_a_norm_offset: number | null; quote_b_norm_offset: number | null;
+}
+const ALIGN_COLS = 'id, pair_id, person_code, pair_kind, video_id_a, video_id_b, attempt, detail_id_a, detail_id_b, story_part, covered, change_code, similar_subtype, quote_a, quote_b, quote_a_norm_offset, quote_b_norm_offset, valid, error';
+
+async function loadRun(db: Db, id: string, stage: 'S2' | 'S3' | 'S4'): Promise<RunRow> {
+  const run = await fetchRun(db, id);
+  if (!run) throw new CliError(`run ${id} is not recorded in rt_runs`);
+  if (run.stage !== stage) throw new CliError(`run ${id} is stage ${run.stage}, not ${stage}`);
+  if (run.status !== 'completed') throw new CliError(`run ${id} has status "${run.status}", not "completed"`);
+  return run;
+}
+
+/** Rows of the highest attempt of each group (a telling, or a pair). */
+function finalAttempt<T extends { attempt: number }>(rows: readonly T[], groupOf: (r: T) => string): T[] {
+  const top = new Map<string, number>();
+  for (const r of rows) top.set(groupOf(r), Math.max(top.get(groupOf(r)) ?? 0, r.attempt));
+  return rows.filter((r) => r.attempt === top.get(groupOf(r)));
+}
+
+// ---- output shapes (page data) ----------------------------------------------------------------------------------------------
+
+export interface Ctx { before: string; quote: string; after: string; located: boolean }
+const ctxOf = (c: QuoteContext): Ctx => ({ before: c.before, quote: c.quote, after: c.after, located: c.located });
+
+export interface Side {
+  present: boolean;
+  video_id: string;
+  detail_text?: string;
+  origin?: string | null;
+  event?: string | null;
+  ctx?: Ctx;
+  listen_t?: number | null;
+}
+
+export interface BuildOptions {
+  s2RunId?: string; s3RunId?: string; s4RunId?: string; recallRunId?: string;
+  sizes?: { s2: number; s3: number; s4: number };
+  minPerCode?: number;
+  withTranscripts?: boolean;
+  /** true: the blind S4 items carry a listen time. Default false (the YouTube page shows the upload date, which reveals which telling is earlier). */
+  blindLinks?: boolean;
+}
+
+export interface BuildResult {
+  items: Record<string, unknown>;
+  itemsAfter: Record<string, unknown>;
+  transcripts: Record<string, unknown> | null;
+  key: Record<string, unknown>;
+  report: string[];
+}
+
+const CODE_ORDER: readonly ChangeCode[] = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'OMITTED', 'NEW', 'OTHER', 'NOT_COVERED'];
+
+/** Reads the runs, draws the samples, and returns the page data and the key (no file is written here). */
+export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<BuildResult> {
+  const ids = { s2: o.s2RunId ?? DEFAULT_RUNS.s2, s3: o.s3RunId ?? DEFAULT_RUNS.s3, s4: o.s4RunId ?? DEFAULT_RUNS.s4, recall: o.recallRunId ?? DEFAULT_RUNS.recall };
+  const sizes = o.sizes ?? SAMPLE_SIZES;
+  const minPerCode = o.minPerCode ?? S4_MIN_PER_CODE;
+  const report: string[] = [];
+
+  // ---- the runs, and what they must agree on
+  const s2 = await loadRun(db, ids.s2, 'S2');
+  const s3 = await loadRun(db, ids.s3, 'S3');
+  const s4 = await loadRun(db, ids.s4, 'S4');
+  const rc = await loadRun(db, ids.recall, 'S4');
+  const s3Plan = s3.params.plan as { s2_run_id: string; people: Array<{ person_code: string; videos: string[] }>; reuse?: unknown };
+  if (spanRuleOfRun(s3.params) !== SPAN_RULE_TILED) throw new CliError(`S3 run ${s3.id} used span rule ${spanRuleOfRun(s3.params)}, not ${SPAN_RULE_TILED}`);
+  if (detailSegmentRuleOfRun(s3.params) !== DETAIL_RULE_REASSIGN) throw new CliError(`S3 run ${s3.id} used detail segment rule ${detailSegmentRuleOfRun(s3.params)}, not ${DETAIL_RULE_REASSIGN}`);
+  if (s3Plan.reuse) throw new CliError(`S3 run ${s3.id} reuses rows of another run (long run); the pilot marking expects a pilot run`);
+  if (s3Plan.s2_run_id !== s2.id) throw new CliError(`S3 run ${s3.id} read S2 run ${s3Plan.s2_run_id}, not ${s2.id}`);
+  const s4Plan = s4.params.plan as { s3_run_id: string; pairs: Array<{ pair_id: string; person_code: string; a: string; b: string; kind: string }> };
+  if (s4Plan.s3_run_id !== s3.id) throw new CliError(`S4 run ${s4.id} read S3 run ${s4Plan.s3_run_id}, not ${s3.id}`);
+  if (spanRuleOfRun(s4.params) !== SPAN_RULE_TILED) throw new CliError(`S4 run ${s4.id} used span rule ${spanRuleOfRun(s4.params)}, not ${SPAN_RULE_TILED}`);
+  const recallParams = rc.params.recall_check as { primary_run_id: string; pair_ids: string[]; seed?: string } | undefined;
+  if (!recallParams) throw new CliError(`run ${rc.id} is not a recall check (no params.recall_check)`);
+  if (recallParams.primary_run_id !== s4.id) throw new CliError(`recall run ${rc.id} checks ${recallParams.primary_run_id}, not ${s4.id}`);
+  const snapshotRunId = String(s3.params.snapshot_run_id);
+  if (String(s4.params.snapshot_run_id) !== snapshotRunId) throw new CliError('the S3 and S4 runs use different snapshots');
+  const orderSeed = String(s4.params.order_seed ?? ALIGN_ORDER_SEED);
+  const personOf = new Map<string, string>();
+  for (const p of s3Plan.people) for (const v of p.videos) personOf.set(v, p.person_code);
+  const videos = [...personOf.keys()].sort(compareStr);
+  report.push(`runs: S2 ${s2.id}, S3 ${s3.id}, S4 ${s4.id} (${s4.model ?? 'model not recorded'}), recall ${rc.id}; snapshot ${snapshotRunId}; ${videos.length} tellings of ${s3Plan.people.length} people`);
+
+  // ---- transcripts (verified against the frozen hashes, as every stage does), views and caption times
+  const snapshot = await readSnapshot(db, snapshotRunId);
+  const snapById = new Map(snapshot.map((r) => [r.video_id, r]));
+  const rowsOf = (vs: readonly string[]): SnapshotRow[] => vs.map((v) => { const r = snapById.get(v); if (!r) throw new CliError(`video ${v} is not in snapshot ${snapshotRunId}`); return r; });
+  const views = new Map<string, TextView>();
+  const captions = new Map<string, CaptionIndex | null>();
+  for (const page of chunk(videos, 20)) {
+    for await (const ts of fetchVerifiedTranscripts(db, rowsOf(page), { pageSize: 20, withTimestamps: true })) {
+      for (const t of ts) {
+        views.set(t.videoId, buildView(t.text));
+        captions.set(t.videoId, captionIndex(t.timestamped as TimestampedSegment[] | null | undefined));
+      }
+    }
+  }
+  const missingText = videos.filter((v) => !views.has(v));
+  if (missingText.length) throw new CliError(`no transcript returned for ${missingText.length} video(s), e.g. ${missingText.slice(0, 3).join(', ')}`);
+  const view = (v: string): TextView => views.get(v)!;
+  const listen = (v: string, tokFrom: number): number | null => (tokFrom < 0 ? null : listenAt(captions.get(v) ?? null, view(v), tokFrom));
+  const normalizedFormVideos = [...views].filter(([, w]) => w.form === 'normalized').map(([v]) => v);
+  if (normalizedFormVideos.length) report.push(`NOTE: ${normalizedFormVideos.length} video(s) are shown in normalised form (their original words could not be mapped one-to-one onto the normalised transcript)`);
+  const noCaptions = videos.filter((v) => !captions.get(v));
+  report.push(`caption times: ${videos.length - noCaptions.length} of ${videos.length} videos have timestamped captions${noCaptions.length ? `; no "Listen" link for ${noCaptions.length}` : ''}`);
+
+  // ---- S2 spans
+  const segRows = await readS2SegmentsFor(db, { s2_run_id: s2.id }, videos);
+  const eventOfSegment = new Map<number, string | null>();
+  for (const rows of segRows.values()) for (const r of rows) eventOfSegment.set(r.id, r.event_id);
+  interface SpanCand { id: number; video_id: string; seq: number; speaker: string; segment_type: string; start: number; endExcl: number }
+  const spanPool: SpanCand[] = [];
+  for (const v of videos) {
+    const rows: StoredSegment[] = segRows.get(v) ?? [];
+    const text = view(v).normalized;
+    for (const s of spansOfTelling(rows, SPAN_RULE_TILED, text)) spanPool.push({ id: s.id, video_id: v, seq: s.seq, speaker: s.speaker, segment_type: s.segment_type, start: s.start, endExcl: s.endExcl });
+  }
+  const s2Pick = rankSample(spanPool, (s) => String(s.id), SEEDS.s2, sizes.s2);
+  report.push(`S2: pool ${spanPool.length} spans, sampled ${s2Pick.length} (seed ${SEEDS.s2})`);
+
+  // ---- S3 details
+  const detailRows: DetailRow[] = [];
+  for (const ids2 of chunk(videos, 50)) detailRows.push(...await selectAllKeyset<DetailRow & Record<string, unknown>>(db, 'rt_details', DETAIL_COLS, 'id', (q) => q.eq('run_id', s3.id).in('video_id', ids2)));
+  const detailPool = finalAttempt(detailRows, (r) => r.video_id).filter((r) => r.row_kind === 'detail' && r.valid && r.telling_code === null && r.detail_text !== null && r.quote !== null && r.segment_type !== null);
+  const s3Pick = rankSample(detailPool, (d) => String(d.id), SEEDS.s3, sizes.s3);
+  report.push(`S3: pool ${detailPool.length} valid detail rows (origins: ${countBy(detailPool, (d) => d.origin ?? 'none')}), sampled ${s3Pick.length} (seed ${SEEDS.s3})`);
+
+  // ---- S4 primary rows
+  const alignRows = await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', s4.id).eq('check_role', 'primary'));
+  const aTop = finalAttempt(alignRows, (r) => r.pair_id);
+  const isCoded = (r: AlignRow) => r.valid && r.change_code !== null && judgementOf(r.error ?? null) === null;
+  const codedPool = aTop.filter(isCoded);
+  const counts: Record<string, number> = Object.fromEntries(CODE_ORDER.map((c) => [c, 0]));
+  for (const r of codedPool) counts[r.change_code!] = (counts[r.change_code!] ?? 0) + 1;
+  const alloc: Allocation = allocateStrata(counts, sizes.s4, minPerCode, CODE_ORDER);
+  const s4Pick: AlignRow[] = [];
+  for (const c of CODE_ORDER) s4Pick.push(...rankSample(codedPool.filter((r) => r.change_code === c), (r) => String(r.id), SEEDS.s4, alloc.take[c]));
+  const contradictions = codedPool.filter((r) => r.change_code === 'CONTRADICTORY').sort((a, b) => a.id - b.id);
+  report.push(`S4: pool ${codedPool.length} valid coded rows in ${new Set(codedPool.map((r) => r.pair_id)).size} pairs; counts ${CODE_ORDER.map((c) => `${c} ${counts[c]}`).join(', ')}`);
+  report.push(`S4 allocation (k=${minPerCode}, total ${sizes.s4}): ${CODE_ORDER.map((c) => `${c} ${alloc.take[c]}`).join(', ')}; allocated ${alloc.allocated}; CONTRADICTORY for review: ${contradictions.length}`);
+
+  // ---- recall disagreements
+  const pairIds = [...recallParams.pair_ids].sort(compareStr);
+  const recallAll: AlignRow[] = [];
+  for (const ids2 of chunk(pairIds, 50)) recallAll.push(...await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', rc.id).eq('check_role', 'recall_check').in('pair_id', ids2)));
+  const primaryOfPairs = alignRows.filter((r) => pairIds.includes(r.pair_id));
+  const cmp = compareRecall(pairIds, primaryOfPairs, recallAll);
+  report.push(`recall: ${cmp.pairs} pairs; CONTRADICTORY by both ${cmp.both}; recall only ${cmp.recallOnly.length}; primary only ${cmp.primaryOnly.length}; same-event verdict differs ${cmp.sameEventDiffs.length}; pairs without a valid answer: primary ${cmp.pairsWithoutAnswer.primary.length}, recall ${cmp.pairsWithoutAnswer.recall.length}`);
+
+  // ---- details behind the S4 rows (the S3 rows the alignments name)
+  const need = new Set<number>();
+  for (const r of [...s4Pick, ...contradictions]) { if (r.detail_id_a !== null) need.add(r.detail_id_a); if (r.detail_id_b !== null) need.add(r.detail_id_b); }
+  for (const d of [...cmp.recallOnly, ...cmp.primaryOnly]) { need.add(d.detail_id_a); need.add(d.detail_id_b); }
+  const detailById = new Map<number, DetailRow>();
+  for (const idc of chunk([...need].sort((a, b) => a - b), 100)) {
+    for (const r of await selectAllKeyset<DetailRow & Record<string, unknown>>(db, 'rt_details', DETAIL_COLS, 'id', (q) => q.eq('run_id', s3.id).in('id', idc))) detailById.set(r.id, r);
+  }
+  const missingDetails = [...need].filter((i) => !detailById.has(i));
+  if (missingDetails.length) throw new CliError(`${missingDetails.length} detail row(s) named by S4 rows are not in S3 run ${s3.id}, e.g. ${missingDetails.slice(0, 5).join(', ')}`);
+
+  const eventOfDetail = (d: DetailRow): string | null => (d.segment_id !== null ? eventOfSegment.get(d.segment_id) ?? null : null);
+  const side = (video_id: string, detailId: number | null, links = true, withEvent = true): Side => {
+    if (detailId === null) return { present: false, video_id };
+    const d = detailById.get(detailId)!;
+    const q = quoteContext(view(video_id), d.quote, d.quote_norm_offset, 60);
+    return { present: true, video_id, detail_text: d.detail_text ?? '', origin: d.origin, ...(withEvent ? { event: eventOfDetail(d) } : {}), ctx: ctxOf(q), ...(links ? { listen_t: listen(video_id, q.tokFrom) } : {}) };
+  };
+
+  // ---- assemble
+  type Item = Record<string, unknown> & { ref: string; kind: Kind };
+  const keyItems: Record<string, Record<string, unknown>> = {};
+  const mk = (kind: Kind, ref: string, targetId: string, targetTable: string | null, extraItem: Record<string, unknown>, extraKey: Record<string, unknown>, ai: Record<string, unknown> | null): Item => {
+    if (keyItems[ref]) throw new Error(`duplicate ref ${ref}`);
+    keyItems[ref] = { kind, target_table: targetTable, target_id: targetId, sample_id: SAMPLE_ID[kind], shown_ai_answer: SHOWN_AI_ANSWER[kind], ...(ai ? { ai } : {}), ...extraKey };
+    return { ref, kind, target_id: targetId, ...extraItem };
+  };
+
+  const s2Items = s2Pick.map((sp): Item => {
+    const v = view(sp.video_id), t: SpanText = spanText(v, sp.start, sp.endExcl);
+    const sn = snapById.get(sp.video_id)!;
+    return mk('s2_span', `s2-${sp.id}`, String(sp.id), TARGET_TABLE.s2_span, {
+      video_id: sp.video_id, title: sn.title, channel: sn.channel_name, listen_t: listen(sp.video_id, t.tokFrom),
+      ai: { speaker: sp.speaker, segment_type: sp.segment_type },
+      span: { words: t.words, head: t.head, gap_words: t.gapWords, tail: t.tail, before: t.before, after: t.after },
+    }, { video_id: sp.video_id, person_code: personOf.get(sp.video_id), seq: sp.seq }, { speaker: sp.speaker, segment_type: sp.segment_type });
+  });
+
+  const s3Items = s3Pick.map((d): Item => {
+    const q = quoteContext(view(d.video_id), d.quote, d.quote_norm_offset, 60);
+    const sn = snapById.get(d.video_id)!;
+    return mk('s3_detail', `s3-${d.id}`, String(d.id), TARGET_TABLE.s3_detail, {
+      video_id: d.video_id, title: sn.title, channel: sn.channel_name, listen_t: listen(d.video_id, q.tokFrom),
+      detail_text: d.detail_text, ctx: ctxOf(q), ai: { origin: d.origin, segment_type: d.segment_type },
+    }, { video_id: d.video_id, person_code: personOf.get(d.video_id), seq: d.seq, quote_located: q.located }, { origin: d.origin, segment_type: d.segment_type });
+  });
+
+  /** The A and B of the model's view of a stored row (a = earlier): A is the later telling when the pair's coin says swapped. */
+  const modelSides = (r: AlignRow, links = true, blind = false) => {
+    const swapped = assignmentSwapped(orderSeed, r.pair_id);
+    const [va, da, vb, db2] = swapped ? [r.video_id_b, r.detail_id_b, r.video_id_a, r.detail_id_a] : [r.video_id_a, r.detail_id_a, r.video_id_b, r.detail_id_b];
+    return { swapped, a: side(va, da, links, !blind), b: side(vb, db2, links, !blind) };   // blind: no event id either (a free-text slug could name the story part)
+  };
+  const aiOf = (r: AlignRow, swapped: boolean) => {
+    const code = r.change_code as ChangeCode;
+    const codeAb: ModelCode | ChangeCode = code === 'OMITTED' ? (swapped ? 'ONLY_B' : 'ONLY_A') : code === 'NEW' ? (swapped ? 'ONLY_A' : 'ONLY_B') : code;
+    return { code, subtype: r.similar_subtype, code_ab: codeAb, subtype_ab: storedSubtype(r.similar_subtype, swapped) };
+  };
+
+  const s4Items = s4Pick.map((r): Item => {
+    const m = modelSides(r, o.blindLinks === true, true);
+    return mk('s4_change_blind', `s4-${r.id}`, String(r.id), TARGET_TABLE.s4_change_blind, {
+      a: m.a, b: m.b,     // no story_part: NDE vs BACKSTORY is the confirmatory contrast and PROTOCOL 13 (2026-12-07, decision 2) hides it from the S4 model
+    }, { pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, story_part: r.story_part, one_sided: r.detail_id_a === null || r.detail_id_b === null }, aiOf(r, m.swapped));
+  });
+
+  const reviewItems = contradictions.map((r): Item => {
+    const m = modelSides(r);
+    return mk('s4_contradiction_review', `rv-${r.id}`, String(r.id), TARGET_TABLE.s4_contradiction_review, {
+      story_part: r.story_part, a: m.a, b: m.b, ai: { code: 'CONTRADICTORY' },
+    }, { pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, also_in_blind_sample: s4Pick.some((x) => x.id === r.id) }, aiOf(r, m.swapped));
+  });
+
+  // recall rulings (stored labelling: earlier telling first; the two models used different A/B coins, so A / B would mislead here)
+  const pairInfo = new Map(s4Plan.pairs.map((p) => [p.pair_id, p]));
+  const topOf = (rows: readonly AlignRow[]) => finalAttempt(rows, (r) => r.pair_id);
+  const primaryTop = topOf(primaryOfPairs), recallTop = topOf(recallAll);
+  const verdicts = {
+    primary: pairStates(pairIds.map((id) => ({ pair_id: id, person_code: '' })), primaryOfPairs.map((r) => ({ ...r, error: r.error ?? null }))),
+    recall: pairStates(pairIds.map((id) => ({ pair_id: id, person_code: '' })), recallAll.map((r) => ({ ...r, error: r.error ?? null }))),
+  };
+  const answerOf = (rows: readonly AlignRow[], pair: string, a: number, b: number, which: 'primary' | 'recall') => {
+    const mine = rows.filter((r) => r.pair_id === pair && r.valid && r.change_code !== null && judgementOf(r.error ?? null) === null);
+    const both = mine.find((r) => r.detail_id_a === a && r.detail_id_b === b);
+    if (both) return { kind: 'paired', code: both.change_code, subtype: both.similar_subtype, story_part: both.story_part };
+    const ra = mine.find((r) => r.detail_id_a === a), rb = mine.find((r) => r.detail_id_b === b);
+    if (ra || rb) return { kind: 'split', earlier_code: ra?.change_code ?? null, later_code: rb?.change_code ?? null, paired_with_other: [ra, rb].some((x) => x && x.detail_id_a !== null && x.detail_id_b !== null) };
+    return { kind: 'none', same_event: verdicts[which].get(pair)!.verdict as PairVerdict };
+  };
+  const recallItems: Item[] = [];
+  const addDetailRuling = (type: 'recall_only' | 'primary_only', d: { pair_id: string; detail_id_a: number; detail_id_b: number }) => {
+    const rows = type === 'recall_only' ? recallTop : primaryTop;
+    const row = rows.find((r) => r.pair_id === d.pair_id && r.valid && r.change_code === 'CONTRADICTORY' && r.detail_id_a === d.detail_id_a && r.detail_id_b === d.detail_id_b);
+    if (!row) throw new Error(`recall item ${type} ${d.pair_id} ${d.detail_id_a}:${d.detail_id_b}: its CONTRADICTORY row was not found in the final attempt`);
+    const pr = pairInfo.get(d.pair_id);
+    if (!pr) throw new Error(`recall pair ${d.pair_id} is not in the plan of S4 run ${s4.id}`);
+    const primary = answerOf(primaryTop, d.pair_id, d.detail_id_a, d.detail_id_b, 'primary'), recall = answerOf(recallTop, d.pair_id, d.detail_id_a, d.detail_id_b, 'recall');
+    recallItems.push(mk('recall_ruling', `rc-${type === 'recall_only' ? 'ro' : 'po'}-${row.id}`, String(row.id), TARGET_TABLE.recall_ruling, {
+      type, story_part: row.story_part, earlier: side(pr.a, d.detail_id_a), later: side(pr.b, d.detail_id_b), primary, recall,
+    }, { type, pair_id: d.pair_id, person_code: pr.person_code, video_id_a: pr.a, video_id_b: pr.b, row_run_id: type === 'recall_only' ? rc.id : s4.id }, { type, primary, recall }));
+  };
+  for (const d of cmp.recallOnly) addDetailRuling('recall_only', d);
+  for (const d of cmp.primaryOnly) addDetailRuling('primary_only', d);
+  for (const d of cmp.sameEventDiffs) {
+    const pr = pairInfo.get(d.pair_id);
+    if (!pr) throw new Error(`recall pair ${d.pair_id} is not in the plan of S4 run ${s4.id}`);
+    const judgement = (rows: readonly AlignRow[]) => rows.find((r) => r.pair_id === d.pair_id && judgementOf(r.error ?? null) !== null && !['not_retried_allowance', 'not_retried_cap', 'no_api_answer'].includes(judgementOf(r.error ?? null)!));
+    const ev = (r: AlignRow | undefined) => (r ? {
+      earlier: ctxOf(quoteContext(view(pr.a), r.quote_a, r.quote_a_norm_offset, 40)), later: ctxOf(quoteContext(view(pr.b), r.quote_b, r.quote_b_norm_offset, 40)),
+    } : null);
+    const jp = judgement(primaryTop), jr = judgement(recallTop);
+    recallItems.push(mk('recall_ruling', `rc-se-${sha256Hex(d.pair_id).slice(0, 12)}`, `same_event:${d.pair_id}`, null, {
+      type: 'same_event', earlier: { present: true, video_id: pr.a, listen_t: null }, later: { present: true, video_id: pr.b, listen_t: null },
+      primary: { verdict: d.primary, evidence: ev(jp) }, recall: { verdict: d.recall, evidence: ev(jr) },
+    }, { type: 'same_event', pair_id: d.pair_id, person_code: pr.person_code, video_id_a: pr.a, video_id_b: pr.b }, { type: 'same_event', primary: d.primary, recall: d.recall }));
+  }
+
+  // ---- order, second checker, numbering
+  const finish = (kind: Kind, list: Item[]): Item[] => {
+    const second = secondCheckerIds(list.map((x) => x.ref), SEEDS.second, kind);
+    return shuffled(list, (x) => x.ref, `${SEEDS.order}:${kind}`).map((x, i) => {
+      keyItems[x.ref].n = i + 1;
+      keyItems[x.ref].second_checker = second.has(x.ref);
+      return { ...x, n: i + 1, second_checker: second.has(x.ref) };
+    });
+  };
+  const s2F = finish('s2_span', s2Items), s3F = finish('s3_detail', s3Items), s4F = finish('s4_change_blind', s4Items);
+  const rvF = finish('s4_contradiction_review', reviewItems), rcF = finish('recall_ruling', recallItems);
+
+  const buildId = sha256Hex(canonicalJson({ FORMAT, SEEDS, ids, sizes, minPerCode, refs: Object.keys(keyItems).sort(compareStr) })).slice(0, 16);
+  const count = (xs: Item[]) => ({ n: xs.length, n_second: xs.filter((x) => x.second_checker).length });
+
+  // transcripts of the videos behind the S4 items (coverage cannot be judged from two quotes)
+  let transcripts: Record<string, unknown> | null = null;
+  if (o.withTranscripts !== false) {
+    const vs = new Set<string>();
+    for (const x of [...s4F, ...rvF, ...rcF]) {
+      for (const k of ['a', 'b', 'earlier', 'later'] as const) { const s = (x as Record<string, unknown>)[k] as { video_id?: string } | undefined; if (s?.video_id) vs.add(s.video_id); }
+    }
+    transcripts = { format: FORMAT, build_id: buildId, videos: Object.fromEntries([...vs].sort(compareStr).map((v) => [v, view(v).chunks.join(' ')])) };
+  }
+
+  const items = {
+    format: FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, sizes, has_transcripts: transcripts !== null, blind_links: o.blindLinks === true,
+    sections: {
+      s2_span: count(s2F), s3_detail: count(s3F), s4_change_blind: count(s4F),
+      s4_contradiction_review: count(rvF), recall_ruling: count(rcF),
+    },
+    after_blind: { file: 'items-after.json', kinds: AFTER_BLIND_KINDS },
+    codebook: CODEBOOK,
+    items: [...s2F, ...s3F, ...s4F],
+  };
+  const itemsAfter = { format: FORMAT, build_id: buildId, items: [...rvF, ...rcF] };
+  const key = {
+    format: KEY_FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, snapshot_run_id: snapshotRunId, sizes, second_checker_share: SECOND_CHECKER_SHARE,
+    s4_order_seed: orderSeed,
+    pools: { s2_spans: spanPool.length, s3_details: detailPool.length, s4_coded_rows: codedPool.length, s4_contradictory: contradictions.length },
+    s4_sampling: {
+      rule: 'every code gets min(count, k); the remaining slots are shared in proportion to what is left of each code (count - min(count, k)), by largest remainder',
+      allocation: alloc,
+      weights: Object.fromEntries(CODE_ORDER.map((c) => [c, alloc.take[c] > 0 ? counts[c] / alloc.take[c] : null])),
+    },
+    recall: { pairs: cmp.pairs, both: cmp.both, recall_only: cmp.recallOnly.length, primary_only: cmp.primaryOnly.length, same_event_differs: cmp.sameEventDiffs.length, pairs_without_answer: cmp.pairsWithoutAnswer },
+    items: Object.fromEntries(Object.entries(keyItems).sort(([x], [y]) => compareStr(x, y))),
+  };
+  report.push(`build_id ${buildId}; items: S2 ${s2F.length}, S3 ${s3F.length}, S4 blind ${s4F.length}, contradiction review ${rvF.length}, recall rulings ${rcF.length}; second checker: ${[s2F, s3F, s4F, rvF, rcF].map((x) => count(x).n_second).join('/')}`);
+  return { items, itemsAfter, transcripts, key, report };
+}
+
+function countBy<T>(xs: readonly T[], f: (x: T) => string): string {
+  const m = new Map<string, number>();
+  for (const x of xs) m.set(f(x), (m.get(f(x)) ?? 0) + 1);
+  return [...m].sort(([a], [b]) => compareStr(a, b)).map(([k, n]) => `${k} ${n}`).join(', ');
+}
+
+export interface Deps { db?: Db; log?: (line: string) => void }
+
+export async function main(argv: string[], deps: Deps = {}): Promise<void> {
+  const log = deps.log ?? ((l: string) => console.log(l));
+  const parsed = parseCli(argv, OPTIONS);
+  if (parsed.help) { log(helpText('s6/build-pilot-marking.ts', 'Build the section 8a pilot marking data (read-only on the database; writes under out/pilot-marking/).', OPTIONS)); return; }
+  const outDir = path.resolve(str(parsed.values['out-dir']) ?? PILOT_MARKING_DIR);
+  const dry = parsed.values['dry-run'] === true;
+  const db = deps.db ?? createRtServiceClient();
+  const r = await buildPilotMarking(db, {
+    s2RunId: str(parsed.values['s2-run']), s3RunId: str(parsed.values['s3-run']), s4RunId: str(parsed.values['s4-run']), recallRunId: str(parsed.values['recall-run']),
+    withTranscripts: parsed.values['no-transcripts'] !== true, blindLinks: parsed.values['blind-links'] === true,
+  });
+  for (const l of r.report) log(l);
+  if (dry) { log('dry run: no file written'); return; }
+  mkdirSync(outDir, { recursive: true });
+  const files: Array<[string, unknown]> = [['items.json', r.items], ['items-after.json', r.itemsAfter], ['key.json', r.key]];
+  if (r.transcripts) files.push(['transcripts.json', r.transcripts]);
+  for (const [name, data] of files) {
+    const text = JSON.stringify(data);
+    writeFileSync(path.join(outDir, name), text);
+    log(`wrote ${path.join(outDir, name)} (${(text.length / 1024).toFixed(0)} KB)`);
+  }
+  log('items.json, items-after.json and transcripts.json go on the page; key.json (the answer key) stays on this machine.');
+}
+
+if (isDirectRun('s6/build-pilot-marking') || isDirectRun('s6\\build-pilot-marking')) runCli(main);

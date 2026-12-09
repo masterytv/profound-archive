@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pilot Gate Marking (PROTOCOL 8a)</title>
+<meta name="claude:search" content="A marking sheet for the Retelling Study pilot gate. The marker checks sampled AI segmentations (speaker and segment type), AI-extracted details (is the quote real, is the speaker right, is it one detail), classifies pairs of details blind with the change-code codebook, then reviews every AI-coded contradiction and rules on the disagreements of a second model. Progress is saved per marker. Like a gold-set review or inter-rater coding form.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap">
+<style>
+/* Design intent. This file is CODE ONLY: no transcript, quote, title, person code or answer key. It loads items.json from its own folder
+   (the S2 spans, the S3 details, the blind S4 items) and, only after the marker has answered every blind item, items-after.json (the AI-coded
+   contradictions and the second model's disagreements, which show AI answers). transcripts.json is read only when a marker opens a full transcript.
+   VOICE: clinical and calm; a research coding form, nothing decorative.
+   IDEA: a coding sheet in five sections; the section that shows AI answers to a blind task stays closed until the blind work is done.
+   PICTURE: the item card: the text under check, the AI's answer in a tinted box, the marker's questions under it.
+   COLOUR and TYPE: white ground, deep teal ink accent, verdict colours green and brick; Plex Sans, Source Serif for transcript text.
+   LAYOUT: title, sticky bar with progress and marker, section tabs, then the cards; two-column pairs stack below 700px.
+   SAVING: claude db and user capabilities (collection marks8a, doc id = uid + '__' + role + '__' + ref), localStorage fallback, copy-marks backup. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111615);--panel:light-dark(#f4f7f6,#182020);--ink:light-dark(#16201e,#e4ebe9);--muted:light-dark(#5a6764,#9aa8a4);
+--line:light-dark(#dbe3e1,#2a3533);--acc:light-dark(#1f6b62,#71c2b4);--acc-ink:light-dark(#fff,#0c1514);
+--ok:light-dark(#2d7a4c,#6fcf95);--ok-soft:light-dark(#e2f2e8,#183326);--bad:light-dark(#a8432f,#ee9a86);--bad-soft:light-dark(#f8e5e0,#3a221c);
+--ai:light-dark(#eef2fb,#1b2233);--ai-line:light-dark(#b9c6e6,#3a4a74);--hl:light-dark(#ffe58a,#5c4a0e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,14px) 64px}
+header{padding:32px 0 8px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 10px;font-weight:600;text-wrap:balance}
+.lede{color:var(--muted);max-width:76ch;margin:0 0 6px}.lede b{color:var(--ink);font-weight:500}
+.bar{position:sticky;top:0;z-index:4;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0;display:grid;gap:10px}
+.row{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between}
+.count{font-variant-numeric:tabular-nums;font-size:15px}.count b{font-size:20px;font-weight:600}
+.meter{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label.sm{font-size:13px;color:var(--muted)}
+select,input[type=text],textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+textarea{width:100%;min-height:44px;resize:vertical}
+button{font:inherit;cursor:pointer;min-height:44px;min-width:44px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 14px}
+button:disabled{cursor:not-allowed;opacity:.55}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pill[aria-pressed=true],.tab[aria-selected=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+.tab{font-size:14px}.tab small{opacity:.85;font-variant-numeric:tabular-nums}
+.status{font-size:13px;color:var(--muted);min-height:1.3em}.status.warn,.warn{color:var(--bad)}
+.intro{margin:18px 0 0;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--muted);font-size:15px}
+.intro b{color:var(--ink);font-weight:500}
+.card{border:1px solid var(--line);border-radius:12px;margin:22px 0;overflow:hidden;background:var(--bg)}
+.card.done{border-color:var(--ok)}
+.chead{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
+.chead b{color:var(--ink);font-weight:600}
+.body{padding:14px 16px;display:grid;gap:10px}
+.meta{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 12px}
+.meta a,.pt a{color:var(--acc);font-weight:500;font-size:14px}
+.ai{background:var(--ai);border:1px solid var(--ai-line);border-radius:8px;padding:8px 12px;font-size:14px}.ai b{font-weight:600}
+.txt{font-family:"Source Serif 4",Georgia,serif;font-size:16px;line-height:1.6;margin:0;color:var(--ink)}
+.txt .out{color:var(--muted)}
+.txt mark{background:var(--hl);color:var(--ink);border-radius:2px;padding:0 1px}
+.gap{display:inline-block;margin:0 .3em;padding:0 .5em;border:1px dashed var(--line);border-radius:6px;font:13px "IBM Plex Sans",sans-serif;color:var(--muted)}
+.detail{font-size:17px;font-weight:600;line-height:1.35;margin:0}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid var(--line)}
+.pt{padding:14px 16px;display:grid;gap:8px;align-content:start}.pt+.pt{border-left:1px solid var(--line)}
+.tag{font-size:12px;font-weight:600;color:var(--acc);letter-spacing:.02em}
+.none{color:var(--muted);font-style:italic}
+.q{display:grid;gap:6px;padding-top:6px;border-top:1px dashed var(--line)}
+.ql{font-weight:500}.ql small{color:var(--muted);font-weight:400}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opts button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+.opts .no[aria-pressed=true]{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.opts .yes[aria-pressed=true]{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
+.opts .cannot_tell[aria-pressed=true]{background:var(--panel);border-color:var(--ink);color:var(--ink)}
+.codes{display:grid;gap:6px}
+.code{display:grid;grid-template-columns:minmax(150px,200px) minmax(0,1fr);gap:4px 12px;align-items:center}
+.code button{text-align:left}.code button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:600}
+.def{font-size:14px;color:var(--muted)}
+.sub{margin-left:16px;padding-left:12px;border-left:3px solid var(--line)}
+.foot{padding:12px 16px;border-top:1px solid var(--line)}
+details{color:var(--muted)}details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--acc);font-weight:500}
+details pre,.trbox{white-space:pre-wrap;font:14px/1.55 "Source Serif 4",Georgia,serif;background:var(--panel);padding:10px;border-radius:8px;max-height:320px;overflow:auto;color:var(--ink)}
+.empty{padding:40px 0;color:var(--muted);text-align:center}
+.lock{margin:22px 0;padding:18px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:grid;gap:10px}
+.lock b{font-weight:600}
+.rc{display:grid;gap:4px}.rc .ans2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.rc .ai{margin:0}
+@media(max-width:700px){.pair,.rc .ans2{grid-template-columns:minmax(0,1fr)}.pt+.pt{border-left:0;border-top:1px solid var(--line)}.code{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.meter i{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>Pilot gate marking</h1>
+<p class="lede">Five short sections. <b>1 and 2</b> check what the AI did to a transcript (is it right?). <b>3</b> is <b>blind</b>: you give the code for a pair of details without seeing the AI's code. <b>4 and 5</b> show AI answers, so they open only <b>after you have answered every item in section 3</b>; once you open them, your section 3 answers are locked.</p>
+<p class="lede">Choose "Can't tell" when the page does not give you enough to decide. Open a full transcript wherever one is offered. Every answer is saved as you go.</p>
+</header>
+
+<div class="bar" id="bar">
+ <div class="row">
+  <div class="count" id="count"><b>0</b> of 0 marked</div>
+  <div class="ctl">
+   <label class="sm" for="role">Marking as</label>
+   <select id="role"><option value="owner">Owner (every item)</option><option value="second_checker">Second checker (a 20% subset)</option></select>
+   <input type="text" id="who" placeholder="Your name" aria-label="Your name" size="12">
+  </div>
+ </div>
+ <div class="meter"><i id="meter"></i></div>
+ <div class="tabs" id="tabs" role="tablist" aria-label="Sections"></div>
+ <div class="row">
+  <div class="ctl" role="group" aria-label="Show">
+   <button class="pill" data-f="all" aria-pressed="true">All</button>
+   <button class="pill" data-f="todo" aria-pressed="false">Unmarked</button>
+   <button id="next">Next unmarked</button>
+  </div>
+  <div class="status" id="status" aria-live="polite">Loading…</div>
+ </div>
+</div>
+
+<div id="intro"></div>
+<main id="list"><p class="empty">Loading the items…</p></main>
+
+<details><summary>Backup: copy my marks as text</summary>
+<p>Marks save to this page automatically. If saving fails, copy this and paste it to Claude.</p>
+<button id="copy">Copy marks</button><pre id="dump"></pre></details>
+</div>
+<script>
+{
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/*PURE-BEGIN (no DOM in this block: a test runs it and compares it with scripts/retelling-study/s6/pilot-config.ts checkFields)*/
+const SPEAKERS=['EXPERIENCER','INTERVIEWER','OTHER'], TYPES=['NDE','BACKSTORY','AFTER','OTHER'], SUBTYPES=['MORE_SPECIFIC','LESS_SPECIFIC','OTHER_SHIFT'], YN=['yes','no','cannot_tell'];
+const BLIND_CODES=['CONSISTENT','SIMILAR','CONTRADICTORY','ONLY_A','ONLY_B','OTHER','NOT_COVERED','NOT_SAME_DETAIL','CANNOT_TELL'];
+const REVIEW_CODES=BLIND_CODES.filter(c=>c!=='CONTRADICTORY'&&c!=='CANNOT_TELL');
+const VERDICTS=['agree','disagree','cannot_tell'], RULINGS=['primary_right','recall_right','both_wrong','cannot_tell'];
+const KINDS=['s2_span','s3_detail','s4_change_blind','s4_contradiction_review','recall_ruling'];
+const BLIND_KINDS=['s4_change_blind'], AFTER_KINDS=['s4_contradiction_review','recall_ruling'];
+const inList=(l,v)=>typeof v==='string'&&l.includes(v);
+/** null when the answers of a mark are complete and well formed for its kind, else a short reason. */
+function fieldsError(kind,f){
+ if(!f||typeof f!=='object')return 'no fields';
+ if(kind==='s2_span'){
+  if(!inList(YN,f.speaker_right))return 'speaker_right missing'; if(!inList(YN,f.type_right))return 'type_right missing';
+  if(f.speaker_right==='no'&&!inList(SPEAKERS,f.correct_speaker))return 'correct_speaker missing'; if(f.speaker_right!=='no'&&f.correct_speaker!=null)return 'correct_speaker given without a no';
+  if(f.type_right==='no'&&!inList(TYPES,f.correct_type))return 'correct_type missing'; if(f.type_right!=='no'&&f.correct_type!=null)return 'correct_type given without a no';
+  return null}
+ if(kind==='s3_detail'){for(const k of ['quote_real','speaker_right','one_detail'])if(!inList(YN,f[k]))return k+' missing';return null}
+ if(kind==='s4_change_blind'){
+  if(!inList(BLIND_CODES,f.code))return 'code missing'; if(f.code==='SIMILAR'&&!inList(SUBTYPES,f.subtype))return 'subtype missing for SIMILAR';
+  if(f.code!=='SIMILAR'&&f.subtype!=null)return 'subtype given without SIMILAR'; return null}
+ if(kind==='s4_contradiction_review'){
+  if(!inList(VERDICTS,f.verdict))return 'verdict missing';
+  if(f.verdict==='disagree'&&!inList(REVIEW_CODES,f.code))return 'the code you would give is missing';
+  if(f.verdict==='disagree'&&f.code==='SIMILAR'&&!inList(SUBTYPES,f.subtype))return 'subtype missing for SIMILAR';
+  if(f.verdict!=='disagree'&&(f.code!=null||f.subtype!=null))return 'code given without disagree';
+  if(f.code!=='SIMILAR'&&f.subtype!=null)return 'subtype given without SIMILAR'; return null}
+ if(kind==='recall_ruling')return inList(RULINGS,f.ruling)?null:'ruling missing';
+ return 'unknown kind'}
+const isComplete=(kind,f)=>fieldsError(kind,f)===null;
+/** A copy of the fields with one answer changed and the answers that depended on the old one removed. */
+function setField(kind,f,name,value){
+ const g={...(f||{}),[name]:value};
+ if(kind==='s2_span'){if(name==='speaker_right'&&value!=='no')delete g.correct_speaker;if(name==='type_right'&&value!=='no')delete g.correct_type}
+ if(kind==='s4_change_blind'&&name==='code'&&value!=='SIMILAR')delete g.subtype;
+ if(kind==='s4_contradiction_review'){if(name==='verdict'&&value!=='disagree'){delete g.code;delete g.subtype}if(name==='code'&&value!=='SIMILAR')delete g.subtype}
+ return g}
+const itemsFor=(items,role)=>items.filter(i=>role==='owner'||i.second_checker);
+const markKey=(role,ref)=>role+'__'+ref;
+/** Blind items this marker was given, and how many are answered completely. */
+function blindProgress(items,marks,role){
+ const b=itemsFor(items,role).filter(i=>BLIND_KINDS.includes(i.kind));
+ return {done:b.filter(i=>{const m=marks[markKey(role,i.ref)];return m&&m.complete}).length,total:b.length}}
+/** Sections that show AI answers are open only once the marker has unlocked them, and they can be unlocked only after the blind items are all answered. */
+const sectionLocked=(kind,unlocked)=>AFTER_KINDS.includes(kind)&&!unlocked;
+const canUnlock=(items,marks,role)=>{const p=blindProgress(items,marks,role);return p.done===p.total};
+const blindEditable=(kind,unlocked)=>!(BLIND_KINDS.includes(kind)&&unlocked);
+/*PURE-END*/
+
+const SECTIONS={
+ s2_span:{title:'1. Spans',label:'span',intro:'<b>Check the segmentation.</b> Each card is one stretch of a transcript that the AI marked as one segment, with who it says is speaking and what part of the story it is about. A few words just outside the span are shown in grey for context. If the span is long, the middle is left out and the gap says how many words.'},
+ s3_detail:{title:'2. Details',label:'detail',intro:'<b>Check the extracted details.</b> Each card is one detail the AI listed, with the passage it quoted for it (highlighted, with the words around it). Three questions: is the quote real, does the speaker match, and is it exactly one detail?'},
+ s4_change_blind:{title:'3. Change codes (blind)',label:'pair',intro:'<b>Blind.</b> The two tellings are called A and B; you are not told which was earlier. Read the two details (and the passage each came from) and choose the code from the codebook. You do not see the AI\'s code. Open the full transcript of a telling when you need to know whether it covered that part of the story. When every card here is answered you can open sections 4 and 5, and these answers lock.'},
+ s4_contradiction_review:{title:'4. Contradictions (AI code shown)',label:'pair',intro:'<b>Every pair the AI coded CONTRADICTORY.</b> Do you agree that the two versions cannot both be true? If not, which code would you give?'},
+ recall_ruling:{title:'5. Second model (disagreements)',label:'item',intro:'<b>Rulings.</b> A second model re-checked 15 pairs for contradictions. Where the two models differ, say which is right. Here the tellings are called earlier and later.'}
+};
+const ORIGIN={VOLUNTEERED:'the experiencer, unprompted or after an open question',SPECIFIC_Q:'the experiencer, after a specific or leading question',INTERVIEWER:'the interviewer',UNCLEAR:'unclear who said it'};
+const SPEAKER_L={EXPERIENCER:'the experiencer',INTERVIEWER:'the interviewer or host',OTHER:'someone else (another guest, a narrator, an ad read)'};
+const TYPE_L={NDE:'the experience itself, from the first unusual perception to the return',BACKSTORY:'the medical or physical circumstances: illness or accident, treatment, hospital, people present',AFTER:'recovery and after-effects',OTHER:'teaching, opinions, life before the event, anything else'};
+const STORED_L={CONSISTENT:'consistent',SIMILAR:'similar',CONTRADICTORY:'contradictory',OMITTED:'only in the earlier telling',NEW:'only in the later telling',OTHER:'other',NOT_COVERED:'not covered',NOT_SAME_DETAIL:'not the same detail'};
+const YNL={yes:'Yes',no:'No',cannot_tell:"Can't tell"};
+
+const S={DATA:null,AFTER:null,TRANS:null,db:null,uid:null,marks:{},unlocks:{},section:'s2_span',filter:'all'};
+const role=$('#role'), who=$('#who'), status=$('#status');
+try{role.value=localStorage.getItem('marks8a.role')||'owner';who.value=localStorage.getItem('marks8a.who')||''}catch(e){}
+const say=(t,warn)=>{status.textContent=t;status.classList.toggle('warn',!!warn)};
+const lsk=k=>'marks8a.'+(S.DATA?S.DATA.build_id:'x')+'.'+k;
+const unlocked=()=>!!S.unlocks[role.value];
+const allItems=()=>S.DATA?S.DATA.items.concat(S.AFTER?S.AFTER.items:[]):[];
+const mine=kind=>itemsFor(allItems(),role.value).filter(i=>i.kind===kind).sort((a,b)=>a.n-b.n);
+const rec=i=>S.marks[markKey(role.value,i.ref)];
+const done=i=>{const m=rec(i);return !!(m&&m.complete)};
+const total=kind=>{const c=S.DATA.sections[kind];return role.value==='owner'?c.n:c.n_second};
+const doneCount=kind=>mine(kind).filter(done).length;
+const yt=(id,t)=>'https://www.youtube.com/watch?v='+encodeURIComponent(id)+(t!=null?'&t='+t+'s':'');
+const fmt=t=>{t=Math.max(0,Math.floor(t));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return h?h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0'):m+':'+String(s).padStart(2,'0')};
+const listen=(id,t)=>t!=null?`<a href="${yt(id,t)}" target="_blank" rel="noopener">Listen ▶ at ${fmt(t)}</a>`:'<span class="meta">no time available for this passage</span>';
+const openYt=id=>`<a href="${yt(id)}" target="_blank" rel="noopener">Open on YouTube</a>`;
+
+function ctxHtml(c){
+ if(!c)return '';
+ if(!c.located)return `<p class="txt"><span class="warn">Not found where it was recorded. The quote as the AI gave it:</span> <mark>${esc(c.quote)}</mark></p>`;
+ return `<p class="txt">${c.before?'… <span class="out">'+esc(c.before)+'</span> ':''}<mark>${esc(c.quote)}</mark>${c.after?' <span class="out">'+esc(c.after)+'</span> …':''}</p>`}
+function yn(f,label,cur,hint){return `<div class="q" role="group" aria-label="${esc(label)}"><div class="ql">${label}${hint?` <small>${hint}</small>`:''}</div><div class="opts">${YN.map(v=>`<button class="${v}" data-f="${f}" data-v="${v}" aria-pressed="${cur===v}">${YNL[v]}</button>`).join('')}</div></div>`}
+function pick(f,label,list,cur,labels){return `<div class="q sub" role="group" aria-label="${esc(label)}"><div class="ql">${label}</div><div class="opts">${list.map(v=>`<button data-f="${f}" data-v="${v}" aria-pressed="${cur===v}">${esc(labels&&labels[v]?v+' ('+labels[v]+')':v)}</button>`).join('')}</div></div>`}
+
+function spanBody(i,f){
+ const s=i.span, ai=i.ai;
+ return `<div class="body"><div class="meta"><span>${esc(i.title||'untitled')}</span><span>${esc(i.channel||'')}</span><span>${s.words} words in this span</span>${listen(i.video_id,i.listen_t)}${openYt(i.video_id)}</div>
+ <div class="ai">The AI says: <b>${esc(SPEAKER_L[ai.speaker]||ai.speaker)}</b> is speaking, and the segment is about <b>${esc(ai.segment_type)}</b>.</div>
+ <p class="txt">${s.before?'<span class="out">… '+esc(s.before)+'</span> ':''}${esc(s.head)}${s.gap_words?` <span class="gap">[… ${s.gap_words} words …]</span> ${esc(s.tail)}`:''}${s.after?' <span class="out">'+esc(s.after)+' …</span>':''}</p>
+ ${yn('speaker_right','Is the speaker right?',f.speaker_right,'(grey words are outside the span)')}
+ ${f.speaker_right==='no'?pick('correct_speaker','Who is speaking?',SPEAKERS,f.correct_speaker,null):''}
+ ${yn('type_right','Is the segment type right?',f.type_right)}
+ ${f.type_right==='no'?pick('correct_type','What is it about?',TYPES,f.correct_type,null):''}
+ <details><summary>What the speakers and types mean</summary><p>Speakers: ${Object.entries(SPEAKER_L).map(([k,v])=>`<b>${k}</b>, ${v}`).join('; ')}.</p><p>Types: ${Object.entries(TYPE_L).map(([k,v])=>`<b>${k}</b>, ${v}`).join('; ')}.</p></details></div>`}
+
+function detailQuestions(f){
+ return yn('quote_real','Is the quote real?',f.quote_real,'(it supports the detail and is said in this video)')
+  +yn('speaker_right','Is the speaker right?',f.speaker_right,'(the person the AI names said it)')
+  +yn('one_detail','Is it exactly one detail?',f.one_detail,'(not two details run together, not several)')}
+
+function trigger(i,side){const s=i[side];if(!s||!S.DATA.has_transcripts||!s.video_id)return '';return `<details class="tr" data-side="${side}" data-v="${esc(s.video_id)}"><summary>Show the full transcript</summary><div class="trbox" aria-live="polite">Loading…</div></details>`}
+function sideHtml(i,side,name){
+ const s=i[side];
+ if(!s.present)return `<div class="pt"><div class="tag">${name}</div><p class="none">No detail from this telling was listed for this pair.</p>${trigger(i,side)}</div>`;
+ return `<div class="pt"><div class="tag">${name}</div><p class="detail">${esc(s.detail_text)}</p><div class="meta"><span>${esc(ORIGIN[s.origin]||s.origin||'')}</span>${s.event?`<span>event: ${esc(s.event)}</span>`:''}</div>${ctxHtml(s.ctx)}<div class="meta">${s.listen_t!==undefined?listen(s.video_id,s.listen_t):''}${i.kind==='s4_change_blind'?'':openYt(s.video_id)}</div>${trigger(i,side)}</div>`}
+function codeList(i,f,codes,editable){
+ const book=S.DATA.codebook.filter(c=>codes.includes(c.code));
+ return `<div class="q" role="group" aria-label="Code"><div class="ql">${i.kind==='s4_change_blind'?'Which code?':'Which code would you give?'} <small>(A and B are the labels on this page)</small></div><div class="codes">${book.map(c=>`<div class="code"><button data-f="code" data-v="${c.code}" aria-pressed="${f.code===c.code}" ${editable?'':'disabled'}>${esc(c.label)}</button><span class="def">${esc(c.definition)}</span></div>`).join('')}</div></div>
+ ${f.code==='SIMILAR'?`<div class="q sub" role="group" aria-label="Similar subtype"><div class="ql">Which kind of similar? <small>(B read against A)</small></div><div class="codes">${book.find(c=>c.code==='SIMILAR').subtypes.map(s=>`<div class="code"><button data-f="subtype" data-v="${s.code}" aria-pressed="${f.subtype===s.code}" ${editable?'':'disabled'}>${s.code}</button><span class="def">${esc(s.definition)}</span></div>`).join('')}</div></div>`:''}`}
+function pairBody(i,f,editable){
+ const blind=i.kind==='s4_change_blind';
+ return `<div class="body">${blind?'':`<div class="meta"><span>Story part: <b>${esc(i.story_part||'not given')}</b></span></div>`}${blind?'':`<div class="ai">The AI coded this pair <b>CONTRADICTORY</b>.</div>`}</div>
+ <div class="pair">${sideHtml(i,'a','Telling A')}${sideHtml(i,'b','Telling B')}</div>
+ <div class="body">${blind?codeList(i,f,BLIND_CODES,editable):`${verdictRow(f)}${f.verdict==='disagree'?codeList(i,f,REVIEW_CODES,editable):''}`}</div>`}
+function verdictRow(f){return `<div class="q" role="group" aria-label="Verdict"><div class="ql">Do you agree the two versions cannot both be true?</div><div class="opts">${VERDICTS.map(v=>`<button class="${v==='agree'?'yes':v==='disagree'?'no':'cannot_tell'}" data-f="verdict" data-v="${v}" aria-pressed="${f.verdict===v}">${v==='agree'?'Agree':v==='disagree'?'Disagree':"Can't tell"}</button>`).join('')}</div></div>`}
+
+function ansText(a){
+ if(!a)return '';
+ if(a.kind==='paired')return `Paired the two details and coded them <b>${esc(STORED_L[a.code]||a.code)}</b>${a.subtype?' ('+esc(a.subtype)+')':''}.`;
+ if(a.kind==='split')return `Did not pair these two details${a.paired_with_other?' with each other (each was paired with a different detail)':''}: the earlier detail is coded <b>${esc(a.earlier_code?(STORED_L[a.earlier_code]||a.earlier_code):'none')}</b>, the later one <b>${esc(a.later_code?(STORED_L[a.later_code]||a.later_code):'none')}</b>.`;
+ return `Made no alignment for these details (its same-event verdict for the pair: <b>${esc(a.same_event||'none')}</b>).`}
+function evidence(p,label){
+ const e=p.evidence;
+ return `<div class="ai"><b>${label}</b>: same event? <b>${esc(p.verdict)}</b>.${e?`<p class="txt">Earlier telling: ${ctxHtml(e.earlier)}Later telling: ${ctxHtml(e.later)}</p>`:' No evidence quotes were stored.'}</div>`}
+function recallBody(i,f){
+ const se=i.type==='same_event';
+ return `<div class="body"><div class="meta"><span>${se?'The two models disagree on whether the two tellings are about the same event.':i.type==='recall_only'?'Only the second (recall) model coded this pair CONTRADICTORY.':'Only the first (primary) model coded this pair CONTRADICTORY.'}</span>${i.story_part?`<span>Story part: <b>${esc(i.story_part)}</b></span>`:''}</div></div>
+ <div class="pair">${sideRcPair(i,'earlier','Earlier telling')}${sideRcPair(i,'later','Later telling')}</div>
+ <div class="body rc"><div class="ans2">${se?evidence(i.primary,'Primary model')+evidence(i.recall,'Recall model'):`<div class="ai"><b>Primary model</b>: ${ansText(i.primary)}</div><div class="ai"><b>Recall model</b>: ${ansText(i.recall)}</div>`}</div>
+ <div class="q" role="group" aria-label="Ruling"><div class="ql">Which is right?</div><div class="opts">${[['primary_right','Primary is right'],['recall_right','Recall is right'],['both_wrong','Both wrong'],['cannot_tell',"Can't tell"]].map(([v,l])=>`<button class="${v==='cannot_tell'?'cannot_tell':''}" data-f="ruling" data-v="${v}" aria-pressed="${f.ruling===v}">${l}</button>`).join('')}</div></div></div>`}
+function sideRcPair(i,side,name){
+ const s=i[side];
+ return `<div class="pt"><div class="tag">${name}</div>${s.detail_text?`<p class="detail">${esc(s.detail_text)}</p>${ctxHtml(s.ctx)}<div class="meta">${listen(s.video_id,s.listen_t)}${openYt(s.video_id)}</div>`:`<div class="meta">${openYt(s.video_id)}</div>`}${trigger(i,side)}</div>`}
+
+function card(i){
+ const r=rec(i)||{}, f=r.fields||{}, edit=blindEditable(i.kind,unlocked());
+ let body;
+ if(i.kind==='s2_span')body=spanBody(i,f);
+ else if(i.kind==='s3_detail')body=`<div class="body"><div class="meta"><span>${esc(i.title||'untitled')}</span><span>${esc(i.channel||'')}</span>${listen(i.video_id,i.listen_t)}${openYt(i.video_id)}</div><p class="detail">${esc(i.detail_text)}</p>${ctxHtml(i.ctx)}<div class="ai">The AI says: this was said by <b>${esc(ORIGIN[i.ai.origin]||i.ai.origin)}</b>, in a part about <b>${esc(i.ai.segment_type)}</b>.</div>${detailQuestions(f)}</div>`;
+ else if(i.kind==='recall_ruling')body=recallBody(i,f);
+ else body=pairBody(i,f,edit);
+ const note=`<div class="foot"><textarea rows="1" placeholder="Note (optional)" aria-label="Note for item ${i.n}" ${edit?'':'disabled'}>${esc(r.note||'')}</textarea></div>`;
+ return `<article class="card ${r.complete?'done':''}" id="c-${esc(i.ref)}" data-ref="${esc(i.ref)}"><div class="chead"><span><b>${SECTIONS[i.kind].label[0].toUpperCase()+SECTIONS[i.kind].label.slice(1)} ${i.n}</b></span><span>${r.complete?'Marked':r.fields&&Object.keys(r.fields).length?'Started':'Not marked yet'}${edit?'':' (locked)'}</span></div>${body}${note}</article>`}
+
+function render(){
+ if(!S.DATA)return;
+ const items=allItems(), tabs=$('#tabs');
+ tabs.innerHTML=KINDS.map(k=>{const lk=sectionLocked(k,unlocked());const tot=total(k);const d=AFTER_KINDS.includes(k)&&!S.AFTER?0:doneCount(k);return `<button class="tab" role="tab" data-k="${k}" aria-selected="${S.section===k}">${SECTIONS[k].title} <small>${lk?'locked':d+'/'+tot}</small></button>`}).join('');
+ const k=S.section, sec=SECTIONS[k];
+ const linkNote=k==='s4_change_blind'?(S.DATA.blind_links?' This build has Listen links here, but a YouTube page shows its upload date, which would tell you which telling is earlier: prefer the transcripts.':' There are no Listen or YouTube links in this section, because a YouTube page shows its upload date, which would tell you which telling is earlier. Use the transcripts.'):'';
+$('#intro').innerHTML=`<div class="intro">${sec.intro}${linkNote}</div>`;
+ const list=$('#list');
+ if(sectionLocked(k,unlocked())){
+  const p=blindProgress(items,S.marks,role.value), ready=canUnlock(items,S.marks,role.value);
+  $('#count').innerHTML='<b>0</b> of '+total(k)+' marked';$('#meter').style.width='0%';
+  list.innerHTML=`<div class="lock"><div><b>This section shows AI answers, so it stays closed until the blind section is finished.</b></div><div>Section 3: ${p.done} of ${p.total} answered.</div>${ready?`<div>Everything in section 3 is answered. Opening sections 4 and 5 locks your section 3 answers so they stay blind.</div><div><button id="unlock">Open sections 4 and 5 and lock section 3</button></div>`:`<div class="meta">Answer every item in section 3 to continue.</div>`}</div>`;
+  $('#dump').textContent=dumpText();return}
+ const ps=mine(k), n=ps.filter(done).length;
+ $('#count').innerHTML=`<b>${n}</b> of ${ps.length} marked`;
+ $('#meter').style.width=(ps.length?100*n/ps.length:0)+'%';
+ const show=ps.filter(p=>S.filter==='all'||!done(p));
+ list.innerHTML=show.length?show.map(card).join(''):`<p class="empty">${ps.length?'Every item in this section is marked.':'No items in this section for this marker.'}</p>`;
+ $('#dump').textContent=dumpText();
+}
+function dumpText(){
+ return 'marker_role,marker_name,kind,ref,complete,fields,note\n'+allItems().filter(i=>rec(i)).map(i=>{const r=rec(i);return [role.value,who.value,i.kind,i.ref,r.complete?'yes':'no',JSON.stringify(JSON.stringify(r.fields||{})),JSON.stringify(r.note||'')].join(',')}).join('\n')}
+
+async function persist(docKey,data){
+ try{localStorage.setItem(lsk('marks'),JSON.stringify(S.marks));localStorage.setItem(lsk('unlocks'),JSON.stringify(S.unlocks))}catch(e){}
+ if(!S.db){say('Saved in this browser only: copy your marks at the bottom.',true);return}
+ try{await S.db.collection(S.DATA.collection).doc(S.uid+'__'+docKey).set(data);say('Saved.')}
+ catch(e){say('Could not save to the page: '+(e&&e.message||e)+'. Your marks are kept in this browser.',true)}
+}
+const queue={};
+async function save(i,change){
+ const k=markKey(role.value,i.ref), prev=S.marks[k]||{}, now=new Date().toISOString();
+ let fields=prev.fields||{};
+ if(change.field!==undefined)fields=setField(i.kind,fields,change.field,change.value);
+ const r={...prev,build_id:S.DATA.build_id,ref:i.ref,kind:i.kind,target_id:i.target_id||i.ref,n:i.n,marker_role:role.value,marker_name:who.value.trim(),marker_uid:S.uid,presented_at:prev.presented_at||now,updated_at:now,fields,complete:isComplete(i.kind,fields),note:change.note!==undefined?change.note:(prev.note||'')};
+ S.marks[k]=r; render();
+ if(queue[k]){queue[k].again=r;return} queue[k]={};
+ try{let x=r;do{queue[k].again=null;await persist(k,x);x=queue[k].again}while(x)}finally{delete queue[k]}
+}
+const findItem=ref=>allItems().find(i=>i.ref===ref);
+const needName=()=>{if(who.value.trim())return false;say('Please enter your name first.',true);who.focus();return true};
+
+$('#list').addEventListener('click',e=>{
+ const u=e.target.closest('#unlock');
+ if(u){if(needName())return;if(!window.confirm('Open sections 4 and 5? Your section 3 answers will be locked.'))return;doUnlock();return}
+ const b=e.target.closest('button[data-f]');if(!b)return;
+ const i=findItem(b.closest('.card').dataset.ref);if(!i||!blindEditable(i.kind,unlocked()))return;
+ if(needName())return;
+ save(i,{field:b.dataset.f,value:b.dataset.v})});
+$('#list').addEventListener('change',e=>{
+ if(e.target.tagName!=='TEXTAREA')return;const c=e.target.closest('.card');if(!c)return;
+ const i=findItem(c.dataset.ref);if(!i||!blindEditable(i.kind,unlocked()))return;if(needName())return;save(i,{note:e.target.value})});
+$('#list').addEventListener('toggle',async e=>{
+ const d=e.target;if(!d.classList||!d.classList.contains('tr')||!d.open)return;
+ const box=d.querySelector('.trbox');if(box.dataset.done)return;
+ try{
+  if(!S.TRANS){const r=await fetch('transcripts.json');S.TRANS=await r.json();if(S.TRANS.build_id!==S.DATA.build_id)throw new Error('transcripts.json is from another build')}
+  const text=S.TRANS.videos[d.dataset.v];if(text==null)throw new Error('not in transcripts.json');
+  const i=findItem(d.closest('.card').dataset.ref), c=i&&i[d.dataset.side]&&i[d.dataset.side].ctx;
+  let html=esc(text);
+  if(c&&c.located&&c.quote){const probe=(c.before?c.before+' ':'')+c.quote,at=text.indexOf(probe);if(at>=0){const s=at+(c.before?c.before.length+1:0);html=esc(text.slice(0,s))+'<mark>'+esc(c.quote)+'</mark>'+esc(text.slice(s+c.quote.length))}}
+  box.innerHTML=html;box.dataset.done='1';const m=box.querySelector('mark');if(m)box.scrollTop=Math.max(0,m.offsetTop-box.offsetTop-80);
+ }catch(err){box.textContent='The transcript could not be loaded ('+(err&&err.message||err)+').'}
+},true);
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('.tab');if(!b)return;S.section=b.dataset.k;render();window.scrollTo({top:0})});
+document.querySelectorAll('.pill').forEach(b=>b.addEventListener('click',()=>{S.filter=b.dataset.f;document.querySelectorAll('.pill').forEach(x=>x.setAttribute('aria-pressed',x===b));render()}));
+$('#next').addEventListener('click',()=>{
+ const order=KINDS.filter(k=>!sectionLocked(k,unlocked()));
+ const start=order.indexOf(S.section);
+ for(let s=0;s<order.length;s++){const k=order[(start+s)%order.length];const p=mine(k).find(x=>!done(x));
+  if(p){if(S.section!==k){S.section=k;render()}let el=$('#c-'+CSS.escape(p.ref));if(!el){S.filter='todo';render();el=$('#c-'+CSS.escape(p.ref))}if(el)el.scrollIntoView({behavior:'smooth',block:'start'});return}}
+ say('Nothing left to mark in the open sections.')});
+role.addEventListener('change',async()=>{try{localStorage.setItem('marks8a.role',role.value)}catch(e){}if(unlocked())await loadAfter();render()});
+who.addEventListener('change',()=>{try{localStorage.setItem('marks8a.who',who.value)}catch(e){}});
+$('#copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#dump').textContent);say('Copied.')}catch(e){say('Copy was blocked: select the text below instead.',true)}});
+
+async function loadAfter(){
+ if(S.AFTER)return;
+ const r=await fetch(S.DATA.after_blind.file);const a=await r.json();
+ if(a.build_id!==S.DATA.build_id)throw new Error('items-after.json is from another build');
+ S.AFTER=a}
+async function doUnlock(){
+ const now=new Date().toISOString(), k='_unlock__'+role.value;
+ const u={build_id:S.DATA.build_id,kind:'_unlock',key:k,marker_role:role.value,marker_name:who.value.trim(),marker_uid:S.uid,unlocked_at:now,updated_at:now};
+ S.unlocks[role.value]=u;
+ try{await loadAfter()}catch(e){delete S.unlocks[role.value];say('Could not load the next sections: '+(e&&e.message||e),true);return}
+ S.section='s4_contradiction_review';render();await persist(k,u)}
+
+(async()=>{
+ try{const r=await fetch('items.json');S.DATA=await r.json()}catch(e){$('#list').innerHTML='<p class="empty">The items could not be loaded.</p>';say('Load failed.',true);return}
+ try{S.marks=JSON.parse(localStorage.getItem(lsk('marks'))||'{}');S.unlocks=JSON.parse(localStorage.getItem(lsk('unlocks'))||'{}')}catch(e){S.marks={};S.unlocks={}}
+ if(unlocked()){try{await loadAfter()}catch(e){say('Could not load the next sections: '+(e&&e.message||e),true)}}
+ render();say('Connecting to saved marks…');
+ const timer=setTimeout(()=>say('Saved marks are slow to load; marks you make are kept in this browser.',true),10000);
+ try{
+  S.db=await window.claude?.use?.('db');const user=await window.claude?.use?.('user');
+  S.uid=user?await user.id():null;
+  if(!S.db||!S.uid){clearTimeout(timer);S.db=null;say('Saving to the page is unavailable here; marks are kept in this browser.',true);return}
+  const snap=await S.db.collection(S.DATA.collection).get();clearTimeout(timer);
+  for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||x.build_id!==S.DATA.build_id)continue;
+   if(x.kind==='_unlock')S.unlocks[x.marker_role]=x;else S.marks[markKey(x.marker_role,x.ref)]=x}
+  if(unlocked()){try{await loadAfter()}catch(e){}}
+  render();say('Saved marks loaded.');
+ }catch(e){clearTimeout(timer);S.db=null;say('Could not reach saved marks; marks are kept in this browser.',true)}
+})();
+}
+</script>
+</body>
+</html>

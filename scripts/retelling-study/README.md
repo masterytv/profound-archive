@@ -14,8 +14,9 @@ This folder holds the two stages that need **no AI and no spend** (S0, S1) and t
 | S2 Segment | `s2/segment.ts` | Speaker and segment type per span, the narrated-reading flag, who the target person is (sections 6b, 7). **Paid** |
 | S3 Extract | `s3/extract.ts` | Details with origin codes, telling-level codes, SET_PIECE by code (sections 6a, 6c, 6e, 7). **Paid** |
 | S4 Align | `s4/align.ts` | Change codes for each pair of tellings, with the coverage rule (sections 5, 6d, 7). **Paid** |
+| S6 Pilot marking | `s6/` | The section 8a pilot gate: build the marking sample and page data, the page itself, import of the marks, scoring. **No API call; read-only except the one reviewed import** |
 
-S5 to S7 (hand checks, analysis) are not built yet. The migration already holds the tables they need.
+S5 and S7 (text baseline, analysis) are not built yet; the pilot part of S6 (hand checks) is built (see "§8a pilot marking (S6)" below). The migration already holds the tables they need.
 
 The pipeline follows the book-tally rules (`scripts/book-tally/README.md`, `SPEC.md`): append-only
 tables, run ids, deterministic and resumable scripts, every number traceable. Shared code is
@@ -668,3 +669,88 @@ $R/s3/extract.ts --pilot --reparse-from rt-s3-pilot-20261207-t --run-id rt-s3-pi
 # then S4 on it (S4 takes the span rule of its upstream S3 run; a non-default --run-id needs --upstream-run)
 $R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-r --upstream-run rt-s3-pilot-20261207-r --estimate --budget-usd <CAP>
 ```
+
+## §8a pilot marking (S6)
+
+The pilot gate of PROTOCOL 8a asks the owner to mark a sample of the pilot's AI output. This folder (`s6/`) builds the sample and the page, imports the marks into `rt_marks` and scores the gate. **None of it calls a model, and the only database write is `s6/import-pilot-marks.ts --write` (INSERT into `rt_marks`, run by a human after a dry run).** Everything that holds transcript text, quotes, titles, person codes or the answer key is written under `out/pilot-marking/` (gitignored); `s6/` holds code and the page only (a test fails otherwise).
+
+| File | Does |
+|---|---|
+| `s6/build-pilot-marking.ts` | Read-only. Draws the sample with fixed seeds and writes `items.json`, `items-after.json`, `transcripts.json` and `key.json` |
+| `s6/pilot-marking.html` | The marking page (code only; loads the json files from its own folder) |
+| `s6/import-pilot-marks.ts` | Maps the page's exported marks to `rt_marks` rows; dry run by default, `--write` appends |
+| `s6/score-pilot.ts` | Read-only. Each section 8a figure with n, a Wilson 95% interval and pass / fail |
+| `s6/pilot-config.ts`, `sampling.ts`, `text-view.ts` | Shared constants and answer checks; seeded sampling and the S4 allocation; readable text and listen times |
+
+### The sample
+
+Runs (defaults, each can be overridden): S2 `rt-s2-pilot-20261207`, S3 `rt-s3-pilot-20261207-r` (span rule `tiled-v1`, detail rule `reassign-v1`), S4 `rt-s4-pilot-20261207-r`, recall `rt-s4-recall-20261207-r`. The builder refuses a run that is not completed, a different span or detail rule, an S4 run that read another S3 run, or a recall run that checked another primary run.
+
+| Kind | Items | Drawn from |
+|---|---|---|
+| `s2_span` | 60 | every span (any speaker, any type) of every telling in the S3 run's plan, spans made by `spansOfTelling` under `tiled-v1` from each telling's final S2 attempt. Seed `rt-mark8a-s2-v1`. Target: `rt_segments.id` |
+| `s3_detail` | 100 | the **valid** `row_kind = 'detail'` rows of the final attempt of each telling in the S3 run, **whatever the origin** (VOLUNTEERED, SPECIFIC_Q, INTERVIEWER, UNCLEAR). Telling-code rows (MEANING, CERTAINTY, TEMPLATE_TERM, SET_PIECE) are not details and are not sampled; neither are invalid rows. Seed `rt-mark8a-s3-v1`. Target: `rt_details.id` |
+| `s4_change_blind` | 150 | the valid change-coded rows (`valid`, a `change_code`, not a same-event judgement row) of the final attempt of each pair of the primary S4 run, stratified (below). Seed `rt-mark8a-s4-v1`. Target: `rt_alignments.id` |
+| `s4_contradiction_review` | all | every valid `CONTRADICTORY` row of that run. A row that was also drawn into the blind 150 is marked blind first |
+| `recall_ruling` | all disagreements | what `compareRecall` (`s4/recall.ts`, the function behind `s4/align.ts --recall-report`) lists: pairs whose same-event verdict differs, `CONTRADICTORY` in the recall run only, `CONTRADICTORY` in the primary run only |
+
+Draws use `seedRank` (`lib/hash.ts`: sha256 of seed and id, smallest first), so a draw depends only on the seed and the ids, not on the order rows came back in. The order items are shown in is the same rank under `rt-mark8a-order-v1:<kind>`. The **second checker** gets 20% (rounded up) of each kind, ranked under `rt-mark8a-second-v1:<kind>`, flagged `second_checker` in the items; 12 / 20 / 30 of S2 / S3 / S4 blind.
+
+**S4 allocation.** Pool counts per code `n_c`, total 150, k = 10 (`S4_MIN_PER_CODE`): every code first gets `min(n_c, 10)`; the remaining slots are shared across the codes in proportion to `n_c - min(n_c, 10)`, by largest remainder (ties to the earlier of CONSISTENT, SIMILAR, CONTRADICTORY, OMITTED, NEW, OTHER, NOT_COVERED); a code never gets more than it has; if the whole pool is 150 or fewer, all of it is taken. Within a code, the rows with the lowest seeded ranks. The pool counts, the floor, the extra, the take and the per-code weights (`n_c / take_c`) are in `key.json` under `s4_sampling`. The sample over-represents rare codes, so the **unweighted** agreement (the figure PROTOCOL 8a words) and a **population-weighted** agreement are both scored. Recorded in PROTOCOL section 13, 2026-12-09.
+
+### What the owner sees, and blinding
+
+`items.json` holds the S2 spans, the S3 details and the blind S4 items. **A blind S4 item holds no AI code, no subtype, no pair id, no person code, no title, no date, no `story_part`, no segment type, no event label and not the stored earlier / later order** (a test checks every key and value of the 150). The story part (NDE or BACKSTORY) is the confirmatory contrast and PROTOCOL section 13 (2026-12-07, decision 2) hides it from the S4 model, so it stays in `key.json` and on the review and recall items only. **One-sided rows are only partly blind:** where a side has no detail (`present: false`) the present side settles which telling is A and which is B, and the model's pairing is shown. The scorer prints S4 agreement for two-sided and one-sided rows beside the overall figure (the overall stays the gate). It shows the two detail texts, their origin, and each detail's quote with about 60 words of context, as telling A and B: A is the telling the model saw as A, by the run's recorded coin (`params.order_seed`, `assignmentSwapped`), not the earlier one. The owner picks from the align-v1 codebook with a one-line definition on the page (`pilot-config.ts` `CODEBOOK`); `ONLY_A` / `ONLY_B` stand where the stored codes say OMITTED / NEW, and the SIMILAR subtypes read "B against A", as the model's prompt does. Two answers are not in the codebook: **Not the same detail** (the two shown should not have been paired; counts as a disagreement) and **Can't tell**. A single-detail row shows "no detail from this telling was listed", and a "Show the full transcript" box (from `transcripts.json`, the quote highlighted) so the owner can check whether the other telling covered that part of the story.
+
+**How the sections lock.** `items-after.json` holds the contradiction review and the recall rulings, which show AI answers. The page does not fetch it until the marker has pressed "Open sections 4 and 5" in the lock panel, which is offered only when every blind item that marker was given is answered completely (the owner: all 150; a second checker: their 30). Pressing it writes an unlock record (`kind: '_unlock'`, with the time), after which the page makes the blind answers read-only. The importer checks the same order from the export: it refuses review or recall marks from a marker who has no unlock record, who had not answered every blind item when unlocking, or who changed a blind answer after unlocking (`--allow-blind-order-violations` imports them anyway, tagged `fields.blind_order_violation`). The lock is a courtesy of the page, not a security boundary: `items-after.json` is reachable by URL, so a person who opens it by hand can read it; the real controls are the unlock record and the importer's order check, which makes a breach visible. Also, every page reads the whole `marks8a` collection, so a second checker could see the owner's marks (never the AI answers on the blind items, which are not in any mark).
+
+**Listen links.** Where `nde_vids.raw_timestamped_subtitles` exists, each passage has "Listen at m:ss" (`https://www.youtube.com/watch?v=<id>&t=<s>s`). The time is the start of the caption line holding the first 6 words of the span or quote, minus 3 seconds (as round 2 did, `dupcheck/build.py`); when those words occur more than once, the occurrence nearest to where the passage sits in the transcript (as a fraction of its length) is used (`text-view.ts` `listenSeconds`; the existing `alignTimestamp` takes the first occurrence). `fetchVerifiedTranscripts` got an optional `withTimestamps` for this; the hash check is on the text only. No time is shown when the captions are missing or the words are not found, and the build prints how many videos have captions. These links have only been tested on synthetic captions. **A YouTube page shows its upload date, which tells the owner which telling is earlier**, so the blind S4 items have **no Listen or YouTube links by default** (the section says to use the transcripts); `build-pilot-marking.ts --blind-links` opts in to listen times on them, and the page then warns. S2, S3, review and recall cards keep their links.
+
+**Readable text.** The pipeline works in the normalised transcript (lower case, no punctuation). The builder keeps the original whitespace-separated words and maps each normalised token to its word, so spans and quotes are shown as spoken with punctuation; the mapping is checked against the normalised transcript and, if it does not match for a video, that video is shown in normalised form (the build says so). Offsets are the pipeline's stored ones (`start` / `endExcl` of `tiledSpans`, `quote_norm_offset`), trusted only when the quote really sits there.
+
+### Marks in `rt_marks`
+
+| kind | target_table | answer | `shown_ai_answer` |
+|---|---|---|---|
+| `s2_span` | `rt_segments` | `correct` / `incorrect` / `cannot_tell` (fields: `speaker_right`, `type_right`, `correct_speaker`, `correct_type`) | true |
+| `s3_detail` | `rt_details` | same (fields: `quote_real`, `speaker_right`, `one_detail`) | true |
+| `s4_change_blind` | `rt_alignments` | the code in the **stored** labelling (CONSISTENT, SIMILAR, CONTRADICTORY, OMITTED, NEW, OTHER, NOT_COVERED), `NOT_SAME_DETAIL` or `cannot_tell`; fields keep the code as marked and the model's A / B order | **false** |
+| `s4_contradiction_review` | `rt_alignments` | `agree` / `disagree` / `cannot_tell` (+ `owner_code` on a disagreement) | true |
+| `recall_ruling` | `rt_alignments` (a same-event difference: null, `same_event:<pair_id>`) | `primary_right` / `recall_right` / `both_wrong` / `cannot_tell` | true |
+
+`sample_id` is the seed (`rt-mark8a-s2-v1`, `-s3-v1`, `-s4-v1`; `rt-mark8a-s4-contra-v1` and `rt-mark8a-recall-v1` for the two censuses). `marker_id` is a role code (`owner`, `second_checker_1`, ...), numbered by `markerCodes` of `s1/import-dup-marks.ts` over the marks of the file given; names and platform user ids are not stored (a test checks the rows). If a second checker marked in the duplicate check too, check that the numbering gives the same code before importing.
+
+### Scoring (`s6/score-pilot.ts`)
+
+Owner marks only (the latest row per target from `rt_latest_marks`), each figure with n and a Wilson 95% interval. **Policy:** a "can't tell" counts as not correct and not in agreement and stays in the denominator (the figure among answered items is printed beside it); unmarked items are left out of the denominator, and **a pass or fail is printed only when the owner has marked every item of the sample, otherwise the line says "pending"**. Scoring one owner only: if the owner marked under two platform user ids the marker ids come out as `owner_1`, `owner_2` and the scorer refuses (import the marks of one id, or ask for a decision).
+
+**THE gate lines** (definitions fixed before any mark was made, PROTOCOL section 13 row 2026-12-09, pending the owner's confirmation; `score-pilot.ts` prints them first as GATE 1 to 3):
+
+- **Gate 1, quote validity:** the share of the sampled S3 details (drawn only from details the code verified as valid) whose quote the owner marks as said in this video **and** supporting the detail (`quote_real = yes`); "can't tell" is not valid; at least 97%. This is stricter than the tally's verbatim check, which only shows the quote is in the transcript.
+- **Gate 2, speaker attribution:** passes only if the S2 span speaker accuracy **and** the S3 detail speaker accuracy are each at least 90%. If one has failed on a complete sample the gate is FAIL even while the other is pending. The pooled figure is printed "for information" with no threshold.
+- **Gate 3, S4:** agreement of the owner's blind code with the AI code (stored labelling), overall: at least 85% **and** a Wilson lower bound of at least 80%. Printed beside it, for information: agreement for two-sided and one-sided rows (a side with no detail), per AI code, the confusion matrix, SIMILAR subtype agreement and the population-weighted figure.
+- Contradiction review: how often the owner agrees; the code they gave when not. Recall rulings: counts by type and ruling, and how many recall-only items the owner ruled "recall right" (contradictions the primary run missed).
+- Cohen's kappa between the owner and each second checker per question (S2, S3, S4 code, review, rulings) when second-checker marks exist; otherwise the report says one person did the checking.
+
+### Commands, in order
+
+```bash
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
+# needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (read-only use)
+$R/s4/align.ts --pilot --recall-report --run-id rt-s4-recall-20261207-r      # (existing) the disagreement list the builder also derives
+# 1. build: reads the database (select only), writes out/pilot-marking/{items,items-after,transcripts,key}.json
+$R/s6/build-pilot-marking.ts --dry-run                                        # counts and the S4 allocation, no file
+$R/s6/build-pilot-marking.ts
+# 2. publish pilot-marking.html together with items.json, items-after.json and transcripts.json (NOT key.json) in one folder
+#    scripts/retelling-study/s6/pilot-marking.html and scripts/retelling-study/out/pilot-marking/*.json
+# 3. the owner (and optionally a second checker, role "Second checker") marks; export the collection marks8a as JSONL to
+#    scripts/retelling-study/out/pilot-marking/marks8a_raw.jsonl
+# 4. import: dry run, then conflict check against rt_marks, then the write (needs the migration applied)
+$R/s6/import-pilot-marks.ts scripts/retelling-study/out/pilot-marking/marks8a_raw.jsonl
+$R/s6/import-pilot-marks.ts scripts/retelling-study/out/pilot-marking/marks8a_raw.jsonl --check-db
+$R/s6/import-pilot-marks.ts scripts/retelling-study/out/pilot-marking/marks8a_raw.jsonl --write
+# 5. score (read-only)
+$R/s6/score-pilot.ts
+```
+
+Re-running the build on the same database gives byte-identical files and the same `build_id`; marks made on another build are refused by the importer. A re-import is safe: rows already in `rt_marks` with the same answer are skipped, a different answer for the same marker and target is refused (rows are append-only; a correction is a newer row, added by hand after review).

@@ -129,11 +129,12 @@ export function verifySnapshotHash(
 export async function* fetchVerifiedTranscripts(
   db: Db,
   rows: ReadonlyArray<SnapshotRow>,
-  opts: { pageSize?: number } = {},
+  opts: { pageSize?: number; withTimestamps?: boolean } = {},
 ): AsyncGenerator<Transcript[]> {
   const byId = new Map(rows.map((r) => [r.video_id, r]));
   const ids = [...byId.keys()];
-  for await (const { transcripts, missing } of fetchTranscripts(db, ids, { pageSize: opts.pageSize ?? 20 })) {
+  // withTimestamps (S6 marking pages only) also reads raw_timestamped_subtitles for the "Listen at" links; the hash check is on the text alone.
+  for await (const { transcripts, missing } of fetchTranscripts(db, ids, { pageSize: opts.pageSize ?? 20, ...(opts.withTimestamps ? { withTimestamps: true } : {}) })) {
     const pageIds = new Set([...transcripts.map((t) => t.videoId), ...missing]);
     verifySnapshotHash([...pageIds].map((id) => byId.get(id)!), transcripts);
     yield transcripts;
