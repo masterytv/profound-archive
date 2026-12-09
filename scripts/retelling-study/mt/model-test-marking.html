@@ -9,7 +9,7 @@
 <style>
 /* Design intent. CODE ONLY: no transcript, line or key lives in this file; it loads items.json from its own folder.
    One card per passage: the highlighted words with a little before and after, then every line the AI programs gave for it,
-   in a shuffled order and without saying which program gave it. Two questions per line, three answers each.
+   in a shuffled order and without saying which program gave it. Two questions per line, three answers each; then one question per set (each program's lines for the passage, unlabelled).
    Answers save to the page's database (collection mtmarks) and to this browser; a copy box at the bottom is the backup. */
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#111615);--panel:light-dark(#f4f7f6,#182020);--ink:light-dark(#16201e,#e4ebe9);--muted:light-dark(#5a6764,#9aa8a4);
@@ -40,6 +40,11 @@ mark{background:var(--hl);color:inherit;padding:0 2px;border-radius:3px}
 .q button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
 .q button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .done{color:var(--ok)}
+.sets{padding:12px 16px;border-top:2px solid var(--line);background:var(--panel)}
+.sets h3{font-size:15px;margin:0 0 6px;font-weight:600}
+.set{padding:10px 0;border-top:1px solid var(--line);display:grid;gap:6px}
+.set:first-of-type{border-top:0}
+.set ul{margin:0;padding-left:20px}
 textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -52,9 +57,10 @@ textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;color:
 <ol class="steps">
 <li>Read the passage; the highlighted words are the ones the AI was asked about.</li>
 <li>For each line below it, answer <b>Is this one single fact?</b> using the rules in the box (the same rules as the marking sheet).</li>
-<li>Then answer <b>Is it said in the highlighted words?</b> No if the line adds something the highlighted words don't say, or comes only from the words around them.</li>
+<li>Then answer <b>Is it said in the highlighted words?</b> This means the same meaning, not word for word: the line is a plain rewording. No only if the line claims something the highlighted words don't say (added or guessed), or that comes only from the words around them.</li>
+<li>Under the lines, each AI program's lines are shown again as a set (Set A, B, …; still without saying which program). For each set answer <b>Does this set leave out a fact in the highlighted words?</b> Yes if a fact said in the highlighted words is in none of the set's lines.</li>
 </ol>
-<p>Made-up example (not from any transcript): highlighted words "the cat napped eight metres from the stove". The line "The cat was eight metres from the stove" is one single fact, and it is said there. The line "The cat was hungry" is one fact but is <b>not</b> said there.</p>
+<p>Made-up example (not from any transcript): highlighted words "the cat napped eight metres from the stove". The line "The cat was eight metres from the stove" is one single fact, and it is said there. The line "The cat was hungry" is one fact but is <b>not</b> said there. A set holding only "The cat napped" leaves out a fact (how far from the stove).</p>
 </details>
 <details class="box"><summary>How to decide "one single fact" (the rules)</summary><div id="rules"></div></details>
 <div class="bar"><label>Your name <input id="who" type="text" autocomplete="name"></label><span id="progress"></span><span id="status" role="status" aria-live="polite"></span></div>
@@ -73,36 +79,45 @@ const who=$('#who'),status=$('#status');
 const say=(t,warn)=>{status.textContent=t;status.classList.toggle('warn',!!warn)};
 const lsk=()=>'mtmarks.'+S.DATA.build_id;
 const complete=m=>!!(m&&m.one_fact&&m.stated);
+const setDone=m=>!!(m&&m.missed);
+const SETQ='Does this set leave out a fact in the highlighted words?';
 try{who.value=localStorage.getItem('mtmarks.who')||''}catch(e){}
 who.addEventListener('change',()=>{try{localStorage.setItem('mtmarks.who',who.value.trim())}catch(e){}});
 function lineHtml(l){
  const m=S.marks[l.id]||{};
  return `<div class="line" data-id="${esc(l.id)}"><div class="ltext">${esc(l.text)} ${complete(m)?'<span class="done" aria-label="answered">✓</span>':''}</div>`+
   QS.map(([f,label])=>`<div class="q" role="group" aria-label="${esc(label)}"><span>${esc(label)}</span>`+ANS.map(([v,t])=>`<button type="button" data-f="${f}" data-v="${v}" aria-pressed="${m[f]===v}">${t}</button>`).join('')+'</div>').join('')+'</div>'}
+function setHtml(i,x){
+ const m=S.marks[x.id]||{},text=id=>(i.lines.find(l=>l.id===id)||{}).text||'';
+ return `<div class="set" data-set="${esc(x.id)}"><div><b>Set ${esc(x.label)}</b> ${setDone(m)?'<span class="done" aria-label="answered">✓</span>':''}</div>`+
+  (x.lines.length?`<ul>${x.lines.map(id=>`<li>${esc(text(id))}</li>`).join('')}</ul>`:'<div>(no lines)</div>')+
+  `<div class="q" role="group" aria-label="${esc(SETQ)} Set ${esc(x.label)}"><span>${esc(SETQ)}</span>`+ANS.map(([v,t])=>`<button type="button" data-set-f="missed" data-v="${v}" aria-pressed="${m.missed===v}">${t}</button>`).join('')+'</div></div>'}
+function setsHtml(i){return (i.sets&&i.sets.length)?`<div class="sets"><h3>Each program's lines, as a set</h3>${i.sets.map(x=>setHtml(i,x)).join('')}</div>`:''}
 function render(){
  const items=S.DATA.items;
- $('#cards').innerHTML=items.map(i=>`<section class="card" aria-label="Passage ${i.n}"><div class="chead"><span>Passage ${i.n} of ${items.length}</span><span>${i.lines.filter(l=>complete(S.marks[l.id])).length} of ${i.lines.length} lines answered</span></div>`+
+ $('#cards').innerHTML=items.map(i=>`<section class="card" aria-label="Passage ${i.n}"><div class="chead"><span>Passage ${i.n} of ${items.length}</span><span>${i.lines.filter(l=>complete(S.marks[l.id])).length} of ${i.lines.length} lines, ${(i.sets||[]).filter(x=>setDone(S.marks[x.id])).length} of ${(i.sets||[]).length} sets answered</span></div>`+
   `<div class="passage">${esc(i.before)} <mark>${esc(i.quote)}</mark> ${esc(i.after)}</div>`+
-  (i.lines.length?i.lines.map(lineHtml).join(''):'<div class="line">No line was given for this passage.</div>')+'</section>').join('');
+  (i.lines.length?i.lines.map(lineHtml).join(''):'<div class="line">No line was given for this passage.</div>')+setsHtml(i)+'</section>').join('');
  chrome()}
 function chrome(){
- const all=S.DATA.items.flatMap(i=>i.lines);
- $('#progress').textContent=`${all.filter(l=>complete(S.marks[l.id])).length} of ${all.length} lines answered`;
+ const all=S.DATA.items.flatMap(i=>i.lines),sets=S.DATA.items.flatMap(i=>i.sets||[]);
+ $('#progress').textContent=`${all.filter(l=>complete(S.marks[l.id])).length} of ${all.length} lines and ${sets.filter(x=>setDone(S.marks[x.id])).length} of ${sets.length} sets answered`;
  $('#dump').value=Object.values(S.marks).map(m=>JSON.stringify(m)).join('\n')}
-async function save(id,f,v){
+async function save(id,f,v,isSet){
  if(!who.value.trim()){say('Please enter your name first.',true);who.focus();return}
  const prev=S.marks[id]||{};
- const r={...prev,build_id:S.DATA.build_id,line_id:id,[f]:v,marker_name:who.value.trim(),marker_uid:S.uid,updated_at:new Date().toISOString()};
+ const r={...prev,build_id:S.DATA.build_id,[isSet?'set_id':'line_id']:id,[f]:v,marker_name:who.value.trim(),marker_uid:S.uid,updated_at:new Date().toISOString()};
  S.marks[id]=r;
  try{localStorage.setItem(lsk(),JSON.stringify(S.marks))}catch(e){}
  const el=document.querySelector(`.line[data-id="${CSS.escape(id)}"]`);
- const line=S.DATA.items.flatMap(i=>i.lines).find(l=>l.id===id);
- if(el&&line){const t=document.createElement('template');t.innerHTML=lineHtml(line).trim();el.replaceWith(t.content.firstElementChild)}
+ if(isSet){const i=S.DATA.items.find(x=>(x.sets||[]).some(y=>y.id===id)),x=i&&i.sets.find(y=>y.id===id),se=document.querySelector(`.set[data-set="${CSS.escape(id)}"]`);if(se&&x){const t=document.createElement('template');t.innerHTML=setHtml(i,x).trim();se.replaceWith(t.content.firstElementChild)}}
+ else{const line=S.DATA.items.flatMap(i=>i.lines).find(l=>l.id===id);
+ if(el&&line){const t=document.createElement('template');t.innerHTML=lineHtml(line).trim();el.replaceWith(t.content.firstElementChild)}}
  chrome();
  if(!S.db){say('Saved in this browser only: copy your answers at the bottom.',true);return}
  try{await S.db.collection(S.DATA.collection).doc(S.uid+'__'+id).set(r);say('Saved.')}
  catch(e){say('Could not save to the page; your answers are kept in this browser.',true)}}
-$('#cards').addEventListener('click',e=>{const b=e.target.closest('button[data-f]');if(!b)return;const id=b.closest('.line').dataset.id;save(id,b.dataset.f,b.dataset.v)});
+$('#cards').addEventListener('click',e=>{const b=e.target.closest('button[data-f],button[data-set-f]');if(!b)return;if(b.dataset.setF){save(b.closest('.set').dataset.set,'missed',b.dataset.v,true);return}const id=b.closest('.line').dataset.id;save(id,b.dataset.f,b.dataset.v,false)});
 (async()=>{
  $('#rules').innerHTML=ONE_FACT_RULES;
  try{const r=await fetch('items.json');S.DATA=await r.json()}catch(e){say('The passages could not be loaded.',true);return}
@@ -112,7 +127,7 @@ $('#cards').addEventListener('click',e=>{const b=e.target.closest('button[data-f
   S.db=await window.claude?.use?.('db');const user=await window.claude?.use?.('user');S.uid=user?await user.id():null;
   if(!S.db||!S.uid){S.db=null;say('Saving to the page is unavailable here; answers are kept in this browser.',true);return}
   const snap=await S.db.collection(S.DATA.collection).get();
-  for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||x.build_id!==S.DATA.build_id)continue;const p=S.marks[x.line_id];if(!p||!(p.updated_at>x.updated_at))S.marks[x.line_id]=x}
+  for(const d of (snap.docs||snap)){const x=d.data?d.data():d;if(!x||x.marker_uid!==S.uid||x.build_id!==S.DATA.build_id)continue;const k=x.set_id||x.line_id;if(!k)continue;const p=S.marks[k];if(!p||!(p.updated_at>x.updated_at))S.marks[k]=x}
   render();say('Saved answers loaded.');
  }catch(e){S.db=null;say('Could not reach saved answers; answers are kept in this browser.',true)}
 })();

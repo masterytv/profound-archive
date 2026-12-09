@@ -14,7 +14,7 @@ export const MT_KEY_FORMAT = 'rt-model-test-key-v1';
 export const MT_COLLECTION = 'mtmarks';
 export const MT_PROMPT_VERSION = 'mt-extract-v1';
 /** Seeds: the order of the passages on the page, and the order of the lines inside each passage. */
-export const MT_SEEDS = { passages: 'rt-mt-passages-v1', lines: 'rt-mt-lines-v1' } as const;
+export const MT_SEEDS = { passages: 'rt-mt-passages-v1', lines: 'rt-mt-lines-v1', sets: 'rt-mt-sets-v1' } as const;
 /** The v2 marking build whose owner S3 marks pick the passages. */
 export const MT_SOURCE_BUILD = 'b93b95e16aa2ffdd';
 export const MT_MAX_TOKENS = 8000;
@@ -166,7 +166,9 @@ export function estimate(system: string, passages: readonly Passage[], models: R
 // ---- the marking page data ---------------------------------------------------------------------------------------------------
 
 export interface PageLine { id: string; text: string }
-export interface PageItem { ref: string; n: number; before: string; quote: string; after: string; lines: PageLine[] }
+/** A set: every line one model gave for the passage (models that gave the very same lines share one set); labelled A, B, ... in a seeded order. */
+export interface PageSet { id: string; label: string; lines: string[] }
+export interface PageItem { ref: string; n: number; before: string; quote: string; after: string; lines: PageLine[]; sets: PageSet[] }
 export interface KeyLine { id: string; ref: string; text: string; arms: Arm[]; quote_valid: Partial<Record<Arm, boolean>> }
 
 /** One line per distinct normalized text in a passage (lines that read the same are marked once and count for every arm that gave them). */
@@ -176,15 +178,19 @@ export function buildPage(passages: readonly Passage[], raws: readonly Raw[], mo
   const keyLines: KeyLine[] = [];
   const pageItems: PageItem[] = [];
   const failed: string[] = [];
+  const keySets: Record<string, Arm[]> = {};
   order.forEach((p, idx) => {
     const byText = new Map<string, KeyLine>();
+    const armKeys = new Map<Arm, Set<string>>();
     for (const arm of ARMS) {
       const r = raws.find((x) => x.arm === arm && x.ref === p.ref && x.model === models[arm] && !x.error);
       if (!r) { failed.push(`${arm} ${p.ref}: no answer`); continue; }
       const a = parseAnswer(r.text, p);
       if (!a.ok) { failed.push(`${arm} ${p.ref}: ${a.error}`); continue; }
+      armKeys.set(arm, new Set());
       for (const l of a.lines) {
         const k = normalize(l.detail_text);
+        armKeys.get(arm)!.add(k);
         const kl = byText.get(k) ?? { id: '', ref: p.ref, text: l.detail_text, arms: [], quote_valid: {} };
         if (!kl.arms.includes(arm)) kl.arms.push(arm);
         kl.quote_valid[arm] = (kl.quote_valid[arm] ?? true) && l.quote_valid;
@@ -193,14 +199,26 @@ export function buildPage(passages: readonly Passage[], raws: readonly Raw[], mo
     }
     const ls = [...byText.values()].sort((a, b) => compareStr(seedRank(MT_SEEDS.lines, p.ref, normalize(a.text)), seedRank(MT_SEEDS.lines, p.ref, normalize(b.text))) || compareStr(a.text, b.text));
     ls.forEach((l, j) => { l.id = `m${idx + 1}-${j + 1}`; keyLines.push(l); });
-    pageItems.push({ ref: `p${idx + 1}`, n: idx + 1, before: p.before, quote: p.quote, after: p.after, lines: ls.map((l) => ({ id: l.id, text: l.text })) });
+    const idOf = new Map(ls.map((l) => [normalize(l.text), l.id]));
+    const bySig = new Map<string, { lines: string[]; arms: Arm[] }>();
+    for (const [arm, keys] of armKeys) {
+      const ids = [...keys].map((k) => idOf.get(k)!).sort((a, b) => Number(a.split('-')[1]) - Number(b.split('-')[1]));
+      const sig = ids.join(',');
+      const e = bySig.get(sig) ?? { lines: ids, arms: [] };
+      e.arms.push(arm);
+      bySig.set(sig, e);
+    }
+    const sets = [...bySig.values()].sort((a, b) => compareStr(seedRank(MT_SEEDS.sets, p.ref, a.lines.join(',')), seedRank(MT_SEEDS.sets, p.ref, b.lines.join(','))) || compareStr(a.lines.join(','), b.lines.join(',')));
+    sets.forEach((x, j) => { const label = String.fromCharCode(65 + j); keySets[`p${idx + 1}-${label}`] = x.arms; });
+    pageItems.push({ ref: `p${idx + 1}`, n: idx + 1, before: p.before, quote: p.quote, after: p.after, lines: ls.map((l) => ({ id: l.id, text: l.text })), sets: sets.map((x, j) => ({ id: `p${idx + 1}-${String.fromCharCode(65 + j)}`, label: String.fromCharCode(65 + j), lines: x.lines })) });
   });
   if (failed.length) report.push(`answers that could not be used (their arm has no lines for that passage): ${failed.join('; ')}`);
-  const buildId = sha256Hex(canonicalJson({ MT_FORMAT, MT_SEEDS, models, refs: order.map((p) => p.ref), lines: keyLines.map((l) => [l.id, l.text, l.arms]) })).slice(0, 16);
+  // the sets are left out of the hash on purpose: they were added after marking began, and the line answers must stay valid
+  const buildId = sha256Hex(canonicalJson({ MT_FORMAT, MT_SEEDS: { passages: MT_SEEDS.passages, lines: MT_SEEDS.lines }, models, refs: order.map((p) => p.ref), lines: keyLines.map((l) => [l.id, l.text, l.arms]) })).slice(0, 16);
   report.push(`build ${buildId}: ${pageItems.length} passages, ${keyLines.length} lines to mark (${ARMS.map((a) => `${a} ${keyLines.filter((l) => l.arms.includes(a)).length}`).join(', ')})`);
   return {
     items: { format: MT_FORMAT, build_id: buildId, collection: MT_COLLECTION, items: pageItems },
-    key: { format: MT_KEY_FORMAT, build_id: buildId, models, prompt_version: MT_PROMPT_VERSION, passages: Object.fromEntries(order.map((p, i) => [`p${i + 1}`, p.ref])), lines: Object.fromEntries(keyLines.map((l) => [l.id, l])), unusable: failed },
+    key: { format: MT_KEY_FORMAT, build_id: buildId, models, prompt_version: MT_PROMPT_VERSION, passages: Object.fromEntries(order.map((p, i) => [`p${i + 1}`, p.ref])), lines: Object.fromEntries(keyLines.map((l) => [l.id, l])), sets: keySets, unusable: failed },
     report,
   };
 }
@@ -231,19 +249,38 @@ export function marksOf(exportLines: readonly unknown[], buildId: string, uid?: 
   return [...latest.values()];
 }
 
+export interface SetMark { set_id: string; missed: YNC; updated_at: string }
+
+/** The latest answer per set ("does this set leave out a fact in the highlighted words?"). */
+export function setMarksOf(exportLines: readonly unknown[], buildId: string, uid?: string): SetMark[] {
+  const latest = new Map<string, SetMark>();
+  for (const o of exportLines) {
+    const d = (o as { data?: Record<string, unknown> })?.data;
+    if (!d || d.build_id !== buildId || typeof d.set_id !== 'string') continue;
+    if (uid !== undefined && d.marker_uid !== uid) continue;
+    if ((d.missed !== 'yes' && d.missed !== 'no' && d.missed !== 'cannot_tell') || typeof d.updated_at !== 'string') continue;
+    const prev = latest.get(d.set_id);
+    if (!prev || d.updated_at >= prev.updated_at) latest.set(d.set_id, { set_id: d.set_id, missed: d.missed, updated_at: d.updated_at });
+  }
+  return [...latest.values()];
+}
+
 export interface ArmScore {
   arm: Arm; model: string; lines: number; marked: number;
   oneFact: { yes: number; n: number; rate: number; ci: [number, number] };
   stated: { yes: number; n: number; rate: number; ci: [number, number] };
   bothYes: { yes: number; n: number; rate: number; ci: [number, number] };
   quoteValid: { yes: number; n: number; rate: number };
+  /** passages where the owner said this model's lines leave nothing out ("no" to "leaves out a fact"); "can't tell" is not complete */
+  complete: { yes: number; n: number; rate: number; ci: [number, number] };
   linesPerPassage: number;
   costUsd: number;
 }
 
 /** Per arm: "can't tell" counts as not yes (the conservative reading of PROTOCOL 8a). */
-export function score(key: { lines: Record<string, KeyLine>; models: Record<Arm, string>; passages: Record<string, string> }, marks: readonly MtMark[], raws: readonly Raw[]): ArmScore[] {
+export function score(key: { lines: Record<string, KeyLine>; models: Record<Arm, string>; passages: Record<string, string>; sets?: Record<string, Arm[]> }, marks: readonly MtMark[], raws: readonly Raw[], setMarks: readonly SetMark[] = []): ArmScore[] {
   const m = new Map(marks.map((x) => [x.line_id, x]));
+  const sm = new Map(setMarks.map((x) => [x.set_id, x]));
   const nPass = Object.keys(key.passages).length;
   const rate = (yes: number, n: number) => ({ yes, n, rate: n ? yes / n : 0, ci: wilson(yes, n) });
   return ARMS.map((arm) => {
@@ -257,6 +294,7 @@ export function score(key: { lines: Record<string, KeyLine>; models: Record<Arm,
       stated: rate(yes((x) => x.stated === 'yes'), done.length),
       bothYes: rate(yes((x) => x.one_fact === 'yes' && x.stated === 'yes'), done.length),
       quoteValid: { yes: qv, n: ls.length, rate: ls.length ? qv / ls.length : 0 },
+      complete: (() => { const ids = Object.entries(key.sets ?? {}).filter(([id, arms]) => arms.includes(arm) && sm.has(id)).map(([id]) => id); return rate(ids.filter((id) => sm.get(id)!.missed === 'no').length, ids.length); })(),
       linesPerPassage: nPass ? ls.length / nPass : 0,
       costUsd: raws.filter((r) => r.arm === arm && r.model === key.models[arm]).reduce((s, r) => s + r.cost_usd, 0),
     };

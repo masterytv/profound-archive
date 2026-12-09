@@ -16,7 +16,7 @@ import path from 'path';
 import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { sha256Hex } from '../lib/hash';
 import { parseJsonLine } from '../s1/import-dup-marks';
-import { ARMS, ARM_ENV, MT_SOURCE_BUILD, buildPage, costUsd, estimate, marksOf, ownerS3Refs, passagesOf, priceOf, score, systemPrompt, userMessage, type Arm, type Passage, type Raw } from './core';
+import { ARMS, ARM_ENV, MT_SOURCE_BUILD, buildPage, costUsd, estimate, marksOf, setMarksOf, ownerS3Refs, passagesOf, priceOf, score, systemPrompt, userMessage, type Arm, type Passage, type Raw } from './core';
 import { CALLERS, type Caller } from './providers';
 
 const ROOT = path.join(__dirname, '..');
@@ -143,14 +143,16 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   if (!exp) throw new CliError('--export <file> is required');
   const key = JSON.parse(readFileSync(path.join(dir, 'key.json'), 'utf8'));
   const marks = marksOf(readLines(exp), key.build_id, str(parsed.values['owner-uid']));
-  const s = score(key, marks, readRaws(dir));
+  const setMarks = setMarksOf(readLines(exp), key.build_id, str(parsed.values['owner-uid']));
+  const s = score(key, marks, readRaws(dir), setMarks);
   const pct = (x: number) => `${(100 * x).toFixed(0)}%`;
-  log(`MODEL TEST SCORE, build ${key.build_id}: ${marks.length} of ${Object.keys(key.lines).length} lines marked; "can't tell" counts as not yes`);
+  log(`MODEL TEST SCORE, build ${key.build_id}: ${marks.length} of ${Object.keys(key.lines).length} lines and ${setMarks.length} of ${Object.keys(key.sets ?? {}).length} sets marked; "can't tell" counts as not yes`);
   for (const a of s) {
     log(`  ${a.arm} (${a.model}): ${a.lines} lines (${a.linesPerPassage.toFixed(1)} per passage), ${a.marked} marked`);
     log(`    one single fact: ${a.oneFact.yes}/${a.oneFact.n} = ${pct(a.oneFact.rate)} (95% ${pct(a.oneFact.ci[0])}-${pct(a.oneFact.ci[1])})`);
     log(`    stated in the marked words: ${a.stated.yes}/${a.stated.n} = ${pct(a.stated.rate)} (95% ${pct(a.stated.ci[0])}-${pct(a.stated.ci[1])})`);
     log(`    both: ${a.bothYes.yes}/${a.bothYes.n} = ${pct(a.bothYes.rate)} (95% ${pct(a.bothYes.ci[0])}-${pct(a.bothYes.ci[1])})`);
+    log(`    leaves out nothing (per passage, its set of lines): ${a.complete.yes}/${a.complete.n} = ${pct(a.complete.rate)} (95% ${pct(a.complete.ci[0])}-${pct(a.complete.ci[1])})`);
     log(`    quote found in the marked words (code): ${a.quoteValid.yes}/${a.quoteValid.n} = ${pct(a.quoteValid.rate)}; cost $${a.costUsd.toFixed(4)}`);
   }
 }

@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { normalize } from '../lib/quotes';
-import { ARMS, MT_SOURCE_BUILD, buildPage, estimate, marksOf, ownerS3Refs, parseAnswer, passagesOf, score, systemPrompt, unitRuleOf, userMessage, wilson, type Arm, type Passage, type Raw } from '../mt/core';
+import { ARMS, MT_SOURCE_BUILD, buildPage, estimate, marksOf, setMarksOf, ownerS3Refs, parseAnswer, passagesOf, score, systemPrompt, unitRuleOf, userMessage, wilson, type Arm, type Passage, type Raw } from '../mt/core';
 import { main } from '../mt/run';
 
 const V2 = readFileSync(path.join(__dirname, '..', 'prompts', 'extract-v2.md'), 'utf8');
@@ -83,6 +83,27 @@ describe('the marking page data', () => {
   it('reports answers that could not be used, and is the same on every build', () => {
     expect(b.report[0]).toMatch(/gemini s3-1: not JSON.*gemini s3-2: no answer/);
     expect(JSON.stringify(buildPage(P, [...raws].reverse(), MODELS))).toBe(JSON.stringify(b));
+  });
+  it('each model that answered gets a set of its lines per passage, unlabelled and in a seeded order; the set ids are not in the build id', () => {
+    const it1 = (b.items.items as Array<{ ref: string; sets: Array<{ id: string; label: string; lines: string[] }> }>)[0];
+    const ks = (b.key as { sets: Record<string, Arm[]> }).sets;
+    for (const it of b.items.items as Array<{ sets: Array<{ id: string; label: string }> }>) expect(it.sets.map((x) => x.label)).toEqual(['A', 'B'].slice(0, it.sets.length));
+    expect(Object.values(ks).flat().sort()).toEqual(['anthropic', 'anthropic', 'openai', 'openai']);
+    expect(it1.sets.every((x) => x.lines.length > 0)).toBe(true);
+    expect(JSON.stringify(b.items)).not.toMatch(/anthropic|openai|gemini/);
+    // two models that gave the very same lines share one set
+    const same = buildPage(P, [raw('anthropic', 's3-1', ans(['A cat napped', 'the cat napped'])), raw('openai', 's3-1', ans(['a cat napped', 'the cat napped']))], MODELS);
+    expect(Object.values((same.key as { sets: Record<string, Arm[]> }).sets)).toEqual([['anthropic', 'openai']]);
+  });
+  it('scores "leaves out nothing" per model from the set answers ("can\'t tell" is not complete)', () => {
+    const ks = (b.key as { sets: Record<string, Arm[]> }).sets;
+    const ids = Object.keys(ks);
+    const anthro = ids.filter((id) => ks[id].includes('anthropic'));
+    const mk = (set_id: string, missed: string, at = '2026-12-10T10:00:00Z') => ({ data: { build_id: b.key.build_id, set_id, missed, updated_at: at } });
+    const sm = setMarksOf([mk(anthro[0], 'yes', '2026-12-10T09:00:00Z'), mk(anthro[0], 'no'), mk(anthro[1], 'cannot_tell'), mk('x', 'bogus'), { data: { build_id: 'old', set_id: anthro[0], missed: 'yes', updated_at: 'z' } }], b.key.build_id as string);
+    expect(sm).toHaveLength(2);
+    const a = score(b.key as never, [], raws, sm).find((x) => x.arm === 'anthropic')!;
+    expect([a.complete.yes, a.complete.n]).toEqual([1, 2]);
   });
   it('scores each arm; "can\'t tell" is not yes', () => {
     const ids = Object.keys(key.lines);
