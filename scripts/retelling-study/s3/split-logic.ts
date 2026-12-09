@@ -94,9 +94,11 @@ export function parseSplit(text: string, stopReason: string | null | undefined, 
 
 /**
  * The quote a line is stored with: the line's quote when it is a run of whole words of the parent's (normalised) quote; when it has fewer than
- * MIN_QUOTE_TOKENS words, the MIN_QUOTE_TOKENS-word window of the parent's quote that starts at it (or, near the parent's end, ends there).
+ * MIN_QUOTE_TOKENS words, the MIN_QUOTE_TOKENS-word window of the parent's quote that starts at it (or, near the parent's end, ends there),
+ * cut from `marked` (the transcript's own words, punctuation and case kept) when given and it matches the parent's quote word for word.
+ * A short quote that occurs twice in the parent is anchored at its first occurrence.
  */
-export function lineQuote(parentNorm: string, quote: string): { quote: string; widened: boolean } | { error: string } {
+export function lineQuote(parentNorm: string, quote: string, marked?: string): { quote: string; widened: boolean } | { error: string } {
   const p = tokenize(parentNorm);
   const q = tokenize(normalize(quote));
   if (q.length === 0) return { error: 'quote_empty' };
@@ -109,6 +111,14 @@ export function lineQuote(parentNorm: string, quote: string): { quote: string; w
   if (q.length >= MIN_QUOTE_TOKENS) return { quote, widened: false };
   if (p.length < MIN_QUOTE_TOKENS) return { error: 'marked_words_too_short' };
   const start = Math.min(at, p.length - MIN_QUOTE_TOKENS);
+  // the transcript's own words (as the marking page showed them) when they normalise to the parent's quote token for token; else the normalised words
+  if (marked !== undefined) {
+    const chunks = marked.split(/\s+/).filter((c) => c !== '');
+    const tokChunk: number[] = [];
+    const toks: string[] = [];
+    chunks.forEach((c, ci) => { for (const t of tokenize(normalize(c))) { toks.push(t); tokChunk.push(ci); } });
+    if (toks.join(' ') === p.join(' ')) return { quote: chunks.slice(tokChunk[start], tokChunk[start + MIN_QUOTE_TOKENS - 1] + 1).join(' '), widened: true };
+  }
   return { quote: p.slice(start, start + MIN_QUOTE_TOKENS).join(' '), widened: true };
 }
 
@@ -136,7 +146,7 @@ function splitBase(c: SplitRowContext, parent: SourceRow, seq: number): Row {
  * rt_details rows of one answer. `nt` is the parent's normalised transcript; the parent's quote must still sit at its stored offset
  * (else every line is refused as parent_quote_moved: the transcript is not the one pass 1 read).
  */
-export function splitDetailRows(c: SplitRowContext, parent: SourceRow, parse: SplitParse, nt: NormalizedTranscript): { rows: Row[]; widened: number } {
+export function splitDetailRows(c: SplitRowContext, parent: SourceRow, parse: SplitParse, nt: NormalizedTranscript, marked?: string): { rows: Row[]; widened: number } {
   if (parse.kind === 'failed') return { rows: [{ ...splitBase(c, parent, splitSeq(parent.seq, 0)), valid: false, error: parse.error }], widened: 0 };
   const parentNorm = normalize(parent.quote ?? '');
   const from = parent.quote_norm_offset ?? -1;
@@ -148,7 +158,7 @@ export function splitDetailRows(c: SplitRowContext, parent: SourceRow, parse: Sp
     const bad = (error: string): Row => ({ ...base, detail_text: text || null, quote: l.quote, valid: false, error });
     if (moved) return bad('parent_quote_moved');
     if (text === '') return bad('empty_detail_text');
-    const q = lineQuote(parentNorm, l.quote);
+    const q = lineQuote(parentNorm, l.quote, marked);
     if ('error' in q) return bad(q.error);
     const v = verifyQuoteInRange(q.quote, nt, from, from + parentNorm.length);
     if (!v.verified) return bad(`quote_${v.reason}`);

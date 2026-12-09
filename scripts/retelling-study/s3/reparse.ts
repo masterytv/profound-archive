@@ -133,6 +133,7 @@ export async function planS3Reparse(ctx: EngineCtx, o: PlanReparseOptions): Prom
   detailSegmentRuleOfRun({ detail_segment_rule: rule });                         // refuses an unknown value
   const source = await requireUpstream(ctx, o.sourceRunId, 'S3', o.mode);
   if (source.params.reparse_of) throw new EngineError(`run ${source.id} is itself a re-parse; give the original S3 run (the raw responses are its own)`);
+  if (source.params.split_of) throw new EngineError(`run ${source.id} is a split run (second pass); it cannot be re-parsed`);
   if (o.mode === 'pilot') {
     if (!o.pilotShaFile) throw new CohortError('pilot mode needs the committed pilot-sample.sha256 record (pilotShaFile); the source S3 run must descend from exactly that sample');
     assertUpstreamPilotSha(source.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), source.id);

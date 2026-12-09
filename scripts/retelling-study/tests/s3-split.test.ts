@@ -20,7 +20,7 @@ import { MT_SCHEMA, systemPrompt } from '../mt/core';
 import { makeS2Stage } from '../s2/stage';
 import { planS3, s3FromRun } from '../s3/stage';
 import { finalRowsOf, lineQuote, parseSplit, splitDetailRows, splitSeq, type SourceRow } from '../s3/split-logic';
-import { planSplit, splitFromRun } from '../s3/split-stage';
+import { planSplit, splitFromRun, splitReport } from '../s3/split-stage';
 import { main as splitMain } from '../s3/split';
 import { planS4, s4FromRun } from '../s4/stage';
 import { fakeDb, world } from './fakes';
@@ -49,6 +49,22 @@ describe('split logic', () => {
     expect(lineQuote(parent, 'in March')).toEqual({ quote: 'a rainy night in march', widened: true });
     expect(lineQuote(parent, 'happened')).toEqual({ quote: 'happened on a rainy night', widened: true });
     expect(lineQuote(parent, 'rainy')).toEqual({ quote: 'a rainy night in march', widened: true });
+  });
+  it('a widened quote is cut from the transcript\'s own words when they are given', () => {
+    const marked = 'the accident happened, on a rainy night in March';
+    expect(lineQuote(parent, 'in March', marked)).toEqual({ quote: 'a rainy night in March', widened: true });
+    expect(lineQuote(parent, 'the accident', marked)).toEqual({ quote: 'the accident happened, on a', widened: true });
+    expect(lineQuote(parent, 'in March', 'other words entirely')).toEqual({ quote: 'a rainy night in march', widened: true });   // no match: the normalised words
+  });
+  it('the completion report counts lines and the passages left with no valid line, by reason', () => {
+    const P = (video_id: string, seq: number) => ({ parent: { video_id, seq } as SourceRow });
+    const notes = splitReport([P('v', 0), P('v', 1), P('w', 0)], [
+      { video_id: 'v', seq: 0, row_kind: 'detail', valid: true, error: null }, { video_id: 'v', seq: 1, row_kind: 'detail', valid: true, error: null },
+      { video_id: 'v', seq: 1000, row_kind: 'detail', valid: false, error: 'refusal' },
+      { video_id: 'w', seq: 0, row_kind: 'detail', valid: false, error: 'no_details_returned' },
+    ]);
+    expect(notes[0]).toBe('split: 3 passages -> 4 lines, 2 valid (0.67 per passage); invalid lines 2');
+    expect(notes[1]).toMatch(/2 passage\(s\) kept NO valid line.*no_details_returned 1, refusal 1/);
   });
   it('refuses a quote that is not whole words of the marked words', () => {
     expect(lineQuote(parent, 'a purple door')).toEqual({ error: 'quote_not_in_marked_words' });
@@ -90,7 +106,7 @@ describe('split logic', () => {
       [4000, 1, true, null, 11, 'BACKSTORY', 'SPECIFIC_Q'], [4001, 1, true, null, 11, 'BACKSTORY', 'SPECIFIC_Q'], [4002, 1, false, 'quote_not_in_marked_words', 11, 'BACKSTORY', 'SPECIFIC_Q'],
     ]);
     expect(ok.rows[0].quote_norm_offset).toBe(at);                        // the first "the accident happened", inside the parent; not the later one
-    expect(ok.rows[0].quote).toBe('the accident happened on a');
+    expect(ok.rows[0].quote).toBe('the accident happened on a');   // no marked words given: the normalised words
     expect(ok.rows[1].quote_norm_offset).toBe(nt.normalized.indexOf('happened on a rainy') + 'happened '.length);
     const failed = splitDetailRows(c, p, { kind: 'failed', error: 'refusal' }, nt);
     expect(failed.rows).toHaveLength(1);
@@ -203,6 +219,7 @@ describe('split run on the in-memory database', () => {
 
     // ---- the split: 3 alignable details per telling (the interviewer's is not sent)
     await expect(planSplit(ctx, { mode: 'pilot', runId: SPLIT, sourceRunId: 'rt-s2-pilot-20261207', pilotShaFile: SHAFILE, env: ENV })).rejects.toThrow(/stage S2, not S3/);
+    await expect(planSplit(ctx, { mode: 'pilot', runId: SPLIT, sourceRunId: p3.def.runId, pilotShaFile: SHAFILE, env: { ...ENV, RT_MODEL_SEGMENT: 'claude-other-model' } })).rejects.toThrow(/the split runs the same model/);
     const ps = await planSplit(ctx, { mode: 'pilot', runId: SPLIT, sourceRunId: p3.def.runId, pilotShaFile: SHAFILE, env: ENV });
     expect(ps.def.keys).toEqual(['a1-0', 'a1-1', 'a1-2', 'a2-0', 'a2-1', 'a2-2']);
     expect(ps.def.passTag).toBe('s3x');
@@ -218,12 +235,16 @@ describe('split run on the in-memory database', () => {
     const user0 = String(sent[0].params.messages[0].content);
     expect(user0).toMatch(/^WORDS BEFORE:\n.*\n\nMARKED WORDS:\nthe accident happened on a rainy night in March\n\nWORDS AFTER:\n/s);
     await expect(s3FromRun(ctx, (await fetchRun(f.db, SPLIT))!)).rejects.toThrow(/split run/);
+    expect(logs.join('\n')).not.toMatch(/kept NO valid line/);
     const rs = await collectRun(ctx, await splitFromRun(ctx, (await fetchRun(f.db, SPLIT))!), (await fetchRun(f.db, SPLIT))!, { noWait: false });
     expect(rs.status).toBe('completed');
 
     const rows = f.tables.rt_details.filter((r) => r.run_id === SPLIT);
     const a1 = rows.filter((r) => r.video_id === 'a1');
     expect(rows.every((r) => r.attempt === 1)).toBe(true);
+    expect(logs.some((l) => /split: 6 passages -> 14 lines, 12 valid \(2.00 per passage\); invalid lines 2/.test(l))).toBe(true);
+    expect(a1.find((r) => r.seq === 0)!.quote).toBe('the accident happened on a');   // widened from the transcript's own words
+    expect(a1.find((r) => r.seq === 2)!.quote).toBe('a rainy night in March');
     const det = a1.filter((r) => r.row_kind === 'detail').sort((x, y) => Number(x.seq) - Number(y.seq));
     expect(det.map((r) => [r.seq, r.valid, r.error, r.origin])).toEqual([
       [0, true, null, 'VOLUNTEERED'], [1, true, null, 'VOLUNTEERED'], [2, true, null, 'VOLUNTEERED'],

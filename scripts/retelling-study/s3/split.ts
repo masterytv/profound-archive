@@ -18,7 +18,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
     // the shared CLI's default run id is pass 1's (rt-s3-<mode>-...): a split run must always be named
     if (!has('--run-id')) throw new CliError('the split pass needs an explicit --run-id (its own run, never pass 1\'s)');
     if (has('--estimate') && !has('--upstream-run')) throw new CliError('--estimate needs --upstream-run <the completed pass-1 S3 run>');
-    for (const f of ['--reparse-from', '--recall-check', '--repair-truncated', '--long-run']) if (has(f)) throw new CliError(`${f} does not apply to the split pass`);
+    for (const f of ['--reparse-from', '--recall-check', '--repair-truncated', '--long-run', '--max-tokens', '--snapshot-run', '--s1-run', '--pilot-sha']) if (has(f)) throw new CliError(`${f} does not apply to the split pass`);
   }
   await runStage({
     stage: 'S3', script: 's3/split.ts', summary: 'S3 second pass: each alignable pass-1 detail split under the unit rule, one request per detail (paid; estimate first).',

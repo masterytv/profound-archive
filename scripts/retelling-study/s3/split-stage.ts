@@ -6,7 +6,7 @@
  * final pass-1 row (telling codes, SET_PIECE, details S4 does not align, failure rows) is copied into the split run when it completes, so
  * the split run is a whole S3 run: S4 and the marking tools read it like any S3 run (params carry pass 1's plan, span and detail rules).
  */
-import { S3_SPLIT, STAGE_SETTINGS, detailSegmentRuleOfRun, spanRuleOfRun, type StudyMode } from '../lib/config';
+import { S3_PROMPT_VERSION, S3_SPLIT, STAGE_SETTINGS, detailSegmentRuleOfRun, spanRuleOfRun, type StudyMode } from '../lib/config';
 import { assertUpstreamPilotSha, readPilotShaRecord, type StudyPerson } from '../lib/cohort';
 import { makeRequest, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
 import { canonicalJson, sha256Hex, wordCount } from '../lib/hash';
@@ -42,7 +42,7 @@ export interface Passage {
 /** Every passage of a pass-1 run, and the final rows that are copied instead (with the reason when a splittable one could not be sent). */
 export interface SplitWork {
   passages: Passage[];
-  copies: Array<{ row: SourceRow; error?: string }>;
+  copies: Array<{ row: SourceRow }>;
   transcripts: Map<string, string>;
 }
 
@@ -68,6 +68,7 @@ export async function splitWork(db: Db, source: RunRow, snapshotRows: ReadonlyAr
   }
   const passages: Passage[] = [];
   const copies: SplitWork['copies'] = [];
+  const unplaced: string[] = [];
   for (const v of videos) {
     const text = transcripts.get(v);
     if (text === undefined) throw new Error(`transcript not returned for ${v}`);
@@ -76,13 +77,42 @@ export async function splitWork(db: Db, source: RunRow, snapshotRows: ReadonlyAr
     for (const r of rows) {
       if (!isSplittable(r)) { copies.push({ row: r }); continue; }
       const q = quoteContext(view, r.quote, r.quote_norm_offset, S3_SPLIT.contextWords);
-      if (!q.located) { copies.push({ row: r, error: 'split_context_not_located' }); continue; }
+      if (!q.located) { unplaced.push(`${v}#${r.seq}`); continue; }
       passages.push({ key: splitKey(v, r.seq), parent: r, person_code: personOf.get(v)!, before: q.before, marked: q.quote, after: q.after });
     }
   }
+  // a verified pass-1 quote that the page view cannot place would leave S4 for a display reason: refuse instead (none in the pilot)
+  if (unplaced.length) throw new Error(`${unplaced.length} alignable pass-1 detail(s) could not be placed in their transcript for the split (${unplaced.slice(0, 10).join(', ')}); refusing the plan`);
+  for (const p of passages) if (p.parent.seq * S3_SPLIT.seqBase >= 1_000_000) throw new Error(`pass-1 detail ${p.key} has seq ${p.parent.seq}: too large for the split's seq blocks; refusing before any spend`);
   const keys = new Set<string>();
   for (const p of passages) { if (keys.has(p.key)) throw new Error(`two passages share the key ${p.key}`); keys.add(p.key); }
   return { passages, copies, transcripts };
+}
+
+/**
+ * What the split did, per passage: lines written, valid lines, and the passages whose pass-1 detail now has NO valid line (it leaves S4),
+ * by the error of their rows. Printed when the run completes, for the owner.
+ */
+export function splitReport(passages: ReadonlyArray<Pick<Passage, 'parent'>>, rows: ReadonlyArray<{ video_id: string; seq: number; row_kind: string; valid: boolean; error: string | null }>): string[] {
+  const by = new Map<string, { valid: number; errors: string[] }>();
+  for (const r of rows) {
+    if (r.row_kind !== 'detail') continue;
+    const k = `${r.video_id}#${Math.floor(r.seq / S3_SPLIT.seqBase)}`;
+    const e = by.get(k) ?? by.set(k, { valid: 0, errors: [] }).get(k)!;
+    if (r.valid) e.valid++; else e.errors.push(r.error ?? 'invalid');
+  }
+  let lines = 0, valid = 0;
+  const lost = new Map<string, number>();
+  for (const p of passages) {
+    const e = by.get(`${p.parent.video_id}#${p.parent.seq}`);
+    if (!e) { lost.set('no_rows_yet', (lost.get('no_rows_yet') ?? 0) + 1); continue; }
+    lines += e.valid + e.errors.length; valid += e.valid;
+    if (e.valid === 0) { const why = e.errors[0] ?? 'invalid'; lost.set(why, (lost.get(why) ?? 0) + 1); }
+  }
+  const lostN = [...lost.values()].reduce((a, b) => a + b, 0);
+  const out = [`split: ${passages.length} passages -> ${lines} lines, ${valid} valid (${passages.length ? (valid / passages.length).toFixed(2) : '0'} per passage); invalid lines ${lines - valid}`];
+  out.push(lostN === 0 ? 'split: every passage kept at least one valid line' : `split: ${lostN} passage(s) kept NO valid line, so their pass-1 detail leaves S4: ${[...lost.entries()].sort().map(([k, n]) => `${k} ${n}`).join(', ')}. If many, STOP and report to the owner`);
+  return out;
 }
 
 export interface SplitStageInput {
@@ -132,7 +162,7 @@ export function makeSplitStage(i: SplitStageInput): SplitStageDef {
       const parse = input.failure !== null || input.message === null
         ? { kind: 'failed' as const, error: input.failure ?? 'no_response' }
         : parseSplit(input.message.content?.find((b) => b.type === 'text')?.text ?? '', input.message.stop_reason, i.prompt.schema);
-      const out = splitDetailRows(c, p.parent, parse, ntOf(p.parent.video_id));
+      const out = splitDetailRows(c, p.parent, parse, ntOf(p.parent.video_id), p.marked);
       widened += out.widened;
       await rtInsert(i.db, 'rt_details', out.rows, { validateRefs: false, chunkSize: 100_000 });
       return out.rows.length;
@@ -140,12 +170,13 @@ export function makeSplitStage(i: SplitStageInput): SplitStageDef {
     rowCountsByRaw: () => rowCountsByRaw(i.db, 'rt_details', i.runId),
     async finalize(): Promise<string[]> {
       // copied rows keep pass 1's prompt hash; the split rows carry split-v1's. Any row with another hash means the copy was already made.
-      const have = await selectAllKeyset<{ id: number; prompt_hash: string | null }>(i.db, 'rt_details', 'id, prompt_hash', 'id', (q) => q.eq('run_id', i.runId));
-      if (have.some((r) => r.prompt_hash !== i.prompt.sha256)) return ['pass-1 rows: already copied'];
-      const rows = i.work.copies.map((c) => copiedRow(i.runId, i.snapshotRunId, c.row, c.error));
+      const have = await selectAllKeyset<{ id: number; video_id: string; seq: number; row_kind: string; prompt_hash: string | null; valid: boolean; error: string | null }>(
+        i.db, 'rt_details', 'id, video_id, seq, row_kind, prompt_hash, valid, error', 'id', (q) => q.eq('run_id', i.runId));
+      const notes = splitReport(i.work.passages, have.filter((r) => r.prompt_hash === i.prompt.sha256));
+      if (have.some((r) => r.prompt_hash !== i.prompt.sha256)) return ['pass-1 rows: already copied', ...notes];
+      const rows = i.work.copies.map((c) => copiedRow(i.runId, i.snapshotRunId, c.row));
       await rtInsert(i.db, 'rt_details', rows, { validateRefs: false, chunkSize: 100_000 });
-      const unsent = i.work.copies.filter((c) => c.error).length;
-      return [`pass-1 rows copied unchanged: ${rows.length} (telling codes, set pieces, details S4 does not align${unsent ? `; ${unsent} alignable detail(s) whose words could not be placed, stored invalid as split_context_not_located` : ''})`];
+      return [`pass-1 rows copied unchanged: ${rows.length} (telling codes, set pieces, details S4 does not align)`, ...notes];
     },
   };
   return def;
@@ -179,8 +210,11 @@ export async function planSplit(ctx: EngineCtx, o: PlanSplitOptions): Promise<Sp
     if (!o.pilotShaFile) throw new Error('pilot mode needs the committed pilot-sample.sha256 record (pilotShaFile)');
     assertUpstreamPilotSha(source.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), source.id);
   }
+  if (source.params.prompt?.version !== S3_PROMPT_VERSION) throw new Error(`S3 run ${source.id} used extract-${String(source.params.prompt?.version)}; the split is built for pass 1 under extract-${S3_PROMPT_VERSION}`);
   const prompt = loadStagePrompt(S3_SPLIT.promptName, S3_SPLIT.promptVersion);
   const model = modelFor('S3', o.env);
+  // the model test and the owner's decision are for the model pass 1 ran with: a changed RT_MODEL_SEGMENT is refused, not run silently
+  if (model !== source.model) throw new Error(`RT_MODEL_SEGMENT is ${model}, but pass 1 (${source.id}) ran ${String(source.model)}; the split runs the same model`);
   const snapshotRunId = String(source.params.snapshot_run_id);
   const snapshotRows = await readSnapshot(ctx.db, snapshotRunId);
   const work = await splitWork(ctx.db, source, snapshotRows);
@@ -202,10 +236,7 @@ export async function planSplit(ctx: EngineCtx, o: PlanSplitOptions): Promise<Sp
       ...(source.params.pilot_sample_sha256 ? { pilot_sample_sha256: source.params.pilot_sample_sha256 } : {}),
     },
   });
-  const unsent = work.copies.filter((c) => c.error).length;
-  const notes = [
-    `split of ${source.id}: ${work.passages.length} alignable pass-1 details, one request each; ${work.copies.length} other final rows copied when the run completes${unsent ? ` (${unsent} alignable detail(s) whose words could not be placed: copied as invalid)` : ''}`,
-  ];
+  const notes = [`split of ${source.id}: ${work.passages.length} alignable pass-1 details, one request each; ${work.copies.length} other final rows copied when the run completes`];
   return {
     def, scope: o.mode === 'pilot' ? 'pilot' : 'full', snapshotRunId, params,
     groups: new Map(srcPlan.people.map((p) => [p.person_code, p.group])), s1RunId: String(source.params.s1_run_id), notes,
