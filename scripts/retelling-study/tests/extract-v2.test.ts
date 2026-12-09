@@ -18,12 +18,21 @@ const DIR = path.join(__dirname, '..', 'prompts');
 const PROTOCOL = readFileSync(path.join(__dirname, '..', '..', '..', 'research', 'retelling-study', 'PROTOCOL.md'), 'utf8');
 const PAGE = readFileSync(path.join(__dirname, '..', 's6', 'pilot-marking.html'), 'utf8');
 const BOX = /const ONE_FACT_RULES=`([\s\S]*?)`;/.exec(PAGE)![1];
-const ITEMS = path.join(__dirname, '..', 'out', 'pilot-marking', 'items.json');
+/**
+ * The pilot sample the v2 rule text was written against: the first marking build (v1 details), kept under out/ after the page was rebuilt
+ * from the v2 runs. The v2 sample (out/pilot-marking) was produced by the v2 prompt itself, after its examples were written, so only
+ * examples added after it was drawn (LATE_EXAMPLES) are checked against it too.
+ */
+const ITEMS = path.join(__dirname, '..', 'out', 'pilot-marking-v1-f0ee8eac971ea9c9', 'items.json');
+const ITEMS_NOW = path.join(__dirname, '..', 'out', 'pilot-marking', 'items.json');
 const HAVE_PILOT = existsSync(ITEMS);
-if (!HAVE_PILOT) console.warn('extract-v2 contamination check SKIPPED: out/pilot-marking/items.json (private, gitignored) not found on this machine');
+const HAVE_NOW = existsSync(ITEMS_NOW);
+if (!HAVE_PILOT) console.warn('extract-v2 contamination check SKIPPED: out/pilot-marking-v1-f0ee8eac971ea9c9/items.json (private, gitignored) not found on this machine');
+/** Page-box examples written after the v2 sample was drawn (the owner had seen v2 cards). */
+const LATE_EXAMPLES = ['The cat napped eight metres from the stove', 'the cat napped by the stove', 'The cat was eight metres from the stove'];
 
 /** Every s3_detail line (the AI's detail_text) and highlighted quote of the pilot marking items; nothing else, nothing printed. */
-function pilotS3Strings(): string[] {
+function pilotS3Strings(file: string = ITEMS): string[] {
   const out: string[] = [];
   const walk = (n: unknown): void => {
     if (Array.isArray(n)) { n.forEach(walk); return; }
@@ -37,7 +46,7 @@ function pilotS3Strings(): string[] {
     }
     Object.values(o).forEach(walk);
   };
-  walk(JSON.parse(readFileSync(ITEMS, 'utf8')));
+  walk(JSON.parse(readFileSync(file, 'utf8')));
   return out;
 }
 const words = (s: string): string[] => normalize(s).split(' ').filter(Boolean);
@@ -196,6 +205,20 @@ describe.each([['prompt', () => loadStagePrompt('extract', 'v2').template], ['pa
     }
     // the whole v2 section too: no run of 3 or more words in common with any pilot line or quote
     for (const c of corpus) expect(longestShared(section, c, SHARED_OK), 'the v2 section shares a run of 3+ words with a pilot line').toBeLessThan(3);
+  });
+});
+
+describe('extract-v2: page-box examples added after the v2 sample was drawn are made up too', () => {
+  const quoted = [...BOX.replace(/<[^>]+>/g, ' ').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  it('are in the box', () => { for (const e of LATE_EXAMPLES) expect(quoted).toContain(e); });
+  it.skipIf(!HAVE_NOW)('share no run of 3 words, and no topic word, with any line or quote of the current (v2) sample', () => {
+    const corpus = pilotS3Strings(ITEMS_NOW);
+    expect(corpus.length).toBeGreaterThanOrEqual(100);
+    const corpusWords = new Set(corpus.flatMap(words));
+    for (const e of LATE_EXAMPLES) {
+      for (const c of corpus) expect(longestShared(e, c, SHARED_OK), `example "${e}" shares a run of 3+ words with a v2 pilot line`).toBeLessThan(3);
+      expect(words(e).filter((w) => corpusWords.has(w) && !SHARED_OK.has(w)), `example "${e}" shares topic words with the v2 pilot lines`).toEqual([]);
+    }
   });
 });
 
