@@ -251,7 +251,7 @@ export function marksOf(exportLines: readonly unknown[], buildId: string, uid?: 
 
 export interface SetMark { set_id: string; missed: YNC; updated_at: string }
 
-/** The latest answer per set ("does this set leave out a fact in the highlighted words?"). */
+/** The latest answer per set ("does this set leave out a fact, or part of one, in the highlighted words?"; the "or part of one" was added at the owner's request on 2026-12-09, during marking). */
 export function setMarksOf(exportLines: readonly unknown[], buildId: string, uid?: string): SetMark[] {
   const latest = new Map<string, SetMark>();
   for (const o of exportLines) {

@@ -58,9 +58,9 @@ textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;color:
 <li>Read the passage; the highlighted words are the ones the AI was asked about.</li>
 <li>For each line below it, answer <b>Is this one single fact?</b> using the rules in the box (the same rules as the marking sheet).</li>
 <li>Then answer <b>Is it said in the highlighted words?</b> This means the same meaning, not word for word: the line is a plain rewording. No only if the line claims something the highlighted words don't say (added or guessed), or that comes only from the words around them.</li>
-<li>Under the lines, each AI program's lines are shown again as a set (Set A, B, …; still without saying which program). For each set answer <b>Does this set leave out a fact in the highlighted words?</b> Yes if a fact said in the highlighted words is in none of the set's lines.</li>
+<li>Under the lines, each AI program's lines are shown again as a set (Set A, B, …; still without saying which program). For each set answer <b>Does this set leave out a fact, or part of one, in the highlighted words?</b> Yes if a fact said in the highlighted words is in none of the set's lines, or if a line keeps a fact but drops part of it (such as who was there).</li>
 </ol>
-<p>Made-up example (not from any transcript): highlighted words "the cat napped eight metres from the stove". The line "The cat was eight metres from the stove" is one single fact, and it is said there. The line "The cat was hungry" is one fact but is <b>not</b> said there. A set holding only "The cat napped" leaves out a fact (how far from the stove).</p>
+<p>Made-up example (not from any transcript): highlighted words "the cat napped eight metres from the stove". The line "The cat was eight metres from the stove" is one single fact, and it is said there. The line "The cat was hungry" is one fact but is <b>not</b> said there. A set holding only "The cat napped" leaves out a fact (how far from the stove). And if the highlighted words are "my aunt and I fed the geese", a set holding only "The speaker fed the geese" leaves out part of a fact (the aunt was there too).</p>
 </details>
 <details class="box"><summary>How to decide "one single fact" (the rules)</summary><div id="rules"></div></details>
 <div class="bar"><label>Your name <input id="who" type="text" autocomplete="name"></label><span id="progress"></span><span id="status" role="status" aria-live="polite"></span></div>
@@ -80,7 +80,7 @@ const say=(t,warn)=>{status.textContent=t;status.classList.toggle('warn',!!warn)
 const lsk=()=>'mtmarks.'+S.DATA.build_id;
 const complete=m=>!!(m&&m.one_fact&&m.stated);
 const setDone=m=>!!(m&&m.missed);
-const SETQ='Does this set leave out a fact in the highlighted words?';
+const SETQ='Does this set leave out a fact, or part of one, in the highlighted words?';
 try{who.value=localStorage.getItem('mtmarks.who')||''}catch(e){}
 who.addEventListener('change',()=>{try{localStorage.setItem('mtmarks.who',who.value.trim())}catch(e){}});
 function lineHtml(l){

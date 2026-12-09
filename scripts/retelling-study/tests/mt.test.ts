@@ -194,8 +194,8 @@ describe('the page and the folder', () => {
   it.skipIf(!existsSync(v2Items))('the page\'s made-up example shares no topic word with the pilot S3 lines', () => {
     const items = JSON.parse(readFileSync(v2Items, 'utf8')) as { items: Array<{ kind: string; detail_text?: string; ctx?: { quote?: string } }> };
     const corpus = new Set(items.items.filter((i) => i.kind === 's3_detail').flatMap((i) => normalize(`${i.detail_text ?? ''} ${i.ctx?.quote ?? ''}`).split(' ')));
-    const OK = new Set(['the', 'a', 'was', 'from', 'is', 'one', 'not', 'but', 'said', 'there', 'line', 'fact', 'single', 'and', 'it', 'of']);
-    for (const ex of ['the cat napped eight metres from the stove', 'The cat was eight metres from the stove', 'The cat was hungry']) {
+    const OK = new Set(['speaker', 'i', 'my', 'and', 'the', 'a', 'was', 'from', 'is', 'one', 'not', 'but', 'said', 'there', 'line', 'fact', 'single', 'and', 'it', 'of']);
+    for (const ex of ['the cat napped eight metres from the stove', 'The cat was eight metres from the stove', 'The cat was hungry', 'my aunt and I fed the geese', 'The speaker fed the geese']) {
       expect(PAGE).toContain(ex);
       expect(normalize(ex).split(' ').filter((w) => corpus.has(w) && !OK.has(w)), ex).toEqual([]);
     }
