@@ -1,0 +1,133 @@
+/**
+ * S7 loader: reads the rt_* tables of one completed S4 run, READ-ONLY (select only; the guarded client has no other verb for non-rt
+ * tables and this module never calls insert or update). It returns RawS7Data for assemble.ts and the run's recorded metadata.
+ *
+ * What it reads, for one S4 run id:
+ *   rt_runs            the S4 run (status must be completed; its recorded plan must still hash to plan_sha256) and its recorded settings
+ *   rt_alignments      check_role 'primary' rows of the run (every attempt)
+ *   rt_details         the details and telling codes of the S3 run the plan names (and the reused run of a long run), via s4/stage.ts
+ *   rt_snapshot        dates, titles and descriptions of the run's snapshot (through readSnapshot, which refuses an incomplete snapshot)
+ *   rt_segments        S2 spans, to measure each telling's experiencer word count
+ *   rt_latest_marks    the owner's s4_contradiction_review rulings (latest owner mark per alignment id)
+ *   nde_vids           transcripts, ONLY to count the experiencer's words; each page is checked against the frozen SHA-256 first, the text is
+ *                      discarded after counting, and no text is stored or printed.
+ */
+import { assertPlanIntact, chunk } from '../lib/stage-common';
+import { spanRuleOfRun, type SpanRule } from '../lib/config';
+import { prepareTranscript } from '../lib/quotes';
+import { fetchVerifiedTranscripts, readSnapshot } from '../lib/snapshot';
+import { selectAllKeyset, type Db } from '../lib/supabase';
+import { readS3DetailsFor, type S4Plan } from '../s4/stage';
+import { readS2SegmentsFor, segInfos } from '../s3/stage';
+import type { StoredSegment } from '../s2/logic';
+import type { RawAlignment, RawDetail, RawS7Data } from './assemble';
+
+export class S7LoadError extends Error {
+  constructor(message: string) { super(message); this.name = 'S7LoadError'; }
+}
+
+export interface RunMeta {
+  run_id: string;
+  snapshot_run_id: string;
+  s3_run_id: string;
+  s2_run_id: string;
+  scope: string | null;
+  /** The model id recorded on the S4 run (read from the database, never written in code), and the version the API reported. */
+  model: string | null;
+  model_version: string | null;
+  prompt_sha256: string | null;
+  span_rule: SpanRule;
+  cutoff_ts: string | null;
+  git_sha: string | null;
+}
+
+/** Words in the experiencer's spans of one telling (PROTOCOL 4.4: the unit of length). Null when S2 left no usable segment. */
+export function experiencerWordCount(text: string, segmentRows: ReadonlyArray<StoredSegment>, rule: SpanRule): number | null {
+  const nt = prepareTranscript(text);
+  const spans = segInfos(segmentRows, rule, nt.normalized.length).filter((s) => s.speaker === 'EXPERIENCER');
+  if (spans.length === 0) return null;
+  let words = 0;
+  for (const s of spans) {
+    const t = nt.normalized.slice(s.start, s.endExcl).trim();
+    if (t !== '') words += t.split(/\s+/).length;
+  }
+  return words;
+}
+
+export interface Loaded { raw: RawS7Data; meta: RunMeta }
+
+export async function loadS7(db: Db, s4RunId: string, log: (line: string) => void = () => {}): Promise<Loaded> {
+  // ---- the run ----
+  const { data: runData, error: runErr } = await db.from('rt_runs').select('id, stage, scope, status, model, model_version, params, git_sha, snapshot_run_id').eq('id', s4RunId);
+  if (runErr) throw new S7LoadError(`read rt_runs failed: ${runErr.message}`);
+  const run = ((runData ?? []) as unknown as Array<{ id: string; stage: string; scope: string | null; status: string; model: string | null; model_version: string | null; params: Record<string, any>; git_sha: string | null; snapshot_run_id: string | null }>)[0];
+  if (!run) throw new S7LoadError(`no rt_runs row "${s4RunId}"`);
+  if (run.stage !== 'S4') throw new S7LoadError(`run ${s4RunId} is stage ${run.stage}, not S4`);
+  if (run.status !== 'completed') throw new S7LoadError(`S4 run ${s4RunId} has status "${run.status}", not "completed"`);
+  if (run.params.recall_check) throw new S7LoadError(`run ${s4RunId} is a recall-check run; S7 reads the primary S4 run`);
+  assertPlanIntact(run);
+  const plan = run.params.plan as S4Plan;
+  if (!plan || !Array.isArray(plan.pairs) || !Array.isArray(plan.people)) throw new S7LoadError(`S4 run ${s4RunId} records no plan`);
+  const snapshotRunId = String(run.params.snapshot_run_id ?? run.snapshot_run_id);
+  const spanRule = spanRuleOfRun(run.params);
+  const videos = [...new Set(plan.people.flatMap((p) => p.videos))].sort();
+  log(`S7 load: S4 run ${s4RunId}, ${plan.people.length} people, ${plan.pairs.length} planned pairs, ${videos.length} tellings (read-only)`);
+
+  // ---- alignments (primary) ----
+  const alignments = await selectAllKeyset<RawAlignment & Record<string, unknown>>(
+    db, 'rt_alignments', 'id, pair_id, person_code, pair_kind, video_id_a, video_id_b, attempt, detail_id_a, detail_id_b, change_code, covered, valid, error', 'id',
+    (q) => q.eq('run_id', s4RunId).eq('check_role', 'primary'),
+  );
+  if (alignments.length === 0) throw new S7LoadError(`run ${s4RunId} has no primary rt_alignments rows`);
+
+  // ---- details and telling codes ----
+  const byVideo = await readS3DetailsFor(db, { s3_run_id: plan.s3_run_id, reuse: plan.reuse }, videos);
+  const details: RawDetail[] = [...byVideo.values()].flat().map((d) => ({
+    id: d.id, video_id: d.video_id, attempt: d.attempt, row_kind: d.row_kind, telling_code: d.telling_code ?? null,
+    segment_type: d.segment_type, origin: d.origin, quote: d.quote, valid: d.valid, term: null,
+  }));
+  // TEMPLATE_TERM rows carry their term in a column the shared reader does not select
+  const termIds = details.filter((d) => d.telling_code === 'TEMPLATE_TERM').map((d) => d.id);
+  const termOf = new Map<number, string | null>();
+  for (const ids of chunk(termIds, 200)) {
+    const { data, error } = await db.from('rt_details').select('id, term').in('id', ids);
+    if (error) throw new S7LoadError(`read rt_details terms failed: ${error.message}`);
+    for (const r of (data ?? []) as unknown as Array<{ id: number; term: string | null }>) termOf.set(r.id, r.term);
+  }
+  for (const d of details) if (termOf.has(d.id)) d.term = termOf.get(d.id) ?? null;
+
+  // ---- snapshot (dates, titles, descriptions) ----
+  const snapRows = (await readSnapshot(db, snapshotRunId)).filter((r) => videos.includes(r.video_id));
+  const cutoff = snapRows[0]?.cutoff_ts ?? null;
+
+  // ---- experiencer word counts (transcripts are hash-checked, counted, and dropped) ----
+  const experiencerWords = new Map<string, number | null>();
+  for (const page of chunk(snapRows, 20)) {
+    const segs = await readS2SegmentsFor(db, { s2_run_id: plan.s2_run_id, reuse: plan.reuse }, page.map((r) => r.video_id));
+    for await (const ts of fetchVerifiedTranscripts(db, page, { pageSize: 20 })) {
+      for (const t of ts) experiencerWords.set(t.videoId, experiencerWordCount(t.text, segs.get(t.videoId) ?? [], spanRule));
+    }
+  }
+
+  // ---- the owner's rulings on AI-reported contradictions ----
+  const marks = await selectAllKeyset<{ mark_id: number; marker_id: string; marker_role: string; target_id: string; answer: string } & Record<string, unknown>>(
+    db, 'rt_latest_marks', 'mark_id, marker_id, marker_role, mark_kind, target_id, answer', 'mark_id', (q) => q.eq('mark_kind', 's4_contradiction_review'),
+  );
+  const owners = [...new Set(marks.filter((m) => m.marker_role === 'owner').map((m) => m.marker_id))];
+  if (owners.length > 1) throw new S7LoadError(`more than one owner marker id in rt_latest_marks (${owners.length}); S7 reads one owner's rulings`);
+  const reviews = new Map<number, string>();
+  for (const m of marks) if (m.marker_role === 'owner' && /^\d+$/.test(m.target_id)) reviews.set(Number(m.target_id), m.answer);
+
+  const raw: RawS7Data = {
+    plan: { people: plan.people.map((p) => ({ person_code: p.person_code, videos: p.videos })), pairs: plan.pairs },
+    alignments, details,
+    snapshot: snapRows.map((r) => ({ video_id: r.video_id, upload_date: r.upload_date, created_at_source: r.created_at_source, title: r.title, description: r.description })),
+    reviews, experiencerWords,
+  };
+  const meta: RunMeta = {
+    run_id: run.id, snapshot_run_id: snapshotRunId, s3_run_id: plan.s3_run_id, s2_run_id: plan.s2_run_id, scope: run.scope,
+    model: run.model, model_version: run.model_version, prompt_sha256: (run.params.prompt as { sha256?: string } | undefined)?.sha256 ?? null,
+    span_rule: spanRule, cutoff_ts: cutoff, git_sha: run.git_sha,
+  };
+  return { raw, meta };
+}

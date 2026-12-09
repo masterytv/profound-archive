@@ -15,8 +15,9 @@ This folder holds the two stages that need **no AI and no spend** (S0, S1) and t
 | S3 Extract | `s3/extract.ts` | Details with origin codes, telling-level codes, SET_PIECE by code (sections 6a, 6c, 6e, 7). **Paid** |
 | S4 Align | `s4/align.ts` | Change codes for each pair of tellings, with the coverage rule (sections 5, 6d, 7). **Paid** |
 | S6 Pilot marking | `s6/` | The section 8a pilot gate: build the marking sample and page data, the page itself, import of the marks, scoring. **No API call; read-only except the one reviewed import** |
+| S7 Analysis | `s7/` | Section 9 and PREREGISTRATION: the two confirmatory results, the exploratory results, a REPORT.md and CSV tables. **Read-only (select only), no API call, aggregates only** |
 
-S5 and S7 (text baseline, analysis) are not built yet; the pilot part of S6 (hand checks) is built (see "§8a pilot marking (S6)" below). The migration already holds the tables they need.
+S5 (text baseline) is not built yet; S7 (analysis, see "S7 analysis" below) is built but has not been run on real data; the pilot part of S6 (hand checks) is built (see "§8a pilot marking (S6)" below). The migration already holds the tables they need.
 
 The pipeline follows the book-tally rules (`scripts/book-tally/README.md`, `SPEC.md`): append-only
 tables, run ids, deterministic and resumable scripts, every number traceable. Shared code is
@@ -765,3 +766,58 @@ $R/s6/score-pilot.ts
 ```
 
 **The sample is fixed once published:** the build compares the sampled refs, their numbers and second-checker flags with `items.json` / `items-after.json` already in the output folder (or `--previous <folder>`), prints "sample: IDENTICAL" or "DIFFERENT", and refuses to write on a difference unless `--allow-new-sample` is given. The format is now `rt-pilot-marking-v2`, so `build_id` changes and marks made on the old page are refused by the importer (none exist). Re-running the build on the same database gives byte-identical files and the same `build_id`; marks made on another build are refused by the importer. A re-import is safe: rows already in `rt_marks` with the same answer are skipped, a different answer for the same marker and target is refused (rows are append-only; a correction is a newer row, added by hand after review).
+
+## S7 analysis (`s7/`)
+
+Implements PROTOCOL section 9 and `PREREGISTRATION.md` (frozen 2026-12-07 at `39b9d9a4f95151ed33d07bfadb3526a28a5025bc`). **Read-only: it selects from `rt_*` tables (and from `nde_vids` only to count words) and writes files. No model call, no database write, no migration.** It has not been run on real data; the tests use small made-up fixtures only.
+
+| File | Does |
+|---|---|
+| `s7/config.ts` | Margins (C1 -5 points, C2 +1 point), 2,000 resamples, the bootstrap seed, the Wardell et al. 2025 reference, the frozen-plan commit |
+| `s7/stats.ts` | Mean, median, percentile bootstrap over people (seeded, `mulberry32` from `book-tally/job2/sampling.ts`), Spearman |
+| `s7/model.ts` | Types and the pair calculation (PROTOCOL 6f), volunteered details only, person values |
+| `s7/confirmatory.ts` | C1, C2, their decision rules, the SET_PIECE rehearsal split |
+| `s7/exploratory.ts` | Code shares (E1), relations (E2, E4, E6 and the rest), NEW by origin (E3), telling codes over time (E5) |
+| `s7/assemble.ts` | Pure: raw rows to the model (same-event rule, final attempt, parts, rulings, dates, word counts) |
+| `s7/load.ts` | The READ-ONLY loader for one S4 run id |
+| `s7/analyse.ts`, `s7/report.ts`, `s7/run.ts` | All calculations; the Markdown and CSV writer; the command |
+
+```bash
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
+# needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (used for select only)
+$R/s7/run.ts --s4-run <completed primary S4 run id> [--out scripts/retelling-study/out/s7] [--seed <string>]
+```
+
+Output goes to `<out>/<run id>/REPORT.md` and `<out>/<run id>/tables/*.csv` (`flow`, `confirmatory`, `code_shares`, `relations`, `new_by_origin`, `telling_codes`, `reference_wardell`, `contradiction_review`). The default folder is gitignored. **Aggregates only (PROTOCOL 11):** no per-person or per-pair line, no person code, no video id; the writer refuses to write any file that contains an identifier of the input (a test checks it). The report carries the "hand-checked, not peer-reviewed" label, the frozen-plan commit (read from `PROTOCOL.md` and `PREREGISTRATION.md`, which must agree), n and a 95% interval on every figure, and the flow counts.
+
+### What the loader reads
+
+| Table | Used for |
+|---|---|
+| `rt_runs` | the S4 run (must be `completed`, stage S4, not a recall-check run; its stored plan must still hash to `plan_sha256`), its recorded model, prompt hash and span rule |
+| `rt_alignments` | `check_role = 'primary'` rows of that run, every attempt |
+| `rt_details` | details (segment type, origin) and telling codes of the S3 run the plan names (and the reused run of a long run), through `readS3DetailsFor` |
+| `rt_snapshot` | upload dates, titles and descriptions (stated recording dates by `lib/dates.ts`, regex only) |
+| `rt_segments` | S2 spans, to measure each telling's experiencer words (the tiled span rule the run recorded) |
+| `rt_latest_marks` | the owner's `s4_contradiction_review` rulings, by `rt_alignments.id`: `agree` confirmed, `disagree` rejected, `cannot_tell`, no mark = unreviewed. More than one owner marker id is refused |
+| `nde_vids` | transcripts, **only** to count the experiencer's words; each page is checked against the frozen SHA-256 first, nothing is stored or printed |
+
+### Rules (where the protocol leaves room, what the code does)
+
+- **Unit and intervals.** Pairs are averaged within a person first; intervals are 95% percentile bootstrap intervals (quantiles 2.5 and 97.5, linear interpolation) resampling people, 2,000 resamples, seed `rt-s7-bootstrap-v1`. Each analysis draws its own stream (seed + analysis name), so analyses do not share draws. People are sorted by key before resampling, so row order never matters.
+- **Aligned pairs.** `s4/flow.ts` `sameEventFlow` decides, as its header says S7 must: only "same event yes" pairs with a valid row are used. The rows of a pair are those of its highest attempt.
+- **Part of a row** = `segment_type` of its detail(s), kept by code (the model never saw it). A row whose two details differ in part is in neither part and is counted.
+- **Volunteered only.** A row counts toward a part's score only when every detail in it was `VOLUNTEERED` (the 2026-12-07 row of PROTOCOL 13). A matched pair with a specific-question detail is out of the score, counted as "not volunteered", and used only in E3.
+- **Score** of a code in a pair and part = details in rows with that code / details in all counted rows. For two-detail codes this is exactly the Dice coefficient of PROTOCOL 6f (2 x matches / (details in telling 1 + details in telling 2)); for OMITTED and NEW, which have one detail per row, it is the share of the pair's details (a literal "2 x omitted" would double-count), so all shares add to 1. `NOT_COVERED` rows are left out of every rate (6d); `OTHER` rows stay in the denominator.
+- **Confirmatory person value** = mean over the person's pairs of (NDE score minus BACKSTORY score), over pairs that have volunteered details in both parts (consecutive pairs and the first-to-last pair, as PROTOCOL 5 defines "their pairs"). A pair missing a part gives no difference and is left out (counted in the flow); a person with no such pair is out of C1 and C2.
+- **C1 / C2 decision rules**, as `PREREGISTRATION.md` words them. C1 (H1: difference greater than -5 points): counts against when the whole interval is below -5; inconclusive when it includes -5; the remaining case, the whole interval above -5, is reported as "supports H1". C2 (H2: at most +1 point): counts against when the whole interval is above +1; inconclusive when it includes +1; whole interval below +1 is "supports H2". An interval that touches the margin counts as including it.
+- **C2 counts only owner-confirmed contradictions (PROTOCOL 8b).** An AI-reported contradiction that is rejected, "can't tell" or has no ruling yet stays among the pair's details (denominator) and in no numerator but `CONTRADICTORY_NOT_CONFIRMED`. It is never turned into CONSISTENT: the owner's replacement code is not used. If any AI-reported contradiction has no ruling the report says C2 is provisional. The recall-check rows (`check_role = 'recall_check'`) are not read.
+- **Rehearsal split.** The SET_PIECE measure of a person = words in SET_PIECE runs over the person's tellings / experiencer words over the same tellings (tellings with no word count are left out of both). Median among the people in C1 and C2; "below" = at or below the median, "above" = above it (with many people at 0 this is none against some). Both results are shown again per group; these are the same two measures by group, not extra tests.
+- **Exploratory.** E1 code shares by part (mean per person, interval). Relations are Spearman correlations across people (each person: mean over their pairs where both variables exist), interval by bootstrap over people (resamples with a constant variable have no correlation and are not counted; `valid_resamples` is in the CSV). Length difference = absolute difference of experiencer words; years between tellings from upload dates, and separately from stated dates only when both tellings have a stated one (a year-only date is read at 2 July, a month at the 16th). E3: share of the later telling's details that are NEW, among volunteered ones and among specific-question ones, both parts pooled, paired within people who have both. E5: MEANING, CERTAINTY and TEMPLATE_TERM per 1,000 experiencer words (valid rows, not limited to volunteered speech), last minus first telling, by telling number, and the share of a person's distinct template terms first used after the first telling. The Wardell et al. 2025 figures (33.6% consistent, 1.4% contradictory) are shown beside the study's own as a reference, never as a control.
+- **Numbers are not graded.** The report does not say whether E1 to E7 were met; it prints the figures with their expectation ids.
+
+### Not built (clearly marked in the report and the code)
+
+- **TODO(S5), E7.** The S5 text-similarity scores and their correlation with the S4 consistency scores. No `rt_*` table holds S5 output yet (`rt_runs` allows stage `S5`, nothing stores a similarity score), so there is nothing to read.
+- **TODO, AI-generated transcript score.** The sanity check on the existing AI NDE Scale totals (within against between people, with a transcript-length control). Those totals live in `nde_analysis`, which is not an `rt_*` table; S7 reads `rt_*` only.
+- `accuracy.md` (the hand-check figures with intervals) is not produced by S7.
