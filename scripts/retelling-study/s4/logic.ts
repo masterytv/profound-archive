@@ -218,7 +218,7 @@ export function storedError(error: string | null, swapped: boolean): string | nu
 }
 
 /** Moves a row built in the model's A/B sides to the stored sides (a = earlier). */
-function toStored(r: ParsedAlignment, swapped: boolean): ParsedAlignment {
+export function toStored(r: ParsedAlignment, swapped: boolean): ParsedAlignment {
   if (!swapped) return r;
   return {
     ...r, error: storedError(r.error, swapped),
