@@ -144,12 +144,14 @@ export interface MakeRequestInput {
   words: number;
   expectedOutputTokens: number;
   overrides?: ReadonlyMap<string, Overrides>;
+  /** align-v3 step runs (lib/config.ts S4V3): max_tokens is the stage's own maxTokens, not sized up from the expected output. Default false. */
+  fixedMaxTokens?: boolean;
 }
 
 export function makeRequest(i: MakeRequestInput): BuiltRequest {
   const o = i.overrides?.get(i.key);
   const attempt = o?.attempt ?? 1;
-  const baseMaxTokens = requestMaxTokens(i.expectedOutputTokens, i.def.maxTokens);
+  const baseMaxTokens = i.fixedMaxTokens === true ? Math.min(MAX_TOKENS_CAP, i.def.maxTokens) : requestMaxTokens(i.expectedOutputTokens, i.def.maxTokens);
   const maxTokens = o?.maxTokens !== undefined ? Math.min(MAX_TOKENS_CAP, o.maxTokens) : raisedMaxTokens(baseMaxTokens, o?.raises ?? 0);
   const params = buildParams({
     model: i.def.model, system: i.def.prompt.system, user: i.user, maxTokens, effort: i.def.effort,

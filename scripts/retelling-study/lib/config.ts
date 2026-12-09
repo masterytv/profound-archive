@@ -397,3 +397,44 @@ export function raisedMaxTokens(base: number, raises: number): number {
   for (let i = 0; i < raises; i++) m = Math.min(MAX_TOKENS_CAP, Math.max(m + 1, m * 2));
   return m;
 }
+
+/**
+ * S4 align-v3 (owner decision 2026-12-09, arm H; PROTOCOL §13 row "S4 align-v3"; research/retelling-study/S4-FIX-DESIGN.md draft 2 with
+ * about 50 words of context). One S4 pair becomes a chain of runs, each with ONE prompt and ONE model (s4/v3-stage.ts):
+ *
+ *   map (map-v1) -> parts (align-v3) -> contra-1 (contra-v1) -> propose (match-v1) -> code (align-v3) -> contra-2 (contra-v1) -> compose
+ *
+ * and a code-only composed S4 run that writes the final rt_alignments rows, all at attempt 1 (the rows s6, s7, the flow and the recall
+ * comparison read). The recall check (§8a) runs map, parts, propose, code and compose on RT_MODEL_RECALL (no contra steps).
+ *
+ *   maxTokens       max_tokens of every request of the step: fixed (not sized up from the expected output), as set in the §13 row
+ *                   (map and propose 16,000; parts, code and contra 8,000). The engine's spend gate counts every request at it.
+ *   expectedOutput  ASSUMED output tokens per request (reasoning included), used only for the expected cost (design §4); the pilot's
+ *                   actuals should replace them.
+ *   passTag         the custom_id pass of the step's requests (distinct per step).
+ *   modelEnv        the variable the step's model comes from (no model id is written in code). The contra steps use RT_MODEL_CONTRA.
+ */
+export const S4V3 = Object.freeze({
+  promptVersion: 'v3',
+  steps: Object.freeze({
+    map: { promptName: 'map', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 9_000, passTag: 's4m', modelEnv: 'RT_MODEL_ALIGN', suffix: 'map' },
+    parts: { promptName: 'align', promptVersion: 'v3', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4a', modelEnv: 'RT_MODEL_ALIGN', suffix: 'parts' },
+    contra1: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4c', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra1' },
+    propose: { promptName: 'match', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 3_000, passTag: 's4q', modelEnv: 'RT_MODEL_ALIGN', suffix: 'propose' },
+    code: { promptName: 'align', promptVersion: 'v3', maxTokens: 8_000, expectedOutput: 1_500, passTag: 's4k', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code' },
+    contra2: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4c', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra2' },
+  }),
+  /** Story parts the map step may list (design: at most 25). */
+  maxParts: 25,
+  /** A part with more details than this on one side is split by code at quote offsets (both sides into the same number of units). */
+  maxDetailsPerUnit: 40,
+  /** Match propose: unpaired details of one side per request. */
+  proposeChunk: 30,
+  /** Match code: proposals per request. */
+  codeChunk: 10,
+  /** Words of experiencer-only context shown either side of a compared detail's quote. */
+  contextWords: 50,
+  /** Longest run-id base: the composed run is the base itself; the step runs add '-<suffix>' (at most 8 characters, '-contra1' / '-propose') and a run id is at most 32. */
+  maxBaseLength: 24,
+});
+export type S4V3Step = keyof typeof S4V3.steps;

@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "same_event": { "type": "string", "enum": ["yes", "no", "unclear"] },
+    "event_quote_a": { "type": "string" },
+    "event_quote_b": { "type": "string" },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "start_quote_a": { "type": ["string", "null"] },
+          "start_quote_b": { "type": ["string", "null"] }
+        },
+        "required": ["label", "start_quote_a", "start_quote_b"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["same_event", "event_quote_a", "event_quote_b", "parts"],
+  "additionalProperties": false
+}

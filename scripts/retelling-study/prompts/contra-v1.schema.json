@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "answer": { "type": "string", "enum": ["keep", "similar", "consistent", "not_same"] },
+    "similar_subtype": { "enum": ["MORE_SPECIFIC", "LESS_SPECIFIC", "OTHER_SHIFT", null] },
+    "reason": { "type": "string" }
+  },
+  "required": ["answer", "similar_subtype", "reason"],
+  "additionalProperties": false
+}

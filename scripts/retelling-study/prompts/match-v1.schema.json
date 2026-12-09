@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "candidate_id": { "type": "string" }
+        },
+        "required": ["id", "candidate_id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["proposals"],
+  "additionalProperties": false
+}
