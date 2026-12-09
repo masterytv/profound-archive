@@ -714,6 +714,33 @@ $R/s3/extract.ts --pilot --reparse-from rt-s3-pilot-20261207-t --run-id rt-s3-pi
 $R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-r --upstream-run rt-s3-pilot-20261207-r --estimate --budget-usd <CAP>
 ```
 
+## S4 align-v3, arm H (owner decision 2026-12-09; built, not run)
+
+Design: `research/retelling-study/S4-FIX-DESIGN.md`. Code: `s4/align-v3.ts` (CLI), `s4/v3-stage.ts`, `s4/v3-logic.ts`;
+prompts `map-v1`, `align-v3`, `match-v1`, `contra-v1`. Each step is its own `rt_runs` row with one prompt and one model,
+run id `<base>-<step>` (base at most 24 characters). Each step can only be estimated once the step before it has completed.
+A step with no requests (for example no CONTRADICTORY pair) is skipped: planning says "has no requests; go on with the next step".
+`compose` is code only ($0): it writes the final S4 rows, all at attempt 1, under the run id `<base>`, which s6, s7, the
+flow report and the recall comparison read like any S4 run. `s4/align.ts` refuses align-v3 runs.
+
+Step runs store one receipt row per response (story_part `v3:<key>`, valid false); their answers are re-parsed from the
+raw responses. Models: `RT_MODEL_ALIGN` (map, parts, propose, code), `RT_MODEL_CONTRA` (contra1, contra2), `RT_MODEL_RECALL`
+for the recall check (steps map, parts, propose, code; no contra steps).
+
+```bash
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
+B=<base>   # e.g. rt-s4v3-pilot-1209
+# per paid step, in this order: map, parts, contra1, propose, code, contra2
+$R/s4/align-v3.ts --pilot --run-id $B --step map --upstream-run <S3 run> --estimate --budget-usd <CAP>   # add --dry-run: no API call, no write
+$R/s4/align-v3.ts --pilot --run-id $B --step map --submit --budget-usd <CAP>
+$R/s4/align-v3.ts --pilot --run-id $B --step map --resume
+# ... the same three commands for parts, contra1, propose, code, contra2 (no --upstream-run)
+$R/s4/align-v3.ts --pilot --run-id $B --step compose --estimate   # records the $0 run
+$R/s4/align-v3.ts --pilot --run-id $B --step compose --resume     # writes the rows, prints the flow
+# recall check (own base): steps map, parts, propose, code, compose; map reads the primary composed run
+$R/s4/align-v3.ts --pilot --recall-check --run-id <recall base> --step map --upstream-run $B --estimate --budget-usd <CAP>
+```
+
 ## §8a pilot marking (S6)
 
 The pilot gate of PROTOCOL 8a asks the owner to mark a sample of the pilot's AI output. This folder (`s6/`) builds the sample and the page, imports the marks into `rt_marks` and scores the gate. **None of it calls a model, and the only database write is `s6/import-pilot-marks.ts --write` (INSERT into `rt_marks`, run by a human after a dry run).** Everything that holds transcript text, quotes, titles, person codes or the answer key is written under `out/pilot-marking/` (gitignored); `s6/` holds code and the page only (a test fails otherwise).

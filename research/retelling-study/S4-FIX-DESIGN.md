@@ -1,6 +1,6 @@
 # S4 fix: design and estimate (draft 2, after independent review, 2026-12-09)
 
-Status: **proposal, not built, nothing spent.** Aggregate figures only; no person codes or pair ids.
+Status: **built (arm H, 2026-12-09), not run, nothing spent.** Code: `scripts/retelling-study/s4/align-v3.ts`; deviations in "Build notes" at the end. Aggregate figures only; no person codes or pair ids.
 Draft 1 was reviewed and found to need changes; this draft takes in every finding (section 7).
 
 ## 1. What failed
@@ -209,3 +209,19 @@ The independent review (read-only, 2026-12-09) required changes. Each finding an
 | §13 content (gate failure logged, comparability, in-sample limitation, arm rule) | Logged in the §13 row of 2026-12-09; the rest in sections 3, 6 and the arm rule |
 | Estimate gaps: step 4 and retries, long-run analysis, derivation, n, final attempts, scaling basis, sources | Sections 1, 4 and 5 |
 | Nits | Part wording, key length, context in words, story part of a step-3 pair, one coin for all steps |
+
+## Build notes (2026-12-09): where the build differs from this draft
+
+1. Step runs store one receipt row per response in `rt_alignments` (story_part `v3:<key>`, valid false); answers are
+   re-parsed from the stored raw responses. No migration was needed.
+2. A step-4 answer of `similar` or `consistent` keeps the pair CONTRADICTORY on the composed row (it goes to review with
+   that answer); only `not_same` unpairs the two details.
+3. OTHER rows are stored with covered true, as the table's constraint requires.
+4. OTHER entries in a step-3 (code) answer are dropped and counted.
+5. A part over 40 details is cut on both sides into the same number of equal slices, in quote order.
+6. Each step-3 propose request shows the other side's unpaired details from the neighbouring parts (k-1 to k+1).
+7. Not done: the s6 marking page does not yet show step-4 answers, pairs unpaired by `not_same`, or the earlier detail of
+   an OTHER. `readV3Review` provides them.
+8. The v3 CLI does not print the pilot's projected full-run cost.
+9. Map expected output stays at 9,000 tokens; max_tokens is fixed per step (new `fixedMaxTokens` engine option).
+10. A contra-2 `not_same` sends both details to coverage coding; there is no further step 3.
