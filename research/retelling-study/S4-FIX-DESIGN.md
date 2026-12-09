@@ -35,19 +35,19 @@ The one request per pair becomes small requests in chained runs. A detail is com
    - A part with more than 40 details on one side is split by code at a quote offset, never by segment type, because that would break blinding.
    - The model never lists detail ids, so large pairs cannot come back half empty as in x2 (843 of 847 details left out on the two largest pairs).
 2. **Align by part (one request per part with details on both sides).**
-   - *Input:* that part's details from both tellings, each with its verified S3 quote and 40 words around it.
+   - *Input:* that part's details from both tellings, each with its verified S3 quote and about 50 words either side of it, so a summary such as "could see people in the place" carries what the place is (the owner's point, 2026-12-09).
      The words are taken from the experiencer-only text, never the raw transcript.
    - *Output:* one-to-one pairs of details that are the same piece of information, coded CONSISTENT,
      SIMILAR (with subtype) or CONTRADICTORY, and OTHER where it applies (below).
    - *Code:* codes the unpaired details from step 1's coverage. ONLY_A or ONLY_B when the other telling covers that part; NOT_COVERED when it does not.
 3. **Match check.**
    - *Propose:* the model sees the details still unpaired in part k of one telling against parts k−1, k and k+1 of
-     the other (compact form, chunked at 60 details). It proposes possible matches only.
+     the other, each with its quote and the same context as step 2 (chunked at 30 details). It proposes possible matches only.
    - *Code:* each proposal is coded by a step-2 request that has the quotes.
    - *Conflicts:* a step-2 pair always wins. Conflicting proposals are dropped and counted.
    - *Label:* a pair found this way takes the story part of the earlier telling's detail.
 4. **Contradiction check (one request per CONTRADICTORY, model from `RT_MODEL_CONTRA`).**
-   - *Input:* the two details with quotes and 40 words of experiencer-only context each.
+   - *Input:* the two details with quotes and about 50 words of experiencer-only context either side.
    - *Answer:* keep, recode as SIMILAR or CONSISTENT, or not the same detail. "Not the same detail" unpairs the two
      details, and they go into step 3.
    - **This is a second opinion for review, not a filter.** Every CONTRADICTORY that step 2 or 3 produces goes to the
