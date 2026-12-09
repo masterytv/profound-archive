@@ -40,10 +40,25 @@ export const people = [
 const NARRATED = new Set(['a3', 'b1']);
 const dateOf = (v: string) => `2020-01-0${Number(v.slice(1))}T00:00:00Z`;
 
-export const msg = (text: string) => ({
-  id: 'msg_x', type: 'message', role: 'assistant', model: `${MODEL}-20261101`, stop_reason: 'end_turn', stop_sequence: null,
-  content: [{ type: 'text', text }], usage: { input_tokens: 4000, output_tokens: 600, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-});
+/** An answer that starts with TRUNCATED comes back cut off at max_tokens (stop_reason 'max_tokens', output = max_tokens). */
+export const TRUNCATED = '<<truncated>>';
+export const msg = (text: string, maxTokens = 600) => {
+  const cut = text.startsWith(TRUNCATED);
+  return {
+    id: 'msg_x', type: 'message', role: 'assistant', model: `${MODEL}-20261101`, stop_reason: cut ? 'max_tokens' : 'end_turn', stop_sequence: null,
+    content: [{ type: 'text', text: cut ? text.slice(TRUNCATED.length) : text }], usage: { input_tokens: 4000, output_tokens: cut ? maxTokens : 600, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+  };
+};
+/** The detail ids ("A3", "B5") of a request's user message, in order. */
+export const idsIn = (user: string): string[] => [...user.matchAll(/"id":"([AB]\d+)"/g)].map((m) => m[1]);
+/** An align-v3 answer that lists every id of the request not in pairs or others under unmatched (the prompt asks for exactly that). */
+export function alignAnswer(user: string, pairs: Array<{ a_id: string; b_id: string } & Record<string, unknown>>, others: Array<{ id: string } & Record<string, unknown>> = []): string {
+  const ids = new Set(idsIn(user));
+  const p = pairs.filter((x) => ids.has(x.a_id) && ids.has(x.b_id));
+  const o = others.filter((x) => ids.has(x.id));
+  const used = new Set([...p.flatMap((x) => [x.a_id, x.b_id]), ...o.map((x) => x.id)]);
+  return JSON.stringify({ pairs: p, others: o, unmatched: [...ids].filter((x) => !used.has(x)) });
+}
 
 const s2Answer = (video: string) => JSON.stringify({
   narrated_reading: NARRATED.has(video), target_person_confident: true,
@@ -64,19 +79,19 @@ const s3Answer = JSON.stringify({
 });
 
 /** The custom_id parts the fake client answers by: the pass tag and the request key. */
-export type Answerer = (pass: string, key: string, attempt: number) => string;
+export type Answerer = (pass: string, key: string, attempt: number, user: string) => string;
 
 export class FakeAnthropic {
   created: Array<{ id: string; requests: Array<{ custom_id: string; params: Record<string, any> }> }> = [];
   countCalls = 0;
-  constructor(public answer: (customId: string) => string) {}
+  constructor(public answer: (customId: string, user: string) => string) {}
   messages = {
     countTokens: async () => { this.countCalls++; return { input_tokens: 4000 }; },
     batches: {
       create: async ({ requests }: { requests: Array<{ custom_id: string; params: Record<string, any> }> }) => { const id = `msgbatch_${this.created.length + 1}`; this.created.push({ id, requests }); return { id, processing_status: 'in_progress' }; },
       retrieve: async (id: string) => { const b = this.created.find((x) => x.id === id)!; return { id, processing_status: 'ended', request_counts: { processing: 0, succeeded: b.requests.length, errored: 0, canceled: 0, expired: 0 } }; },
       list: () => (async function* () { /* none */ })(),
-      results: async (id: string) => { const b = this.created.find((x) => x.id === id)!; const self = this; return (async function* () { for (const r of b.requests) yield { custom_id: r.custom_id, result: { type: 'succeeded', message: msg(self.answer(r.custom_id)) } }; })(); },
+      results: async (id: string) => { const b = this.created.find((x) => x.id === id)!; const self = this; return (async function* () { for (const r of b.requests) yield { custom_id: r.custom_id, result: { type: 'succeeded', message: msg(self.answer(r.custom_id, String(r.params.messages?.[0]?.content ?? '')), r.params.max_tokens) } }; })(); },
     },
   };
   asClient() { return this as unknown as Anthropic; }
@@ -96,12 +111,12 @@ export async function worldUpToS3(v3: Answerer) {
     rt_prompts: [], rt_raw_responses: [], rt_segments: [], rt_details: [], rt_alignments: [],
   }, { validate: checkRow });
   const logs: string[] = [];
-  const client = new FakeAnthropic((id) => {
+  const client = new FakeAnthropic((id, user) => {
     if (id.includes('_s2_')) return s2Answer(/_([abc]\d)_s2_\d+$/.exec(id)![1]);
     if (id.includes('_s3_')) return s3Answer;
     const m = /^.+?-(?:map|parts|contra1|propose|code|contra2)_(.+)_([a-z0-9]+)_(\d+)$/.exec(id);
     if (!m) throw new Error(`unexpected custom_id ${id}`);
-    return v3(m[2], m[1], Number(m[3]));
+    return v3(m[2], m[1], Number(m[3]), user);
   });
   const ctx: EngineCtx = { db: f.db, makeClient: () => client.asClient(), log: (l) => logs.push(l), now: () => new Date('2026-12-09T12:00:00Z'), sleep: async () => undefined, pollMs: 1 };
   const cap = 5;

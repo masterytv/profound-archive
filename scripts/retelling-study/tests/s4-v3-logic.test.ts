@@ -9,9 +9,13 @@ import { S4V3 } from '../lib/config';
 import { prepareTranscript } from '../lib/quotes';
 import { loadStagePrompt, validateSchema, type JsonSchema } from '../lib/rt-prompts';
 import {
-  applyContra, applyMap, applyParts, applyPropose, applyCode, buildSide, buildUnits, composeRows, contraRequests, newChainPair, parseAlignV3, parseContra, parseMap, parsePropose,
+  applyContra, applyMap, applyParts, applyPropose, applyCode, buildSide, buildUnits, checkAlignV3, codeUserMessage, composeRows, contraRequests, DETAIL_UNACCOUNTED, newChainPair, parseAlignV3, parseContra, parseMap, parsePropose,
   partsRequests, proposeRequests, reviewItemsStored, type MapPart, type Outcome, type Prov, type V3PairData, type V3Side,
+  codeRequests, contextAt, flagsOf, labelLeaks, MAP_LABEL_LEAK, MAP_START_UNVERIFIED, type StoredReviewItem,
 } from '../s4/v3-logic';
+import { withContradictions, assertComposedIfV3, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
+import { buildView } from '../s6/text-view';
+import { checkRow } from './rt-checks';
 
 const map = loadStagePrompt('map', 'v1'), align = loadStagePrompt('align', 'v3'), match = loadStagePrompt('match', 'v1'), contra = loadStagePrompt('contra', 'v1');
 const tok = (i: number) => `w${i}`;
@@ -35,7 +39,7 @@ describe('align-v3 prompts and schemas', () => {
   it('load with static system text, and their schemas take a good answer and refuse a missing or extra key', () => {
     const good: Record<string, unknown> = {
       map: JSON.parse(mapDoc([{ label: 'x', a: 0, b: null }])),
-      align: { pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' }], others: [{ id: 'A2', kind: 'aside', earlier_id: null }] },
+      align: { pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' }], others: [{ id: 'A2', kind: 'aside', earlier_id: null }], unmatched: ['B2'] },
       match: { proposals: [{ id: 'A1', candidate_id: 'B2' }] },
       contra: { answer: 'similar', similar_subtype: 'LESS_SPECIFIC', reason: 'x' },
     };
@@ -71,7 +75,9 @@ describe('align-v3 prompts and schemas', () => {
     expect(map.template).toMatch(/never names or hints at the order, the date or the age of a telling/);
   });
   it('max_tokens per step are the §13 values, and no align-v3 code file names a model id', () => {
-    expect(Object.fromEntries(Object.entries(S4V3.steps).map(([k, v]) => [k, v.maxTokens]))).toEqual({ map: 16000, parts: 8000, contra1: 8000, propose: 16000, code: 8000, contra2: 8000 });
+    // first-attempt values (review of 2026-12-09); a retry after a truncation doubles them (the engine's raisedMaxTokens)
+    expect(Object.fromEntries(Object.entries(S4V3.steps).map(([k, v]) => [k, v.maxTokens]))).toEqual({ map: 32000, parts: 16000, contra1: 8000, propose: 16000, code: 16000, contra2: 8000 });
+    expect(new Set(Object.values(S4V3.steps).map((x) => x.passTag)).size).toBe(6);
     expect(S4V3.steps.contra1.modelEnv).toBe('RT_MODEL_CONTRA');
     const dir = path.join(__dirname, '..', 's4');
     for (const f of readdirSync(dir).filter((x) => x.startsWith('v3-') || x === 'align-v3.ts')) expect(readFileSync(path.join(dir, f), 'utf8')).not.toMatch(/claude-(haiku|sonnet|opus|fable)/);
@@ -114,13 +120,24 @@ describe('map: same-event verdict, parts and their start quotes', () => {
 describe('answers of steps 2, 3 and 4', () => {
   const A = side('A', 100, [[10, 1], [20, 2], [30, 3]]), B = side('B', 100, [[10, 11], [20, 12], [30, 13]]);
   const [a1, a2, a3] = A.details, [b1, b2, b3] = B.details;
-  const doc = (pairs: unknown[], others: unknown[] = []) => JSON.stringify({ pairs, others });
+  const doc = (pairs: unknown[], others: unknown[] = [], unmatched: string[] = []) => JSON.stringify({ pairs, others, unmatched });
   const p = (a: string, b: string, code = 'CONSISTENT', sub: string | null = null) => ({ a_id: a, b_id: b, change_code: code, similar_subtype: sub });
   it('step 2: drops unknown ids, a wrong subtype and a detail used twice, and counts each', () => {
     const r = parseAlignV3(doc([p('A1', 'B1'), p('A9', 'B2'), p('A2', 'B2', 'SIMILAR', null), p('A1', 'B3'), p('A3', 'B3', 'CONTRADICTORY')]), align.schema, [a1, a2, a3], [b1, b2, b3], { allowOthers: true });
     if (r.kind !== 'ok') throw new Error(r.error);
     expect(r.pairs.map((x) => `${x.a.label}-${x.b.label}`)).toEqual(['A1-B1', 'A3-B3']);
     expect(r.dropped).toEqual({ pair_unknown_id: 1, pair_subtype_mismatch: 1, pair_reuses_detail: 1 });
+    // A2 and B2 are in no list: the answer is bad (asked again within the allowance)
+    expect(r.unaccounted.map((d) => d.label)).toEqual(['A2', 'B2']);
+    expect(checkAlignV3(r)).toEqual({ ok: false, error: DETAIL_UNACCOUNTED });
+  });
+  it('unmatched: every detail must be in pairs, others or unmatched; unknown, repeated and already coded ids there are dropped and counted', () => {
+    const r = parseAlignV3(doc([p('A1', 'B1')], [{ id: 'A3', kind: 'aside', earlier_id: null }], ['A2', 'B2', 'B3', 'B3', 'A1', 'A9']), align.schema, [a1, a2, a3], [b1, b2, b3], { allowOthers: true });
+    if (r.kind !== 'ok') throw new Error(r.error);
+    expect(r.unmatched.map((d) => d.label)).toEqual(['A2', 'B2', 'B3']);
+    expect(r.dropped).toEqual({ unmatched_repeated: 1, unmatched_also_coded: 1, unmatched_unknown_id: 1 });
+    expect(checkAlignV3(r)).toEqual({ ok: true });
+    expect(parseAlignV3(JSON.stringify({ pairs: [], others: [] }), align.schema, [a1], [b1], { allowOthers: true })).toMatchObject({ kind: 'bad', error: 'schema: $.unmatched: required property missing' });
   });
   it('OTHER: repeat and correction need an earlier detail of the same telling; aside has none; invalid ones are kept with their reason', () => {
     const r = parseAlignV3(doc([p('A1', 'B1')], [
@@ -139,10 +156,16 @@ describe('answers of steps 2, 3 and 4', () => {
   it('code step: only proposed pairs count, and OTHER is not taken there', () => {
     const r = parseAlignV3(doc([p('A1', 'B1'), p('A2', 'B3')], [{ id: 'A3', kind: 'aside', earlier_id: null }]), align.schema, [a1, a2], [b1, b3], { allowed: new Set(['A1|B1']), allowOthers: false });
     expect(r.kind === 'ok' && [r.pairs.length, r.dropped]).toEqual([1, { pair_not_proposed: 1, other_in_code_step: 1 }]);
+    // a proposal not decided (A2, B3 in no list) makes the answer bad
+    expect(r.kind === 'ok' && checkAlignV3(r)).toEqual({ ok: false, error: DETAIL_UNACCOUNTED });
+    // the code step lists the proposals one by one, so the model decides each
+    const user = codeUserMessage([a1, a2], [b1, b3], [{ a: a1, b: b1 }, { a: a2, b: b3 }]);
+    expect(user).toContain('- A1 and B1\n- A2 and B3');
+    expect(align.template).toContain('decide each named pair on its own');
   });
-  it('propose: unknown ids and a detail proposed twice in one answer are dropped; contra: the subtype goes with similar only', () => {
+  it('propose: unknown ids are dropped (conflicts are left to the one rule of applyPropose); contra: the subtype goes with similar only', () => {
     const r = parsePropose(JSON.stringify({ proposals: [{ id: 'A1', candidate_id: 'B1' }, { id: 'A1', candidate_id: 'B2' }, { id: 'A7', candidate_id: 'B2' }] }), match.schema, [a1], [b1, b2]);
-    expect(r.kind === 'ok' && [r.proposals.length, r.dropped]).toEqual([1, { proposal_reuses_detail: 1, proposal_unknown_id: 1 }]);
+    expect(r.kind === 'ok' && [r.proposals.length, r.dropped]).toEqual([2, { proposal_unknown_id: 1 }]);
     expect(parseContra(JSON.stringify({ answer: 'keep', similar_subtype: 'MORE_SPECIFIC', reason: 'x' }), contra.schema)).toMatchObject({ kind: 'bad', error: 'contra_subtype_mismatch' });
     expect(parseContra(JSON.stringify({ answer: 'similar', similar_subtype: 'MORE_SPECIFIC', reason: 'x' }), contra.schema)).toMatchObject({ kind: 'ok', answer: 'similar' });
     expect(parseContra('nope', contra.schema)).toMatchObject({ kind: 'bad', error: 'json_parse_error' });
@@ -157,11 +180,16 @@ describe('the chain of one pair and its composed rows', () => {
     applyMap(cp, ok(mapDoc([{ label: 'one', a: 0, b: 0 }, { label: 'two', a: 120, b: null }]), 1, 'map'), map.schema);
     return cp;
   };
+  /** a parts answer for unit "one" (A1-A3, B1-B3): every detail not paired or under others is listed under unmatched */
+  const ans = (pairs: Array<{ a_id: string; b_id: string } & Record<string, unknown>>, others: Array<{ id: string } & Record<string, unknown>> = []) => {
+    const used = new Set([...pairs.flatMap((x) => [x.a_id, x.b_id]), ...others.map((o) => o.id)]);
+    return JSON.stringify({ pairs, others, unmatched: ['A1', 'A2', 'A3', 'B1', 'B2', 'B3'].filter((x) => !used.has(x)) });
+  };
   const parts = (cp: ReturnType<typeof mk>, text: string | null) => new Map(partsRequests(cp, align.schema).map((r) => [r.key, text === null ? { ok: false, error: 'json_parse_error', prov: prov(2, 'al') } as Outcome : ok(text, 2, 'al')]));
   it('codes unpaired details from step 1 coverage; a step-2 pair stays; every detail gets exactly one row', () => {
     const cp = mk();
     expect(partsRequests(cp, align.schema).map((r) => r.key)).toEqual(['p0-u0']);        // part "two" has details on one side only: no request
-    applyParts(cp, parts(cp, JSON.stringify({ pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' }], others: [{ id: 'A3', kind: 'repeat', earlier_id: 'A2' }] })), align.schema);
+    applyParts(cp, parts(cp, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' }], [{ id: 'A3', kind: 'repeat', earlier_id: 'A2' }])), align.schema);
     applyContra(cp, 'parts', new Map(), contra.schema);
     // A4 (part "two", A only) is checked against the unpaired B details of the neighbouring part "one"
     expect(proposeRequests(cp, match.schema).map((r) => r.key)).toEqual(['p0-a0-0', 'p0-a1-0', 'p0-b0-0']);
@@ -180,7 +208,7 @@ describe('the chain of one pair and its composed rows', () => {
   });
   it('blinding: with the coin swapped, model A is the later telling and every row is stored the other way round', () => {
     const cp = mk(true);
-    applyParts(cp, parts(cp, JSON.stringify({ pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' }], others: [] })), align.schema);
+    applyParts(cp, parts(cp, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' }], [])), align.schema);
     const rows = composeRows(cp);
     const pairRow = rows.find((r) => r.change_code === 'SIMILAR')!;
     expect(pairRow).toMatchObject({ detail_id_a: 11, detail_id_b: 1, similar_subtype: 'LESS_SPECIFIC' });
@@ -195,7 +223,7 @@ describe('the chain of one pair and its composed rows', () => {
     expect(rows.filter((r) => r.valid).map((r) => r.change_code)).toEqual(['NOT_COVERED']);
     expect(cp.counts['parts.failed.json_parse_error']).toBe(1);
     const cp2 = mk();
-    applyParts(cp2, parts(cp2, JSON.stringify({ pairs: [], others: [{ id: 'A2', kind: 'correction', earlier_id: 'B1' }] })), align.schema);
+    applyParts(cp2, parts(cp2, ans([], [{ id: 'A2', kind: 'correction', earlier_id: 'B1' }])), align.schema);
     expect(composeRows(cp2).find((r) => r.detail_id_a === 2)).toMatchObject({ valid: false, error: 'other_invalid_earlier_other_telling', change_code: null, story_part: 'one' });
   });
   it('a failed map step leaves the judgement row only, with its error', () => {
@@ -209,7 +237,7 @@ describe('the chain of one pair and its composed rows', () => {
   });
   it('step 4: not_same unpairs and keeps the item for review; step 3 may not pair it again; conflicting proposals are all dropped', () => {
     const cp = mk();
-    applyParts(cp, parts(cp, JSON.stringify({ pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], others: [] })), align.schema);
+    applyParts(cp, parts(cp, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], [])), align.schema);
     expect(contraRequests(cp, 'parts', contra.schema).map((r) => r.key)).toEqual(['p0-c0']);
     applyContra(cp, 'parts', new Map([['p0-c0', ok(JSON.stringify({ answer: 'not_same', similar_subtype: null, reason: 'x' }), 5)]]), contra.schema);
     expect(cp.pairs.size).toBe(0);
@@ -221,18 +249,37 @@ describe('the chain of one pair and its composed rows', () => {
     expect(cp.counts).toMatchObject({ 'propose.dropped.rejected_by_contra': 1, 'propose.dropped.conflict': 3 });
     // a failed step-4 request keeps the CONTRADICTORY (for review)
     const cp2 = mk();
-    applyParts(cp2, parts(cp2, JSON.stringify({ pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], others: [] })), align.schema);
+    applyParts(cp2, parts(cp2, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], [])), align.schema);
     applyContra(cp2, 'parts', new Map([['p0-c0', { ok: false, error: 'retry_allowance_exhausted', prov: prov(7) } as Outcome]]), contra.schema);
     expect([...cp2.pairs.values()].map((x) => [x.code, x.contra])).toEqual([['CONTRADICTORY', 'failed']]);
-    // a recode by step 4 is a second opinion: the row stays CONTRADICTORY until the owner rules
+    expect(reviewItemsStored(cp2)).toMatchObject([{ contra: 'failed', result: 'CONTRADICTORY' }]);
+    // step 4 RECODES (§13 row): consistent -> CONSISTENT, similar -> SIMILAR with its subtype; the item still goes to review, with the result
     const cp3 = mk();
-    applyParts(cp3, parts(cp3, JSON.stringify({ pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], others: [] })), align.schema);
-    applyContra(cp3, 'parts', new Map([['p0-c0', ok(JSON.stringify({ answer: 'consistent', similar_subtype: null, reason: 'x' }), 8)]]), contra.schema);
-    expect(composeRows(cp3).find((r) => r.detail_id_a === 1)).toMatchObject({ change_code: 'CONTRADICTORY', valid: true });
+    applyParts(cp3, parts(cp3, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], [])), align.schema);
+    applyContra(cp3, 'parts', new Map([['p0-c0', ok(JSON.stringify({ answer: 'consistent', similar_subtype: null, reason: 'x' }), 8, 'contra')]]), contra.schema);
+    expect(composeRows(cp3).find((r) => r.detail_id_a === 1)).toMatchObject({ change_code: 'CONSISTENT', similar_subtype: null, valid: true, prov: { rawId: 8, promptHash: 'contra' } });
+    expect(reviewItemsStored(cp3)).toMatchObject([{ detail_id_a: 1, detail_id_b: 11, contra: 'consistent', result: 'CONSISTENT', result_subtype: null }]);
+    for (const swapped of [false, true]) {
+      const cp4 = mk(swapped);
+      applyParts(cp4, parts(cp4, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], [])), align.schema);
+      applyContra(cp4, 'parts', new Map([['p0-c0', ok(JSON.stringify({ answer: 'similar', similar_subtype: 'MORE_SPECIFIC', reason: 'x' }), 9)]]), contra.schema);
+      // stored subtypes are "later relative to earlier": with the coin swapped, model B is the earlier telling
+      const sub = swapped ? 'LESS_SPECIFIC' : 'MORE_SPECIFIC';
+      expect(composeRows(cp4).find((r) => r.change_code === 'SIMILAR')).toMatchObject({ similar_subtype: sub, valid: true });
+      expect(reviewItemsStored(cp4)).toMatchObject([{ contra: 'similar', contra_subtype: sub, result: 'SIMILAR', result_subtype: sub }]);
+    }
+    // keep leaves it CONTRADICTORY, with the step-2 answer as its source
+    const cp5 = mk();
+    applyParts(cp5, parts(cp5, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], [])), align.schema);
+    applyContra(cp5, 'parts', new Map([['p0-c0', ok(JSON.stringify({ answer: 'keep', similar_subtype: null, reason: 'x' }), 10)]]), contra.schema);
+    expect(composeRows(cp5).find((r) => r.detail_id_a === 1)).toMatchObject({ change_code: 'CONTRADICTORY', prov: { rawId: 2 } });
+    // not_same: both details coded by coverage (OMITTED / NEW), and the item is in review as UNPAIRED
+    expect(composeRows(cp).filter((r) => r.detail_id_a === 1 || r.detail_id_b === 11).map((r) => r.change_code).sort()).toEqual(['NEW', 'OMITTED']);
+    expect(reviewItemsStored(cp)[0]).toMatchObject({ result: 'UNPAIRED' });
   });
   it('a failed propose or code request flags the pair, which keeps its step-2 rows', () => {
     const cp = mk();
-    applyParts(cp, parts(cp, JSON.stringify({ pairs: [{ a_id: 'A1', b_id: 'B1', change_code: 'CONSISTENT', similar_subtype: null }], others: [] })), align.schema);
+    applyParts(cp, parts(cp, ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONSISTENT', similar_subtype: null }], [])), align.schema);
     applyPropose(cp, new Map(proposeRequests(cp, match.schema).map((r) => [r.key, { ok: false, error: 'truncated', prov: prov(4) } as Outcome])), match.schema);
     applyCode(cp, new Map(), align.schema);
     expect(cp.step3Failed).toBe(true);
@@ -244,6 +291,156 @@ describe('the chain of one pair and its composed rows', () => {
     expect(s.details[0].before.split(' ')).toHaveLength(50);
     expect(s.details[0].before.endsWith('w149')).toBe(true);
     expect(s.details[0].after.startsWith('w155')).toBe(true);
+  });
+});
+
+describe('review fixes of 2026-12-09', () => {
+  const ans = (pairs: Array<Record<string, unknown>>, others: Array<Record<string, unknown>>, unmatched: string[]) => JSON.stringify({ pairs, others, unmatched });
+  const mk = (swapped = false) => {
+    const A = side('A', 200, [[10, 1], [20, 2], [30, 3], [150, 4]]), B = side('B', 200, [[10, 11], [20, 12], [30, 13]]);
+    return newChainPair(pairData(A, B, swapped));
+  };
+  it('S1: a start quote that does not verify makes the map answer bad; the last answer after the retries is used with that part not covered', () => {
+    const doc = JSON.stringify({ same_event: 'yes', event_quote_a: q(0), event_quote_b: q(0), parts: [
+      { label: 'one', start_quote_a: q(0), start_quote_b: q(0) }, { label: 'two', start_quote_a: q(120), start_quote_b: 'not in this telling at all' }] });
+    const cp = mk();
+    expect(parseMap(doc, map.schema, cp.data.A, cp.data.B)).toMatchObject({ kind: 'bad', error: MAP_START_UNVERIFIED });
+    expect(parseMap(doc, map.schema, cp.data.A, cp.data.B, { acceptUnverifiedStarts: true })).toMatchObject({ kind: 'ok', startsUnverified: { a: 0, b: 1 } });
+    // the engine's "not retried" marker carries the last answer's text and its cause
+    applyMap(cp, { ok: false, error: 'retry_allowance_exhausted', cause: MAP_START_UNVERIFIED, text: doc, prov: prov(1, 'map') }, map.schema);
+    expect(cp.verdict).toBe('yes');
+    expect(cp.startUnverified).toBe(true);
+    expect(cp.units.find((u) => u.label === 'two')).toMatchObject({ coversA: true, coversB: false });
+    applyParts(cp, new Map([['p0-u0', ok(ans([], [], ['A1', 'A2', 'A3', 'B1', 'B2', 'B3']), 2)]]), align.schema);
+    expect(composeRows(cp).find((r) => r.detail_id_a === 4)).toMatchObject({ change_code: 'NOT_COVERED', covered: false, story_part: 'two' });
+    expect(flagsOf([cp])).toEqual({ step3_failed: [], start_unverified: ['P0001:va:vb'], context_unlocated: [] });
+    // any other failure of the map step excludes the pair
+    const cp2 = mk();
+    applyMap(cp2, { ok: false, error: 'retry_allowance_exhausted', cause: 'map_no_parts', text: doc, prov: prov(1) }, map.schema);
+    expect(cp2.verdict).toBe('failed');
+  });
+  it('nit: a part label naming a year or the order of the tellings makes the map answer bad', () => {
+    expect(labelLeaks('the 1998 accident')).toBe(true);
+    expect(labelLeaks('what the first telling adds')).toBe(true);
+    expect(labelLeaks('Later version only')).toBe(true);
+    expect(labelLeaks('the first light')).toBe(false);
+    expect(labelLeaks('heart and tunnel')).toBe(false);
+    const cp = mk();
+    const doc = JSON.stringify({ same_event: 'yes', event_quote_a: q(0), event_quote_b: q(0), parts: [{ label: 'the earlier telling', start_quote_a: q(0), start_quote_b: q(0) }] });
+    expect(parseMap(doc, map.schema, cp.data.A, cp.data.B)).toMatchObject({ kind: 'bad', error: MAP_LABEL_LEAK });
+  });
+  it('S3: a last answer that leaves details out gives invalid detail_not_accounted rows, never a change code; other failures fail the unit', () => {
+    const doc = JSON.stringify({ same_event: 'yes', event_quote_a: q(0), event_quote_b: q(0), parts: [{ label: 'one', start_quote_a: q(0), start_quote_b: q(0) }, { label: 'two', start_quote_a: q(120), start_quote_b: null }] });
+    const cp = mk();
+    applyMap(cp, ok(doc, 1, 'map'), map.schema);
+    const partial = ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONSISTENT', similar_subtype: null }], [], ['A2', 'B2']);
+    expect(partsRequests(cp, align.schema)[0].check(partial)).toEqual({ ok: false, error: DETAIL_UNACCOUNTED });
+    applyParts(cp, new Map([['p0-u0', { ok: false, error: 'retry_allowance_exhausted', cause: DETAIL_UNACCOUNTED, text: partial, prov: prov(3, 'al') } as Outcome]]), align.schema);
+    const rows = composeRows(cp);
+    expect(rows.filter((r) => r.error === 'detail_not_accounted').map((r) => r.detail_id_a ?? r.detail_id_b).sort((x, y) => Number(x) - Number(y))).toEqual([3, 13]);
+    expect(rows.filter((r) => r.error === 'detail_not_accounted').every((r) => r.valid === false && r.change_code === null && r.prov.rawId === 3)).toBe(true);
+    expect(rows.find((r) => r.detail_id_a === 1)).toMatchObject({ change_code: 'CONSISTENT', valid: true });
+    expect(cp.counts).toMatchObject({ 'parts.last_answer_with_unaccounted': 1, 'parts.unaccounted_details': 2 });
+    // a detail left unaccounted is not offered to step 3
+    expect(proposeRequests(cp, match.schema).flatMap((r) => [...r.user.matchAll(/"id":"([AB]\d+)"/g)].map((m) => m[1]))).not.toContain('A3');
+    // the same failure for another cause: the unit's details are detail_not_aligned
+    const cp2 = mk();
+    applyMap(cp2, ok(doc, 1, 'map'), map.schema);
+    applyParts(cp2, new Map([['p0-u0', { ok: false, error: 'retry_allowance_exhausted', cause: 'json_parse_error', text: 'x', prov: prov(3) } as Outcome]]), align.schema);
+    expect(composeRows(cp2).filter((r) => r.error === 'detail_not_aligned')).toHaveLength(6);
+  });
+  it('S6: the context is taken at the detail\'s own occurrence of a repeated quote; a quote not in the shown text has none (counted, flagged)', () => {
+    // the words w0..w4 appear twice: positions 0 and 100
+    const words = Array.from({ length: 200 }, (_, i) => tok(i >= 100 && i < 105 ? i - 100 : i));
+    const text = words.join(' ');
+    const nt = prepareTranscript(text);
+    const spans = [{ start: 0, endExcl: nt.normalized.length }];
+    const second = nt.normalized.indexOf(' w0 w1 w2 w3 w4', 10) + 1;
+    const s = buildSide('A', 'va', nt, spans, text, [{ id: 1, part: 'NDE', text: 'd', quote: q(0), offsetHint: second }, { id: 2, part: 'NDE', text: 'd', quote: q(0), offsetHint: 0 }]);
+    const byId = new Map(s.details.map((d) => [d.id, d]));
+    expect(byId.get(1)!.offset).toBe(second);
+    expect(byId.get(1)!.before.endsWith('w99')).toBe(true);
+    expect(byId.get(2)!.before).toBe('');
+    expect(byId.get(2)!.after.startsWith('w5')).toBe(true);
+    // the shown (experiencer-only) text lacks the quote: no context
+    expect(contextAt(buildView('other words only'), q(0), 0, nt, spans)).toEqual({ before: '', after: '', contextLocated: false });
+    const lost = buildSide('A', 'va', nt, spans, 'other words only', [{ id: 3, part: 'NDE', text: 'd', quote: q(0), offsetHint: 0 }]);
+    const cp = newChainPair(pairData(lost, side('B', 50, [[10, 11]])));
+    expect(cp.contextUnlocated).toBe(1);
+    expect(cp.counts['context.unlocated']).toBe(1);
+    expect(flagsOf([cp]).context_unlocated).toEqual(['P0001:va:vb']);
+  });
+  it('a pair found by step 3 takes the story part of the EARLIER telling\'s detail, with the coin either way', () => {
+    for (const swapped of [false, true]) {
+      // A4 sits in part "two" (A only); B3 in part "one"
+      const doc = JSON.stringify({ same_event: 'yes', event_quote_a: q(0), event_quote_b: q(0), parts: [{ label: 'one', start_quote_a: q(0), start_quote_b: q(0) }, { label: 'two', start_quote_a: q(120), start_quote_b: null }] });
+      const cp = mk(swapped);
+      applyMap(cp, ok(doc, 1, 'map'), map.schema);
+      applyParts(cp, new Map([['p0-u0', ok(ans([], [], ['A1', 'A2', 'A3', 'B1', 'B2', 'B3']), 2)]]), align.schema);
+      applyContra(cp, 'parts', new Map(), contra.schema);
+      applyPropose(cp, new Map(proposeRequests(cp, match.schema).map((r) => [r.key, ok(JSON.stringify({ proposals: r.key.includes('-a1') ? [{ id: 'A4', candidate_id: 'B3' }] : [] }), 4)])), match.schema);
+      expect(codeRequests(cp, align.schema).map((r) => r.key)).toEqual(['p0-q0']);
+      applyCode(cp, new Map([['p0-q0', ok(ans([{ a_id: 'A4', b_id: 'B3', change_code: 'CONSISTENT', similar_subtype: null }], [], []), 5)]]), align.schema);
+      const row = composeRows(cp).find((r) => r.change_code === 'CONSISTENT')!;
+      // not swapped: model A (A4, part "two") is the earlier telling; swapped: model B (B3, part "one") is
+      expect(row.story_part).toBe(swapped ? 'one' : 'two');
+    }
+  });
+  it('every composed row kind passes the migration\'s CHECK constraints (valid_complete, not_covered_flag, subtype, code_shape, quotes_present, verified_has_offset)', () => {
+    const doc = JSON.stringify({ same_event: 'yes', event_quote_a: q(0), event_quote_b: q(0), parts: [{ label: 'one', start_quote_a: q(0), start_quote_b: q(0) }, { label: 'two', start_quote_a: q(120), start_quote_b: null }] });
+    const all: Array<ReturnType<typeof composeRows>[number] & { swapped: boolean }> = [];
+    for (const swapped of [false, true]) {
+      const push = (rs: ReturnType<typeof composeRows>) => all.push(...rs.map((r) => ({ ...r, swapped })));
+      // pairs of each code, OTHER valid and invalid, unpaired by coverage, not covered, unaccounted
+      const cp = mk(swapped);
+      applyMap(cp, ok(doc, 1, 'map'), map.schema);
+      applyParts(cp, new Map([['p0-u0', { ok: false, error: 'retry_allowance_exhausted', cause: DETAIL_UNACCOUNTED, prov: prov(2), text: ans([{ a_id: 'A1', b_id: 'B1', change_code: 'SIMILAR', similar_subtype: 'OTHER_SHIFT' }], [{ id: 'A3', kind: 'repeat', earlier_id: 'A2' }, { id: 'B2', kind: 'repeat', earlier_id: 'B3' }], []) } as Outcome]]), align.schema);
+      push(composeRows(cp));
+      for (const [code, sub] of [['CONSISTENT', null], ['CONTRADICTORY', null]] as const) {
+        const c2 = mk(swapped);
+        applyMap(c2, ok(doc, 1, 'map'), map.schema);
+        applyParts(c2, new Map([['p0-u0', ok(ans([{ a_id: 'A1', b_id: 'B1', change_code: code, similar_subtype: sub }], [], ['A2', 'A3', 'B2', 'B3']), 2)]]), align.schema);
+        push(composeRows(c2));
+      }
+      const failed = mk(swapped);
+      applyMap(failed, ok(doc, 1, 'map'), map.schema);
+      applyParts(failed, new Map([['p0-u0', { ok: false, error: 'truncated', prov: prov(2) } as Outcome]]), align.schema);
+      push(composeRows(failed));
+      const none = mk(swapped);
+      applyMap(none, { ok: false, error: 'same_event_evidence_unverified', prov: prov(1) }, map.schema);
+      push(composeRows(none));
+    }
+    const kinds = new Set(all.map((r) => (r.valid ? String(r.change_code) : `invalid:${r.error}`)));
+    for (const k of ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY', 'OMITTED', 'NEW', 'NOT_COVERED', 'OTHER', 'invalid:detail_not_accounted', 'invalid:detail_not_aligned', 'invalid:other_invalid_earlier_not_earlier', 'invalid:same_event_yes', 'invalid:same_event_evidence_unverified']) expect(kinds).toContain(k);
+    // model telling A holds details 1-4: the earlier telling 'va', or the later 'vb' when the coin is swapped
+    const tablesOf = (sw: boolean) => ({ rt_prompts: [{ sha256: 'h' }], rt_snapshot: [{ run_id: 's', video_id: 'va' }, { run_id: 's', video_id: 'vb' }], rt_details: [1, 2, 3, 4].map((id) => ({ id, video_id: sw ? 'vb' : 'va' })).concat([11, 12, 13].map((id) => ({ id, video_id: sw ? 'va' : 'vb' }))) });
+    for (const r of all) {
+      const { prov: p, swapped: sw, ...rest } = r;
+      const tables = tablesOf(sw);
+      const row = { ...rest, run_id: 'x', snapshot_run_id: 's', check_role: 'primary', pair_id: 'P0001:va:vb', person_code: 'P0001', pair_kind: 'consecutive', video_id_a: 'va', video_id_b: 'vb', attempt: 1, model: p.model, prompt_hash: 'h' };
+      expect(checkRow('rt_alignments', row, tables)).toBeNull();
+    }
+  });
+});
+
+describe('align-v3 for the readers (s4/v3-review.ts)', () => {
+  const item = (a: number, b: number, result: StoredReviewItem['result']): StoredReviewItem => ({ pair_id: 'P1:va:vb', detail_id_a: a, detail_id_b: b, source: 'parts', contra: 'not_same', contra_subtype: null, result, result_subtype: null, story_part: 'x' });
+  const row = (id: number, a: number | null, b: number | null, code: string) => ({ id, pair_id: 'P1:va:vb', detail_id_a: a, detail_id_b: b, change_code: code, valid: true, similar_subtype: code === 'SIMILAR' ? 'OTHER_SHIFT' : null, covered: true });
+  it('withContradictions recodes a recoded pair, rejoins an unpaired one, and leaves one whose detail is now in another pair', () => {
+    const rows = [row(1, 1, 11, 'SIMILAR'), row(2, 2, null, 'OMITTED'), row(3, null, 12, 'NEW'), row(4, 3, 14, 'CONSISTENT'), row(5, null, 13, 'NEW'), row(6, 5, 15, 'CONTRADICTORY')];
+    const items = [item(1, 11, 'SIMILAR'), item(2, 12, 'UNPAIRED'), item(3, 13, 'UNPAIRED'), item(5, 15, 'CONTRADICTORY')];
+    const w = withContradictions(rows, items, () => true);
+    expect([w.recoded, w.rejoined, w.notApplicable.length]).toEqual([1, 1, 1]);
+    expect(w.rows.filter((r) => r.change_code === 'CONTRADICTORY').map((r) => [r.id, r.detail_id_a, r.detail_id_b, r.similar_subtype])).toEqual([[1, 1, 11, null], [6, 5, 15, null], [-2, 2, 12, null]]);
+    expect(w.rows).toHaveLength(5);
+    expect(rows[0].change_code).toBe('SIMILAR');           // the input is not changed
+    expect(withContradictions(rows, items, () => false).rows).toEqual(rows);
+  });
+  it('the review target is the detail pair (no person code); a step run is refused, an older run has no v3 review', () => {
+    expect(reviewTargetId(12, 345)).toBe('v3cx:12:345');
+    expect(() => assertComposedIfV3({ id: 'b-parts', params: { v3: { step: 'parts' } } }, 's7')).toThrow(/step run/);
+    expect(v3ReviewOf({ id: 'old', params: {} })).toBeNull();
+    expect(() => v3ReviewOf({ id: 'b-c1', params: { v3: { step: 'compose' } } })).toThrow(/records no review items/);
   });
 });
 
