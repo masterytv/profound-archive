@@ -3738,9 +3738,9 @@
     "semantic_hash": "eb406327cfeb453d06db423953c535f8"
   },
   "src/lib/ai/pricing.ts": {
-    "mtime": 1796837515.9550226,
-    "seen": 1796837559.5817852,
-    "ast_hash": "9ae076238ce7173bdd50f6e437874781",
+    "mtime": 1796837688.9204338,
+    "seen": 1796837896.0480611,
+    "ast_hash": "33cad8e687bdcfced6d86fba06cd2b77",
     "semantic_hash": ""
   },
   "src/lib/ai/transformation.ts": {
@@ -6996,9 +6996,9 @@
     "semantic_hash": ""
   },
   "research/retelling-study/PROTOCOL.md": {
-    "mtime": 1796835939.8032074,
-    "seen": 1796835945.1770685,
-    "ast_hash": "561e8cb42906c14cba6848e1a866be86",
+    "mtime": 1796837891.537279,
+    "seen": 1796837896.0520859,
+    "ast_hash": "ac9e271b05ea4363c2612bd11fa483d8",
     "semantic_hash": ""
   },
   "research/retelling-study/README.md": {
@@ -7710,33 +7710,33 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/mt/core.ts": {
-    "mtime": 1796837515.9604895,
-    "seen": 1796837559.5689743,
-    "ast_hash": "85ed9dfeceac61996860eeed9fd7f106",
+    "mtime": 1796837688.9179769,
+    "seen": 1796837896.0367234,
+    "ast_hash": "7291d3d3e21a3ed87e1f4620dbd3adc6",
     "semantic_hash": ""
   },
   "scripts/retelling-study/mt/providers.ts": {
-    "mtime": 1796837315.0499635,
-    "seen": 1796837559.568977,
-    "ast_hash": "25cfda3bec89de233ee8d813c565e7bd",
+    "mtime": 1796837688.9199307,
+    "seen": 1796837896.0367258,
+    "ast_hash": "34da32c107dfed8880bae2cf1531913b",
     "semantic_hash": ""
   },
   "scripts/retelling-study/mt/run.ts": {
-    "mtime": 1796837528.692392,
-    "seen": 1796837559.5689788,
-    "ast_hash": "97d80ad90874c930f705d600fbfb48e0",
+    "mtime": 1796837688.9201362,
+    "seen": 1796837896.0367281,
+    "ast_hash": "ebb37e94e122dcb564bd0e91f6459291",
     "semantic_hash": ""
   },
   "scripts/retelling-study/tests/mt.test.ts": {
-    "mtime": 1796837531.9849253,
-    "seen": 1796837559.5700538,
-    "ast_hash": "065aa797947748d738a16c096a7bfe2e",
+    "mtime": 1796837688.923248,
+    "seen": 1796837896.0377502,
+    "ast_hash": "e3572fe9c651d755f06603a525617e9e",
     "semantic_hash": ""
   },
   "research/retelling-study/S3-MODEL-TEST.md": {
-    "mtime": 1796836877.1939478,
-    "seen": 1796837559.5866964,
-    "ast_hash": "0e5d851ebb84d9c129935d402ba29ef1",
+    "mtime": 1796837891.5380304,
+    "seen": 1796837896.0521345,
+    "ast_hash": "255f52d8730caa6c1b3fe22a391a22f2",
     "semantic_hash": ""
   },
   "scripts/retelling-study/mt/model-test-marking.html": {

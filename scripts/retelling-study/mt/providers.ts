@@ -55,4 +55,4 @@ const gemini: Caller = async (model, system, user) => {
   return { text: (c?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join(''), input_tokens: u.promptTokenCount ?? 0, output_tokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
 };
 
-export const CALLERS: Record<Arm, Caller> = { anthropic, openai, gemini };
+export const CALLERS: Record<Arm, Caller> = { anthropic, openai, gemini, gemini_b: gemini };

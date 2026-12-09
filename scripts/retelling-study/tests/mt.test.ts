@@ -8,8 +8,8 @@ import { main } from '../mt/run';
 
 const V2 = readFileSync(path.join(__dirname, '..', 'prompts', 'extract-v2.md'), 'utf8');
 const PAGE = readFileSync(path.join(__dirname, '..', 'mt', 'model-test-marking.html'), 'utf8');
-const MODELS: Record<Arm, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.4-nano', gemini: 'gemini-3.1-flash-lite' };
-const ENV = { MT_MODEL_ANTHROPIC: MODELS.anthropic, MT_MODEL_OPENAI: MODELS.openai, MT_MODEL_GEMINI: MODELS.gemini } as unknown as NodeJS.ProcessEnv;
+const MODELS: Record<Arm, string> = { anthropic: 'claude-haiku-5-5', openai: 'gpt-5.4-nano', gemini: 'gemini-3.1-flash-lite', gemini_b: 'gemini-3.5-flash-lite' };
+const ENV = { MT_MODEL_ANTHROPIC: MODELS.anthropic, MT_MODEL_OPENAI: MODELS.openai, MT_MODEL_GEMINI: MODELS.gemini, MT_MODEL_GEMINI_B: MODELS.gemini_b } as unknown as NodeJS.ProcessEnv;
 // made-up passages (not from any transcript)
 const P: Passage[] = [
   { ref: 's3-1', video_id: 'v1', before: 'and after the storm', quote: 'the cat napped eight metres from the stove', after: 'and then it rained' },
@@ -118,7 +118,7 @@ describe('the CLI', () => {
     const dir = setup();
     await main(['run', '--dir', dir, '--budget-usd', '1'], { env: ENV, callers: fake('gemini'), log: () => {} });
     let rows = readFileSync(path.join(dir, 'raw.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Raw);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(8);
     expect(rows.filter((r) => r.error)).toHaveLength(2);
     expect(rows.find((r) => r.arm === 'openai')!.cost_usd).toBeCloseTo((1000 * 0.20 + 500 * 1.25) / 1e6, 10);
     let asked = 0;
@@ -126,7 +126,7 @@ describe('the CLI', () => {
     await main(['run', '--dir', dir, '--budget-usd', '1'], { env: ENV, callers: counting, log: () => {} });
     expect(asked).toBe(2);
     rows = readFileSync(path.join(dir, 'raw.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Raw);
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(10);
   });
   it('needs every model id from env, with a price row', async () => {
     const dir = setup();
@@ -135,7 +135,7 @@ describe('the CLI', () => {
   });
   it('estimates expected and worst case per arm', () => {
     const e = estimate('system', P, MODELS, () => true);
-    expect(e.requests).toBe(6);
+    expect(e.requests).toBe(8);
     expect(e.worstUsd).toBeGreaterThan(e.expectedUsd);
   });
   it('builds a page whose script parses once the rules box is put in, and the key stays out of the page folder', async () => {

@@ -9,7 +9,7 @@
  *   build-page   the blind marking page data (out/model-test/page/) and its key (out/model-test/key.json, never published)
  *   score        per model: one fact, stated in the marked words, both, quote validity, lines per passage, cost (--export)
  *
- * Model ids: MT_MODEL_ANTHROPIC, MT_MODEL_OPENAI, MT_MODEL_GEMINI.
+ * Model ids: MT_MODEL_ANTHROPIC, MT_MODEL_OPENAI, MT_MODEL_GEMINI, MT_MODEL_GEMINI_B.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';

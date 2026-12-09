@@ -1,6 +1,6 @@
 # S3 model test: which cheap model splits details best (design, 2026-12-09)
 
-Status: **design only. Nothing below has run, and nothing is spent without the owner's yes at each paid step.**
+Status: **superseded by the owner's narrower test of 2026-12-09** (Haiku 5.5, GPT-5.4 nano, Gemini 3.1 and 3.5 Flash-Lite on the passages of the owner's 20 finished v2 S3 cards, marked blind by the owner; code in scripts/retelling-study/mt/, logged in PROTOCOL 13). The design below was not run as written.
 
 ## Why
 

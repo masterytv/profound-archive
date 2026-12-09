@@ -3,7 +3,7 @@
  * finished v2 S3 cards are given to three cheap models with the extract-v2 unit rule, and the owner marks every line blind.
  *
  * Everything here is pure (no network, no database, no file system). Transcript text only ever lives under out/ (gitignored).
- * Model ids come from env (MT_MODEL_ANTHROPIC, MT_MODEL_OPENAI, MT_MODEL_GEMINI); none is written in this code.
+ * Model ids come from env (MT_MODEL_ANTHROPIC, MT_MODEL_OPENAI, MT_MODEL_GEMINI, MT_MODEL_GEMINI_B); none is written in this code.
  */
 import { canonicalJson, compareStr, seedRank, sha256Hex } from '../lib/hash';
 import { priceFor } from '../lib/model';
@@ -19,9 +19,10 @@ export const MT_SEEDS = { passages: 'rt-mt-passages-v1', lines: 'rt-mt-lines-v1'
 export const MT_SOURCE_BUILD = 'b93b95e16aa2ffdd';
 export const MT_MAX_TOKENS = 8000;
 
-export type Arm = 'anthropic' | 'openai' | 'gemini';
-export const ARMS: readonly Arm[] = ['anthropic', 'openai', 'gemini'];
-export const ARM_ENV: Record<Arm, string> = { anthropic: 'MT_MODEL_ANTHROPIC', openai: 'MT_MODEL_OPENAI', gemini: 'MT_MODEL_GEMINI' };
+/** gemini_b: a second Gemini model (the owner asked for both 3.1 and 3.5 Flash-Lite), called the same way as gemini. */
+export type Arm = 'anthropic' | 'openai' | 'gemini' | 'gemini_b';
+export const ARMS: readonly Arm[] = ['anthropic', 'openai', 'gemini', 'gemini_b'];
+export const ARM_ENV: Record<Arm, string> = { anthropic: 'MT_MODEL_ANTHROPIC', openai: 'MT_MODEL_OPENAI', gemini: 'MT_MODEL_GEMINI', gemini_b: 'MT_MODEL_GEMINI_B' };
 
 /**
  * Standard (not batch: the calls are synchronous) USD cost from the shared price table (src/lib/ai/pricing.ts, via lib/model.ts
