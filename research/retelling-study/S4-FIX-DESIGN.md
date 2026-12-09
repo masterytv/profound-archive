@@ -1,11 +1,13 @@
-# S4 fix: design and estimate (draft for the owner, 2026-12-09)
+# S4 fix: design and estimate (draft 2, after independent review, 2026-12-09)
 
 Status: **proposal, not built, nothing spent.** Aggregate figures only; no person codes or pair ids.
+Draft 1 was reviewed and found to need changes; this draft takes in every finding (section 7).
 
 ## 1. What failed
 
-The §8a pilot marking (AI marker, Fable 5.2, blind) put S4 (align-v2, Haiku 5.5) at 66/150 = 44.0% agreement
-(Wilson 95%: 36.3% to 52.0%) against a gate of 85% with a lower bound of 80%. Three faults explain most of it:
+The §8a pilot marking (AI marker, Fable 5.2, blind; PROTOCOL §13 row 2026-12-09) put S4 (align-v2, Haiku 5.5) at
+66/150 = 44.0% agreement (Wilson 95%: 36.3% to 52.0%) against a gate of 85% with a lower bound of 80%. With
+n = 150, passing needs at least 130 agreements (86.7%).
 
 | Fault | Evidence from the pilot |
 | --- | --- |
@@ -15,104 +17,195 @@ The §8a pilot marking (AI marker, Fable 5.2, blind) put S4 (align-v2, Haiku 5.5
 
 What does **not** explain it:
 
-- **Pair size alone.** The missed-match rate rises only from 33% (pairs with 51 to 150 rows) to 44% (151 to 300 rows) and 50% (over 300 rows).
-- **The model alone.** On the pairs aligned by both models, the Sonnet 5.5 recall run paired 16% of its rows (515 of 3,231) and Haiku paired 21% (563 of 2,694). This is a rough comparison: it was not filtered to one attempt per pair. One very long request per pair under-pairs on both models.
+- **Pair size alone.** The missed-match rate rises only from 4 of 12 (pairs with 51 to 150 rows) to 18 of 41 (151 to 300 rows) and 26 of 52 (over 300 rows).
+- **The model alone.** On the pairs aligned by both models, final attempts only, Sonnet 5.5 (the recall run) paired 16.1% of its rows (512 of 3,189) and Haiku paired 19.8% (564 of 2,852). One very long request per pair under-pairs on both models.
 
-## 2. Design: align-v3, four steps per pair
+## 2. Design: align-v3
 
-The one request per pair becomes several small requests. Each detail is then compared against a short,
-relevant list instead of hundreds of others. This also covers the agreed splitting of large pairs.
+The one request per pair becomes small requests in chained runs. A detail is compared against a short, relevant list instead of hundreds. This covers the agreed splitting of large pairs.
 
-1. **Map (one request per pair).** Inputs are the experiencer-only transcripts (as in align-v2) and both
-   detail lists in compact form (id and one-line description, no quotes). Outputs:
-   - the same-event verdict and the two event quotes, as now; the pair stops here unless the verdict is yes;
-   - an ordered list of story parts shared by both tellings (at most 25);
-   - for each story part, whether telling A and telling B cover it;
-   - every detail id assigned to exactly one story part.
+### Steps (order 1 → 2 → 4 → 3 → 4)
 
-   Code checks that every id is assigned once and that each part holds at most 40 details per side. An answer that fails is retried, as now.
-2. **Align by part (one request per story part that has details on both sides).** Inputs are only that part's
-   details from both tellings, each with its verified S3 quote and the sentence around it. The model pairs
-   details that are the same piece of information, one to one, and codes the pairs CONSISTENT, SIMILAR (with
-   subtype) or CONTRADICTORY. **Code, not the model, codes the unpaired details** from the coverage in step 1:
-   ONLY_A or ONLY_B when the other telling covers the part, NOT_COVERED when it does not. A part with details on
-   one side only needs no request.
-3. **Match check (one request per pair).** Inputs are all details still unpaired after step 2, both tellings,
-   compact form. The model lists pairs that are the same piece of information, however they were assigned
-   to parts. This catches mistakes in step 1's assignment, the likely source of the remaining misses.
-   Pairs found are coded as in step 2. A detail can be paired only once; code refuses conflicts.
-4. **Contradiction check (one request per CONTRADICTORY pair, Sonnet 5.5).** Inputs are the two details with
-   their quotes and two sentences of context each. Questions: is this the same detail of the same moment? If
-   so, can both versions be true? Outcomes:
-   - keep CONTRADICTORY;
-   - recode as SIMILAR (with subtype) or CONSISTENT;
-   - unpair, when it is not the same detail: both details return to step 2's unpaired coding.
+1. **Map (one request per pair).**
+   - *Input:* the experiencer-only transcripts, exactly as in align-v2; no detail lists.
+   - *Output:* the same-event verdict and two event quotes, as now. When the verdict is yes, also an
+     ordered list of story parts found in either telling (at most 25). Each part has a short neutral label
+     and a verified **start quote** in each telling, or null when that telling does not cover the part.
+   - *Code:* assigns each detail to a part by its S3 quote offset, between one part's start and the next part's start in that telling.
+   - A part with more than 40 details on one side is split by code at a quote offset, never by segment type, because that would break blinding.
+   - The model never lists detail ids, so large pairs cannot come back half empty as in x2 (843 of 847 details left out on the two largest pairs).
+2. **Align by part (one request per part with details on both sides).**
+   - *Input:* that part's details from both tellings, each with its verified S3 quote and 40 words around it.
+     The words are taken from the experiencer-only text, never the raw transcript.
+   - *Output:* one-to-one pairs of details that are the same piece of information, coded CONSISTENT,
+     SIMILAR (with subtype) or CONTRADICTORY, and OTHER where it applies (below).
+   - *Code:* codes the unpaired details from step 1's coverage. ONLY_A or ONLY_B when the other telling covers that part; NOT_COVERED when it does not.
+3. **Match check.**
+   - *Propose:* the model sees the details still unpaired in part k of one telling against parts k−1, k and k+1 of
+     the other (compact form, chunked at 60 details). It proposes possible matches only.
+   - *Code:* each proposal is coded by a step-2 request that has the quotes.
+   - *Conflicts:* a step-2 pair always wins. Conflicting proposals are dropped and counted.
+   - *Label:* a pair found this way takes the story part of the earlier telling's detail.
+4. **Contradiction check (one request per CONTRADICTORY, model from `RT_MODEL_CONTRA`).**
+   - *Input:* the two details with quotes and 40 words of experiencer-only context each.
+   - *Answer:* keep, recode as SIMILAR or CONSISTENT, or not the same detail. "Not the same detail" unpairs the two
+     details, and they go into step 3.
+   - **This is a second opinion for review, not a filter.** Every CONTRADICTORY that step 2 or 3 produces goes to the
+     owner (§8b) with step 4's answer shown, including those step 4 recodes. Only the owner's confirmation counts (C2).
+     Step-4 outcomes are reported by segment, with n.
 
-   The owner still reviews every remaining CONTRADICTORY (§8b).
+### Codes and blinding
 
-**OTHER (repetitions, self-corrections, asides).** In step 2 the model may give OTHER only with `repeats_id`, the id of
-the detail in the **same** telling that it repeats or corrects. Code checks that the id exists in that telling;
-otherwise the row is treated as unpaired. Asides with no detail to point to are not details, and S3 already excludes most of them.
+- **OTHER (§6d: repetitions, self-corrections, asides).**
+  - The model gives OTHER with a kind: `repeat` or `correction`, each with the id of the earlier detail in the
+    same part and telling (code checks it), or `aside`, with no id.
+  - An OTHER whose id is invalid is stored as an invalid row with its own marker. It is never silently recoded.
+  - Every OTHER and every invalid OTHER is counted in the flow. Marking cards show the repeated detail.
+- **Blinding (decision 2 of 2026-12-07) is kept.** Labels A and B follow the same recorded coin for all steps of a
+  pair. No part (NDE or BACKSTORY), order or date is shown. Part labels are written by the model from the
+  experiencer's words only, and the map prompt forbids labels that name the telling's order or date.
 
-**Kept from align-v2:** experiencer-only transcripts; A/B blinding (no part, order or date); quote
-verification against merged experiencer spans; the retry allowance (10%); append-only `rt_*` rows;
-the same-event flow counts. Prompts are new files (`map-v1`, `align-v3`, `match-v1`, `contra-v1`),
-with JSON schemas. `rt_alignments` gains no columns: the step and the story-part label go in the
-existing `story_part` field and the run params; no migration is needed (to be confirmed in review).
+### Runs and storage
+
+The reviewer found that the engine allows one prompt and one model per run, and that every reader takes the highest attempt per pair. So align-v3 is built as:
+
+- **Step runs, chained:** map, parts, contra-1, match-propose, match-code and contra-2, each with one prompt and one model.
+  A run's request keys are fixed from the finished run before it. Keys use an index per pair; batch ids are limited to 64 characters.
+- **A code-only "composed" S4 run** writes the final rows, all as attempt 1. s6 marking, s7 assembly, the flow and
+  the recall comparison read only that run. Each composed row records where it came from: `raw_response_id`,
+  `prompt_hash` and `model` of the step that decided it. `story_part` holds only the part label.
+  - The step trail is kept in the step runs' raw responses: which step paired a detail, step 4's answer, an OTHER's
+    repeated id. The s6 build reads it from there.
+  - On this basis no migration is needed. That still has to be checked against the schema during the build
+    (`supabase/migrations/20261207_001_retelling_study.sql`, `rt_alignments`).
+
+### When a step fails
+
+A failed step never turns into "changed". Each case has its own flow line.
+
+| Failure (after retries) | Result |
+| --- | --- |
+| Step 1 | The pair is excluded and counted, like an unverified same-event verdict |
+| A step-2 part request | That part's details are invalid `detail_not_aligned` rows, never ONLY_A or ONLY_B; the pair stays in |
+| Step 3 | The pair keeps its step-2 rows, is flagged and counted |
+| Step 4 | CONTRADICTORY is kept and goes to review, which it does anyway |
+
+### Models
+
+- **Arm H (proposed):** steps 1 to 3 on Haiku 5.5 (`RT_MODEL_ALIGN`) and step 4 on Sonnet 5.5 (`RT_MODEL_CONTRA`).
+- **Recall check (§8a):** Sonnet 5.5 on 15 pairs (seed `rt-recall-v1`), steps 1 to 3 only. Step 4 is left out so the check stays independent of step 4's model. The remaining overlap is stated in the §13 row: Sonnet answers step 4 in arm H and is also the recall model.
+- **Arm S (optional, only if the owner would fund a Sonnet full run):**
+  - steps 1 to 3 on Sonnet, 30 of the 88 pairs drawn by seed;
+  - its recall check would be on Haiku (decision 6, "the other model").
+  - The rule is fixed now, before any marks: **if arm H passes Gate 3, it is used; arm S only informs the budget.**
+
+### Max output per request
+
+These are new max_tokens values, set by the owner in a §13 row. The engine's spend gate counts every
+request at its max_tokens, so these values set the worst case.
+
+| Step | max_tokens |
+| --- | --- |
+| Map | 16,000 |
+| Match propose | 16,000 |
+| Parts | 8,000 |
+| Match code | 8,000 |
+| Contra | 8,000 |
+
+A request cut off at its max_tokens is a failure under the table above. x2 averaged 19,100 output tokens for a **whole** pair, mostly reasoning. A part request handles about a tenth of the details. The re-pilot measures whether these values are enough.
 
 ## 3. Re-pilot
 
-- **Arm H (proposed):** steps 1 to 3 on Haiku 5.5 and step 4 on Sonnet 5.5, on the same 88 pairs of the split S3 run.
-- **Recall check, §8a:** Sonnet 5.5 on 15 pairs (seed `rt-recall-v1`), with the same four steps.
-- **Arm S (optional):** all four steps on Sonnet 5.5, on 30 of the 88 pairs drawn by seed. It shows whether the
-  model or the method limits accuracy. It is only worth running if the owner would raise the budget for a
-  Sonnet full run (section 5).
-- **Marking:** a new blind sample of 150 S4 items per arm, same allocation rule and seeds with a new
-  version suffix, marked by the AI marker (no API cost), plus every CONTRADICTORY and every recall
-  disagreement. Gate 3 is unchanged: at least 85% and Wilson lower bound at least 80%.
-- **Protocol:** the 2026-12-07 decision says "if Haiku fails, repeat the S4 pilot on Sonnet 5.5". Arm H departs
-  from that and needs a dated §13 row with the owner's decision, written before any new S4 output is seen.
+- Arm H runs on the same 88 pairs of the split S3 run. A new blind sample of 150 S4 items is drawn from the composed run,
+  with the same allocation rule and a new seed suffix. The AI marker marks it, plus every CONTRADICTORY with step 4's answer and every recall disagreement. Gate 3 is unchanged.
+- **In-sample limitation:** the design was built on faults seen in these 88 pairs and is re-piloted on them.
+  The §8b final audit (200 change codes, full run) is the out-of-sample check, as for extract-v2.
+- **Comparability:** align-v3 rates are not comparable with align-v1 or v2 and are never pooled with them.
 
-## 4. Estimate (re-pilot)
+## 4. Estimate (re-pilot, arm H)
 
-The per-request token figures come from the pilot runs:
+Expected cost is built up from these assumptions:
 
-| Run | Input per request | Output per request (mostly reasoning) |
-| --- | --- | --- |
-| x2, Haiku 5.5 | 41.6k tokens | 19.1k tokens |
-| recall x2, Sonnet 5.5 | 38.6k tokens | 13.0k tokens |
+- 66 of 88 pairs pass the same-event step, as in x2.
+- About 10 parts per pair with details on both sides, so about 660 part requests.
+- Inputs:
+  - map request: about 35k tokens (transcripts and prompt);
+  - part request: about 5k tokens (40 to 50 details with context, plus a 1.5k prompt repeated in each);
+  - match requests: about 10k tokens per pair in total.
+- Outputs: 9k tokens per map request, 2k per part request, 5k per pair for the match steps.
 
-Prices are batch rates per million tokens (input/output): Haiku $0.05/$0.25 and Sonnet $1/$5. The steps
-sum to about 100k input and 34k output tokens per same-event-yes pair on Haiku. On Sonnet the figure is
-about 25k output tokens, assuming shorter reasoning in small requests (not yet measured). Pairs that stop
-at step 1 cost about a third of that.
+That gives per yes-pair about 95k input and 34k output tokens. Prices are batch rates per million tokens: Haiku $0.05 in, $0.25 out; Sonnet $1 in, $5 out.
 
-| Item | Pairs | Estimate |
-| --- | --- | --- |
-| Arm H, steps 1 to 3 (Haiku) | 88 | $1.0 |
-| Step 4, contradiction checks (Sonnet), about 15 | n/a | $0.2 |
-| Recall check (Sonnet, four steps) | 15 | $3.0 |
-| Retry allowance (10%) | n/a | $0.4 |
-| **Arm H total** | | **about $4.6; proposed cap $7** |
-| Arm S, optional (Sonnet, four steps) | 30 | $5.5; proposed cap $9 |
+The worst case counts every request at its max_tokens, as the engine's spend gate does.
 
-The tool's own `--estimate` replaces these figures once the code exists. The largest uncertainty is reasoning
-length in the new small requests.
+| Run | Requests | Expected | Worst case (gate) | Proposed cap |
+| --- | --- | --- | --- | --- |
+| Map, Haiku | 88 | $0.35 | $0.51 | $0.6 |
+| Parts, Haiku | about 660 | $0.50 | $1.49 | $1.7 |
+| Match (propose + code), Haiku | about 200 | $0.15 | $0.70 | $0.8 |
+| Contra 1 + 2, Sonnet | about 25 | $0.35 | $1.15 | $1.3 |
+| Recall check, Sonnet, steps 1 to 3 | 15 pairs, about 140 | $3.20 | $9.00 | $9.9 |
+| **Total** | | **about $4.6 (about $5 with retries)** | **about $12.9** | **$14.3 (10% retries included)** |
 
-## 5. Budget check for the full run (projection, unverified)
+Notes:
 
-- **Size:** the S1 cohort holds 618 people with 1,784 tellings, which gives 1,491 S4 pairs: 16.9 times the pilot's 88.
-- **S2 and S3:** the runs that would carry forward (S2 $1.11; S3 pass 1 $0.47 and split $1.27) scale to about
-  $17 and $32: **about $49**.
-- **S4 with arm H:** about **$17**. With Sonnet for every step: about **$280**.
-- **Not included:** the exploratory long-run analysis (52 people, all tellings) and the final audit.
+- The caps count against the $100 limit until each run finishes; then only the actual cost counts.
+- The tool's own `--estimate` replaces these figures once the code exists.
+- The part count per pair and reasoning length in small requests are the largest unknowns.
+- Arm S (optional, Sonnet steps 1 to 3 on 30 pairs): expected about $6.5, worst case about $18, cap $20; its Haiku recall check adds under $1.
+
+## 5. Budget check for the full run (projection; errs high)
+
+**Size.** The S1 cohort holds 618 people with 1,784 tellings. That is 1,491 S4 pairs, counted **before** S2's
+same-event exclusions; the pilot's 88 are after them. Scaling factors: S2 by tellings
+(1,784/114), S3 by tellings (1,784/98), S4 by pairs (1,491/88 = 16.9).
+
+**Costs so far,** from the `rt_runs` table, queried 2026-12-09:
 
 | Line | Amount |
 | --- | --- |
-| Spent so far | $10.79 |
-| Counted so far (one stopped run counts at its $5 cap) | $15.11 |
-| Re-pilot cap, arm H | + $7 |
-| Left of the $100 cap for the full run | about $78 |
-| Full run (S2, S3, S4 arm H), projected | about $66, before the long-run analysis |
+| Spent, every pilot run | $10.79 |
+| Counted (one stopped run counts at its $5 cap) | $15.11 |
+| The runs that would carry forward: S2, S3 pass 1, S3 split | $1.11, $0.47, $1.27 |
 
-The full run fits on Haiku with little room. It does not fit on Sonnet.
+**Full-run projection:**
+
+| Item | Expected |
+| --- | --- |
+| S2 + S3 | about $49 |
+| S4 arm H, all steps and retries | about $23 |
+| Exploratory long-run analysis, approved 2026-12-07 (about 570 extra tellings, about 700 pairs) | about $24 |
+| **Total** | **about $96** |
+
+**Against the cap:** $100 − $15.11 spent and counted − about $5 expected re-pilot ≈ **$80 left**. The projection is
+about **$16 over** before any worst-case caps. The spend gate needs each run's worst case to fit, so the full run
+must also be split into several runs.
+
+**This is an owner decision before the full run, not now:** raise the $100 cap, or defer or cut the long-run
+analysis, or both. The re-pilot itself fits.
+
+## 6. Owner decisions needed
+
+1. Build align-v3 as above, with arm H. This departs from decision 5 of 2026-12-07 ("repeat the S4 pilot on Sonnet") and from one model per S4 run (§7, "Model choice"). It is recorded in a §13 row before any new S4 output exists.
+2. Approve the narrowed OTHER rule (kinds repeat, correction, aside, with an id check) and coverage decided per story part.
+3. Approve the max_tokens values and the new env variable `RT_MODEL_CONTRA`.
+4. Arm S: run it or not (cap $20).
+5. Before the full run: the budget question in section 5.
+
+## 7. Review findings taken in (draft 1 → draft 2)
+
+The independent review (read-only, 2026-12-09) required changes. Each finding and where this draft answers it:
+
+| Finding | Answered in |
+| --- | --- |
+| Caps below the engine's worst case | max_tokens values; worst-case column; per-run caps |
+| Several requests per pair against the one-attempt readers | Chained step runs and the composed run |
+| A failed step coded as change | Failure table |
+| Step 1 listing every id | Start quotes; code assigns by offset |
+| Step 3 as one long list without quotes | Neighbouring parts, chunks, coding with quotes, conflict rule, order 2 → 4 → 3 → 4 |
+| Step 4 lowering CONTRADICTORY outside §8b | Every CONTRADICTORY still goes to the owner |
+| Recall independence and model settings | `RT_MODEL_CONTRA`; recall without step 4; arm S recall on Haiku |
+| OTHER narrowed | Rule, counts and §13 row |
+| §13 content (gate failure logged, comparability, in-sample limitation, arm rule) | Logged in the §13 row of 2026-12-09; the rest in sections 3, 6 and the arm rule |
+| Estimate gaps: step 4 and retries, long-run analysis, derivation, n, final attempts, scaling basis, sources | Sections 1, 4 and 5 |
+| Nits | Part wording, key length, context in words, story part of a step-3 pair, one coin for all steps |
