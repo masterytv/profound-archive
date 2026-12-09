@@ -148,6 +148,15 @@ export const SUBMIT_LOCK_WINDOW_MS = 15 * 60_000;
 /** Prompt versions in use. A prompt is never edited in place: a change is a -v2 file with a new hash. */
 export const PROMPT_VERSION = 'v1';
 
+/**
+ * The prompt version NEW S3 runs are planned with (owner decision 2026-12-09, after the pilot marking found the v1 extract prompt
+ * bundled several facts into one detail: prompts/extract-v2.md states the unit rule). It is recorded in the run's params.prompt
+ * (name, version, sha256). PROMPT_VERSION stays the version of everything else and the fallback for a run that recorded none, so every
+ * run planned before this change (rt-s3-pilot-20261207, ...-t) is rebuilt and re-parsed with extract-v1 (lib/stage-common.ts promptOfRun
+ * reads the recorded version). S2 (segment-v1) and S4 (align-v1) are unchanged.
+ */
+export const S3_PROMPT_VERSION = 'v2';
+
 /** Default stage run ids per mode (must match ^[A-Za-z0-9_-]{1,32}$; embedded in batch custom_ids). */
 export const MODE_TAG = { pilot: 'pilot', full: 'full', long_run: 'long' } as const;
 export type StudyMode = keyof typeof MODE_TAG;

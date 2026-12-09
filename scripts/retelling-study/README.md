@@ -408,6 +408,37 @@ wording and that the prompt never says earlier, later, BACKSTORY or NDE-or. The 
 in place on 2026-12-07 for the owner decisions (same-event, blinding, the name line) because they had not been registered in `rt_prompts`
 yet; from the first registration they are frozen.
 
+**Prompt versions.**
+
+| Prompt | Version in use | Used by | Changed from the previous version |
+|---|---|---|---|
+| `segment` | v1 | S2 | |
+| `extract` | v1 | S3 runs planned before 2026-12-09 (`rt-s3-pilot-20261207`, `rt-s3-pilot-20261207-t`) and their re-parses | |
+| `extract` | **v2** | every new S3 plan | the detail unit rule (below) and a clarification of "asked" in the origin definitions |
+| `align` | v1 | S4 | |
+
+`extract-v2.md` (owner decision 2026-12-09, after the pilot marking found that the v1 prompt bundled several facts into one detail;
+PROTOCOL 6a, one piece of information, Levine et al. 2002, features counting separately) replaces v1's one-sentence unit instruction with an explicit rule: one
+event (who did it, the action, who or what it was done to, what was said) is one detail; a description, a time, a reason, a place added on
+top, how far / extent, a feeling or thought, a second event or outcome, each item of a list and a comparison are each a separate detail with its own
+quote (the quotes may overlap); words of emphasis are not split off; the quick test (take the extra part away; a complete event left means a
+separate detail). `detail_text` must now say only its own detail and be readable without the quote. The prompt's examples are made up and
+are tested against the pilot's AI detail lines so that none is repeated (the v2 run is re-evaluated on the same pilot tellings). The second
+change, listed on its own: the origin definitions say that "asked" always means asked about this detail (PROTOCOL 6c); an open or broad question
+("tell us what happened") gives VOLUNTEERED, a specific or leading one SPECIFIC_Q. The PROTOCOL 6c rows themselves are still word for word.
+The segment types, origin codes and their definitions, telling-level codes, quote rules and output format are unchanged, and
+`extract-v2.schema.json` is byte-identical to `extract-v1.schema.json` (a test checks it), so S3 parsing, S4 and S6/S7 need no change.
+
+How a version is chosen and recorded. `lib/config.ts` `S3_PROMPT_VERSION = 'v2'` is what `planS3` loads for a new S3 run (option
+`promptVersion` overrides it, for tests or to reproduce a v1 plan); `PROMPT_VERSION = 'v1'` remains the default of `loadStagePrompt` and the
+fallback for a run that recorded no version, and S2 and S4 still use it. The run's `params.prompt` records `{ name, version, sha256 }`.
+Every later step (`--submit`, `--resume`, `--collect`, repair, and the `--reparse-from` re-parse) rebuilds the prompt from the **recorded**
+version through `promptOfRun` and refuses if the file's hash differs from the recorded one, so v1 runs stay reproducible with v1 and a
+re-parse of a v1 run copies its prompt record and uses v1. **Long run:** reuse needs the identical prompt hash, so a long-run S3 plan
+(now on v2) is refused against a full S3 run made on v1; the full S3 run has to be made on v2 first. Switching S3 to v2 changes the number of
+details per telling (more, smaller details), which the S3 length model (`OUTPUT_ASSUMPTION.S3`, one detail per 20 words) was not fitted to;
+`--estimate` is a planning figure and the pilot's actual tokens should replace it.
+
 ### Model settings
 
 Calls go through the Message Batches API with the official `@anthropic-ai/sdk` (the helpers of book-tally `lib/batch.ts`).

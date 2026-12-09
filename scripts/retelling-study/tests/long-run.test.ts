@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { OUTPUT_ASSUMPTION, outputModelOfRun, S3_LEGACY_OUTPUT_MODEL, STAGE_SETTINGS } from '../lib/config';
+import { OUTPUT_ASSUMPTION, outputModelOfRun, S3_LEGACY_OUTPUT_MODEL, S3_PROMPT_VERSION, STAGE_SETTINGS } from '../lib/config';
 import type { EngineCtx } from '../lib/engine';
 import { buildStudyCohort } from '../lib/cohort';
 import { sha256Hex, wordCount } from '../lib/hash';
@@ -46,7 +46,7 @@ function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3Pr
       start_norm_offset: 0, end_norm_offset: nt.normalized.indexOf(endQuote), target_person_confident: true, valid: true, error: null,
     };
   };
-  const s2p = loadStagePrompt('segment'), s3p = loadStagePrompt('extract');
+  const s2p = loadStagePrompt('segment'), s3p = loadStagePrompt('extract', S3_PROMPT_VERSION);
   const fullS2Plan = { people: [person(['a1', 'a2', 'a3', 'a4'])] };
   const longS2Plan = { people: [person(VIDEOS)], reuse: { s2_run_id: 'rt-s2-full-20261207', videos: ['a1', 'a2', 'a3', 'a4'] } };
   const fullS3Plan = { s2_run_id: 'rt-s2-full-20261207', people: [person(opts.fullS3Videos ?? ['a1', 'a2', 'a3', 'a4'])] };
@@ -59,7 +59,7 @@ function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3Pr
       run('rt-s2-long-20261207', 'S2', stageParams({ stage: 'S2', mode: 'long_run', prompt: s2p, maxTokens: 16000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: longS2Plan })),
       run('rt-s3-full-20261207', 'S3', {
         ...stageParams({ stage: 'S3', mode: 'full', prompt: s3p, maxTokens: 24000, effort: 'medium', snapshotRunId: SNAP, s1RunId: S1, plan: fullS3Plan }),
-        ...(opts.fullS3PromptSha ? { prompt: { name: 'extract', version: 'v1', sha256: opts.fullS3PromptSha } } : {}),
+        ...(opts.fullS3PromptSha ? { prompt: { name: 'extract', version: S3_PROMPT_VERSION, sha256: opts.fullS3PromptSha } } : {}),
         ...(opts.fullDetailRule === null ? {} : { detail_segment_rule: opts.fullDetailRule ?? 'reassign-v1' }),
         ...(opts.fullSpanRule === null ? {} : { span_rule: opts.fullSpanRule ?? 'tiled-v1' }),       // a full run planned under the default span rule (the long run reuses its rows only under the same rule)
       }, opts.fullS3Model ?? MODEL),
@@ -77,7 +77,7 @@ function fixture(opts: { fullS3Videos?: string[]; fullS3Model?: string; fullS3Pr
 }
 
 describe('S2: long-run reuse needs the identical prompt sha256 and model id', () => {
-  const prompt = loadStagePrompt('extract');
+  const prompt = loadStagePrompt('extract', S3_PROMPT_VERSION);
   const full = { id: 'rt-s3-full-20261207', model: MODEL, params: { prompt: { sha256: prompt.sha256 } } };
   it('passes with the same prompt and model; refuses a different prompt or model, naming both', () => {
     expect(() => assertReuseCompatible(full, prompt, MODEL)).not.toThrow();

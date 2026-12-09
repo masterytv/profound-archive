@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
-import { DETAIL_RULE_DEFAULT, DETAIL_RULE_LEGACY, DETAIL_RULE_REASSIGN, detailSegmentRuleOfRun } from '../lib/config';
+import { DETAIL_RULE_DEFAULT, DETAIL_RULE_LEGACY, DETAIL_RULE_REASSIGN, detailSegmentRuleOfRun, S3_PROMPT_VERSION } from '../lib/config';
 import { cancelRepair, collectRun, fetchRun, reparseRun, storeInputsOf, submitRun, type EngineCtx } from '../lib/engine';
 import { sha256Hex, wordCount } from '../lib/hash';
 import { normalize, prepareTranscript } from '../lib/quotes';
@@ -187,7 +187,7 @@ async function fixture(opts: { exhausted?: boolean } = {}) {
   const ctx: EngineCtx = { db: f.db, makeClient: () => { clientCalls.push('makeClient'); throw new Error('no API in this test'); }, log: (l) => logs.push(l), now: () => new Date('2026-12-08T12:00:00Z'), sleep: async () => undefined, pollMs: 1 };
 
   // the SOURCE run, as the legacy rule recorded it: plan it (named-v1), store a completed run row, the raw responses and the rows the legacy parse writes
-  const p = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: SRC, detailRule: 'named-v1' });
+  const p = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: SRC, detailRule: 'named-v1', promptVersion: 'v1' });   // the legacy source ran on extract-v1
   const { detail_segment_rule: _drop, ...legacyParams } = p.params;                       // a real old run records no detail_segment_rule
   f.tables.rt_runs.push({ id: SRC, stage: 'S3', scope: 'pilot', snapshot_run_id: SNAP, status: 'completed', model: MODEL, effort: 'medium', params: legacyParams, estimate: { fingerprint: 'x' }, estimated_cost_usd: 0.3, budget_usd: 1, batch_ids: ['msgbatch_9'], actual_cost_usd: 0.3 });
   const body = answer(DETAILS, [{ code: 'MEANING', term: null, text: 'floating felt like freedom', quote: 'I floated above my body' }]);
@@ -196,7 +196,7 @@ async function fixture(opts: { exhausted?: boolean } = {}) {
     response: { id: 'msg', type: 'message', role: 'assistant', model: MODEL, stop_reason: opts.exhausted && v === 'v2' ? 'max_tokens' : 'end_turn', content: [{ type: 'text', text: opts.exhausted && v === 'v2' ? '{"details": [' : body }], usage: { input_tokens: 4000, output_tokens: 600 } },
     input_tokens: 4000, output_tokens: 600,
   }));
-  await ensureStagePrompt(f.db, loadStagePrompt('extract'));
+  await ensureStagePrompt(f.db, loadStagePrompt('extract', 'v1'));
   const srcRun = (await fetchRun(f.db, SRC))!;
   const srcDef = await s3FromRun(ctx, srcRun);
   for (const input of await storeInputsOf(f.db, SRC, null)) await srcDef.store(input);
@@ -239,6 +239,29 @@ describe('re-parse run (zero API spend)', () => {
     expect(clientCalls).toEqual([]);
     expect(f.ops.filter((o) => o.op !== 'select')).toEqual([]);                              // planning writes nothing
     expect(r.notes.join('\n')).toMatch(/reproduces its \d+ stored rows that came from a response exactly/);
+  });
+
+  it('prompt version: a new S3 plan uses extract-v2 and records it; a v1 source, its rebuild and its re-parse keep extract-v1 (hash and version recorded)', async () => {
+    const { ctx, srcRun } = await fixture();
+    const v1 = loadStagePrompt('extract', 'v1'), v2 = loadStagePrompt('extract', 'v2');
+    expect(S3_PROMPT_VERSION).toBe('v2');
+    expect(v1.sha256).not.toBe(v2.sha256);
+    // the source run was planned explicitly on v1 and records it
+    expect(srcRun.params.prompt).toEqual({ name: 'extract', version: 'v1', sha256: v1.sha256 });
+    // a NEW plan with no prompt option is on v2 and records name, version and hash
+    const fresh = await planS3(ctx, { mode: 'pilot', env: ENV, pilotShaFile: SHAFILE, runId: 'rt-s3-pilot-v2test' });
+    expect(fresh.params.prompt).toEqual({ name: 'extract', version: 'v2', sha256: v2.sha256 });
+    expect((fresh.def as { prompt: { sha256: string } }).prompt.sha256).toBe(v2.sha256);
+    // rebuilding the v1 run from its stored row (resume / collect) loads v1, not the current default
+    expect((await s3FromRun(ctx, srcRun)).prompt.sha256).toBe(v1.sha256);
+    // the re-parse copies the source's prompt record and rebuilds with v1
+    const r = await planS3Reparse(ctx, { mode: 'pilot', runId: NEW, sourceRunId: SRC, pilotShaFile: SHAFILE });
+    expect(r.params.prompt).toEqual({ name: 'extract', version: 'v1', sha256: v1.sha256 });
+    expect(r.def.prompt.sha256).toBe(v1.sha256);
+    // a run recorded with v2 is rebuilt with v2
+    expect((await s3FromRun(ctx, { ...srcRun, params: { ...srcRun.params, prompt: fresh.params.prompt } })).prompt.sha256).toBe(v2.sha256);
+    // a recorded hash that no longer matches the file is refused
+    await expect(s3FromRun(ctx, { ...srcRun, params: { ...srcRun.params, prompt: { name: 'extract', version: 'v2', sha256: v1.sha256 } } })).rejects.toThrow(/never edited in place/);
   });
 
   it('records the run at $0, writes the rows from the stored raw responses (no API, FK to the SOURCE raw rows), then completes; idempotent and resumable', async () => {

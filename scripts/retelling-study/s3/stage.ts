@@ -1,7 +1,7 @@
 /**
  * S3 stage definition: plan (the usable tellings of S2), request building, response storage, SET_PIECE by code.
  */
-import { RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, DETAIL_RULE_DEFAULT, detailSegmentRuleOfRun, OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, STAGE_SETTINGS, type DetailSegmentRule, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
+import { RETRY_ALLOWANCE_EXHAUSTED, RETRY_REFUSED_BY_CAP, DETAIL_RULE_DEFAULT, detailSegmentRuleOfRun, OUTPUT_ASSUMPTION, outputModelOfRun, recordedOutputModel, S3_LEGACY_OUTPUT_MODEL, S3_OUTPUT_MODEL_ID, SPAN_RULE_DEFAULT, SPAN_RULE_LEGACY, SPAN_RULE_TILED, spanRuleOfRun, S3_PROMPT_VERSION, STAGE_SETTINGS, type DetailSegmentRule, type OutputModel, type SpanRule, type StudyMode } from '../lib/config';
 import { assertReuseCompatible, groupByRun, ownVideos, s2Reuse, type Reuse } from '../lib/reuse';
 import { applyExclusions, assertUpstreamPilotSha, readPilotShaRecord, exclusionFlowLines, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { makeRequest, fetchRawRefs, fetchRun, storeInputsOf, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -322,6 +322,8 @@ export interface PlanS3Options {
   spanRule?: SpanRule;
   /** Detail segment rule of the new run (default DETAIL_RULE_DEFAULT = reassign-v1); recorded in params.detail_segment_rule. */
   detailRule?: DetailSegmentRule;
+  /** Prompt version of the new run (default S3_PROMPT_VERSION = v2); recorded in params.prompt.version. Pass 'v1' only to reproduce a v1 plan. */
+  promptVersion?: string;
   /** Committed pilot record; when given (the CLI always gives it) the S2 run must have used exactly that sample. */
   pilotShaFile?: string;
   /** Long run: the completed full-mode S3 run whose rows are reused (default rt-s3-full-20261207). */
@@ -369,7 +371,7 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
   for (const v of all) { const why = classifyTelling(segs.get(v) ?? []); if (why) excludedBy.set(v, why); }
   const ex = applyExclusions(s2Plan.people, excludedBy);
   const notes = exclusionFlowLines(ex);
-  const prompt = loadStagePrompt(STAGE_SETTINGS.S3.promptName);
+  const prompt = loadStagePrompt(STAGE_SETTINGS.S3.promptName, o.promptVersion ?? S3_PROMPT_VERSION);
   const model = modelFor('S3', o.env);
   const maxTokens = o.maxTokens ?? STAGE_SETTINGS.S3.maxTokens;
   const effort = STAGE_SETTINGS.S3.effort;
