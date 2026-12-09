@@ -21,7 +21,9 @@
  *               TEMPLATE_TERM, SET_PIECE) are not details and are left out.
  *   s4_change_blind  150 valid change-coded rows of the final attempt of each pair of the primary S4 run (check_role primary), allocated
  *               across the seven codes: each code first gets min(count, 10), the rest is shared in proportion to what is left of each code.
- *   s4_contradiction_review  EVERY valid CONTRADICTORY row of that run.
+ *   s4_contradiction_review  EVERY valid CONTRADICTORY row of that run. An align-v3 composed run instead: EVERY step-2 / step-3
+ *               CONTRADICTORY it recorded (params.v3.review), with step 4's answer and the code it left on the card, whatever step 4 made
+ *               of it; target_id 'v3cx:<detail a>:<detail b>' (s4/v3-review.ts), target_table null, so the ruling survives a re-compose.
  *   recall_ruling  every disagreement of the recall check (s4/recall.ts compareRecall): a different same-event verdict, a CONTRADICTORY of
  *               the recall model that the primary run lacks, a CONTRADICTORY of the primary run that the recall model lacks.
  *   second checker: a seeded 20% (rounded up) of each kind, flagged `second_checker` in the items.
@@ -40,7 +42,9 @@ import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase
 import type { TimestampedSegment } from '../../book-tally/lib/transcript';
 import { readS2SegmentsFor, spansOfTelling } from '../s3/stage';
 import type { StoredSegment } from '../s2/logic';
-import { compareRecall, type AlignRowLite } from '../s4/recall';
+import { compareRecall, primaryRowsForRecall, type AlignRowLite } from '../s4/recall';
+import { assertComposedIfV3, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
+import type { StoredReviewItem } from '../s4/v3-logic';
 import { pairStates, judgementOf, type PairVerdict } from '../s4/flow';
 import { assignmentSwapped, storedCode, storedSubtype, type ChangeCode, type ModelCode, type SimilarSubtype } from '../s4/logic';
 import {
@@ -145,6 +149,9 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const s3 = await loadRun(db, ids.s3, 'S3');
   const s4 = await loadRun(db, ids.s4, 'S4');
   const rc = await loadRun(db, ids.recall, 'S4');
+  assertComposedIfV3(s4, 's6 pilot marking');
+  assertComposedIfV3(rc, 's6 pilot marking');
+  const v3Review = v3ReviewOf(s4);
   const s3Plan = s3.params.plan as { s2_run_id: string; people: Array<{ person_code: string; videos: string[] }>; reuse?: unknown };
   if (spanRuleOfRun(s3.params) !== SPAN_RULE_TILED) throw new CliError(`S3 run ${s3.id} used span rule ${spanRuleOfRun(s3.params)}, not ${SPAN_RULE_TILED}`);
   if (detailSegmentRuleOfRun(s3.params) !== DETAIL_RULE_REASSIGN) throw new CliError(`S3 run ${s3.id} used detail segment rule ${detailSegmentRuleOfRun(s3.params)}, not ${DETAIL_RULE_REASSIGN}`);
@@ -219,20 +226,25 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const s4Pick: AlignRow[] = [];
   for (const c of CODE_ORDER) s4Pick.push(...rankSample(codedPool.filter((r) => r.change_code === c), (r) => String(r.id), SEEDS.s4, alloc.take[c]));
   const contradictions = codedPool.filter((r) => r.change_code === 'CONTRADICTORY').sort((a, b) => a.id - b.id);
+  // align-v3: the review is every step-2 / step-3 CONTRADICTORY the composed run recorded, not the composed rows' CONTRADICTORY
+  const v3Items: StoredReviewItem[] = v3Review === null ? [] : [...v3Review].sort((x, y) => x.detail_id_a - y.detail_id_a || x.detail_id_b - y.detail_id_b);
+  if (v3Review !== null) report.push(`S4 align-v3 review items: ${v3Items.length} (step 4 left CONTRADICTORY ${v3Items.filter((x) => x.result === 'CONTRADICTORY').length}, SIMILAR ${v3Items.filter((x) => x.result === 'SIMILAR').length}, CONSISTENT ${v3Items.filter((x) => x.result === 'CONSISTENT').length}, unpaired ${v3Items.filter((x) => x.result === 'UNPAIRED').length})`);
   report.push(`S4: pool ${codedPool.length} valid coded rows in ${new Set(codedPool.map((r) => r.pair_id)).size} pairs; counts ${CODE_ORDER.map((c) => `${c} ${counts[c]}`).join(', ')}`);
-  report.push(`S4 allocation (k=${minPerCode}, total ${sizes.s4}): ${CODE_ORDER.map((c) => `${c} ${alloc.take[c]}`).join(', ')}; allocated ${alloc.allocated}; CONTRADICTORY for review: ${contradictions.length}`);
+  report.push(`S4 allocation (k=${minPerCode}, total ${sizes.s4}): ${CODE_ORDER.map((c) => `${c} ${alloc.take[c]}`).join(', ')}; allocated ${alloc.allocated}; CONTRADICTORY for review: ${v3Review === null ? contradictions.length : v3Items.length}`);
 
   // ---- recall disagreements
   const pairIds = [...recallParams.pair_ids].sort(compareStr);
   const recallAll: AlignRow[] = [];
   for (const ids2 of chunk(pairIds, 50)) recallAll.push(...await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', rc.id).eq('check_role', 'recall_check').in('pair_id', ids2)));
-  const primaryOfPairs = alignRows.filter((r) => pairIds.includes(r.pair_id));
+  // an align-v3 primary is compared on its step-2 / step-3 view: the recall check has no step 4 (s4/recall.ts primaryRowsForRecall)
+  const primaryOfPairs = primaryRowsForRecall(s4, alignRows.filter((r) => pairIds.includes(r.pair_id)));
   const cmp = compareRecall(pairIds, primaryOfPairs, recallAll);
   report.push(`recall: ${cmp.pairs} pairs; CONTRADICTORY by both ${cmp.both}; recall only ${cmp.recallOnly.length}; primary only ${cmp.primaryOnly.length}; same-event verdict differs ${cmp.sameEventDiffs.length}; pairs without a valid answer: primary ${cmp.pairsWithoutAnswer.primary.length}, recall ${cmp.pairsWithoutAnswer.recall.length}`);
 
   // ---- details behind the S4 rows (the S3 rows the alignments name)
   const need = new Set<number>();
-  for (const r of [...s4Pick, ...contradictions]) { if (r.detail_id_a !== null) need.add(r.detail_id_a); if (r.detail_id_b !== null) need.add(r.detail_id_b); }
+  for (const r of [...s4Pick, ...(v3Review === null ? contradictions : [])]) { if (r.detail_id_a !== null) need.add(r.detail_id_a); if (r.detail_id_b !== null) need.add(r.detail_id_b); }
+  for (const it of v3Items) { need.add(it.detail_id_a); need.add(it.detail_id_b); }
   for (const d of [...cmp.recallOnly, ...cmp.primaryOnly]) { need.add(d.detail_id_a); need.add(d.detail_id_b); }
   const detailById = new Map<number, DetailRow>();
   for (const idc of chunk([...need].sort((a, b) => a - b), 100)) {
@@ -290,6 +302,22 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     return { code, subtype: r.similar_subtype, code_ab: codeAb, subtype_ab: storedSubtype(r.similar_subtype, swapped) };
   };
 
+  /** One align-v3 review card: the step-2 / step-3 CONTRADICTORY, with step 4's answer and the code it left (model labelling on the card). */
+  function v3ReviewCard(it: StoredReviewItem): Item {
+    const pr = s4Plan.pairs.find((p) => p.pair_id === it.pair_id);
+    if (!pr) throw new Error(`review item of pair ${it.pair_id} is not in the plan of S4 run ${s4.id}`);
+    const r = { pair_id: it.pair_id, video_id_a: pr.a, video_id_b: pr.b, detail_id_a: it.detail_id_a, detail_id_b: it.detail_id_b } as AlignRow;
+    const m = modelSides(r);
+    const step4 = { answer: it.contra, result: it.result, result_subtype_ab: storedSubtype(it.result_subtype, m.swapped) };
+    const blind = s4Pick.find((x) => x.detail_id_a === it.detail_id_a && x.detail_id_b === it.detail_id_b);
+    return mk('s4_contradiction_review', `rv-v3-${it.detail_id_a}-${it.detail_id_b}`, reviewTargetId(it.detail_id_a, it.detail_id_b), null, {
+      story_part: it.story_part, a: m.a, b: m.b, ai: { code: 'CONTRADICTORY' }, step4,
+    }, {
+      pair_id: it.pair_id, person_code: pr.person_code, pair_kind: pr.kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: pr.a, video_id_b: pr.b,
+      also_in_blind_sample: blind !== undefined, v3: { source: it.source, step4_answer: it.contra, result: it.result, result_subtype: it.result_subtype },
+    }, { code: 'CONTRADICTORY', subtype: null, code_ab: 'CONTRADICTORY', subtype_ab: null, step4_answer: it.contra, step4_result: it.result, step4_result_subtype: it.result_subtype });
+  }
+
   const s4Items = s4Pick.map((r): Item => {
     const m = modelSides(r, o.blindLinks !== false, true);
     return mk('s4_change_blind', `s4-${r.id}`, String(r.id), TARGET_TABLE.s4_change_blind, {
@@ -297,7 +325,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     }, { pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, story_part: r.story_part, one_sided: r.detail_id_a === null || r.detail_id_b === null, shown_sides: `${m.a.present ? 'a' : ''}${m.b.present ? 'b' : ''}` }, aiOf(r, m.swapped));
   });
 
-  const reviewItems = contradictions.map((r): Item => {
+  const reviewItems = v3Review !== null ? v3Items.map((it) => v3ReviewCard(it)) : contradictions.map((r): Item => {
     const m = modelSides(r);
     return mk('s4_contradiction_review', `rv-${r.id}`, String(r.id), TARGET_TABLE.s4_contradiction_review, {
       story_part: r.story_part, a: m.a, b: m.b, ai: { code: 'CONTRADICTORY' },
@@ -328,7 +356,10 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     const pr = pairInfo.get(d.pair_id);
     if (!pr) throw new Error(`recall pair ${d.pair_id} is not in the plan of S4 run ${s4.id}`);
     const primary = answerOf(primaryTop, d.pair_id, d.detail_id_a, d.detail_id_b, 'primary'), recall = answerOf(recallTop, d.pair_id, d.detail_id_a, d.detail_id_b, 'recall');
-    recallItems.push(mk('recall_ruling', `rc-${type === 'recall_only' ? 'ro' : 'po'}-${row.id}`, String(row.id), TARGET_TABLE.recall_ruling, {
+    // an align-v3 primary's step-2 / step-3 CONTRADICTORY may have no row of its own after step 4: its ruling is keyed by the detail pair
+    const v3Primary = v3Review !== null && type === 'primary_only';
+    const ref = v3Primary ? `rc-po-v3-${d.detail_id_a}-${d.detail_id_b}` : `rc-${type === 'recall_only' ? 'ro' : 'po'}-${row.id}`;
+    recallItems.push(mk('recall_ruling', ref, v3Primary ? reviewTargetId(d.detail_id_a, d.detail_id_b) : String(row.id), v3Primary ? null : TARGET_TABLE.recall_ruling, {
       type, story_part: row.story_part, earlier: side(pr.a, d.detail_id_a), later: side(pr.b, d.detail_id_b), primary, recall,
     }, { type, pair_id: d.pair_id, person_code: pr.person_code, video_id_a: pr.a, video_id_b: pr.b, row_run_id: type === 'recall_only' ? rc.id : s4.id }, { type, primary, recall }));
   };
@@ -394,7 +425,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const key = {
     format: KEY_FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, snapshot_run_id: snapshotRunId, sizes, second_checker_share: SECOND_CHECKER_SHARE,
     s4_order_seed: orderSeed,
-    pools: { s2_spans: spanPool.length, s3_details: detailPool.length, s4_coded_rows: codedPool.length, s4_contradictory: contradictions.length },
+    pools: { s2_spans: spanPool.length, s3_details: detailPool.length, s4_coded_rows: codedPool.length, s4_contradictory: v3Review === null ? contradictions.length : v3Items.length },
     s4_sampling: {
       rule: 'every code gets min(count, k); the remaining slots are shared in proportion to what is left of each code (count - min(count, k)), by largest remainder',
       allocation: alloc,

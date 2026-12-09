@@ -44,6 +44,6 @@ export function analyse(a: Assembled, o: AnalyseOptions): S7Results {
     trends: t.trends,
     templateLater: t.templateLater,
     seed,
-    gate: gateOf({ confirmatoryRun: o.confirmatoryRun, notConfirmatoryReason: o.notConfirmatoryReason, seed, unreviewed: a.contradictions.unreviewed }),
+    gate: gateOf({ confirmatoryRun: o.confirmatoryRun, notConfirmatoryReason: o.notConfirmatoryReason, seed, unreviewed: a.contradictions.unreviewed + (a.contradictions.v3?.unreviewedRecoded ?? 0) }),
   };
 }

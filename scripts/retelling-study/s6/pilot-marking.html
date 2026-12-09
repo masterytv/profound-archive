@@ -424,10 +424,14 @@ function pairBody(i,f,edit){
   top=one?`<div class="ai"><b>One-sided match.</b> The AI picked out a detail from Telling ${present} but found <b>no matching detail</b> in Telling ${other}. Check Telling ${other}'s transcript (use its search box and time codes).</div>`
    :`<div class="ai"><b>Two-sided match.</b> The AI picked out a detail from each telling and put them side by side as a match.</div>`;
   if(S.DATA.blind_links&&!EX)top+=`<div class="cap">The YouTube page shows each video's upload date. Please don't look at it: it would tell you which telling came first.</div>`;
- }else top=`<div class="ai">The AI says: <b>these two details cannot both be true.</b>${i.story_part?` Part of the story (the AI's label): <b>${esc(i.story_part)}</b> (${esc(PART_L[i.story_part]||'')}).`:''}</div>`;
+ }else top=`<div class="ai">The AI says: <b>these two details cannot both be true.</b>${partNote(i)}</div>${step4Note(i)}`;
  const q=blind?`<div class="q" role="group" aria-label="How they compare"><div class="ql">${one?`What does Telling ${other} do with this detail?`:'How do these two details compare?'} <small>(B is read against A)</small></div>${codeRows(i,f,blindCodesFor(shown),edit,other)}</div>`
   :`${verdictRow(f)}${f.verdict==='disagree'?`<div class="q sub" role="group" aria-label="Your description"><div class="ql">How would you describe the pair instead?</div>${codeRows(i,f,REVIEW_CODES,edit,'')}</div>`:''}`;
  return `<div class="body">${top}</div><div class="pair">${sideHtml(i,'a','Telling A')}${sideHtml(i,'b','Telling B')}</div><div class="body">${q}</div>`}
+function partNote(i){return i.story_part?` Part of the story (the AI's label): <b>${esc(i.story_part)}</b>${PART_L[i.story_part]?` (${esc(PART_L[i.story_part])})`:''}.`:''}
+const STEP4_SAID={keep:'yes, the two cannot both be true',similar:'they are the same detail, changed in degree',consistent:'they are nearly the same detail',not_same:'they are not the same detail',failed:'it gave no usable answer'};
+const STEP4_NOW={CONTRADICTORY:'cannot both be true (contradictory)',SIMILAR:'the same detail, changed in degree (similar)',CONSISTENT:'nearly the same detail (consistent)',UNPAIRED:'not matched with each other'};
+function step4Note(i){const s=i.step4;if(!s)return '';return `<div class="ai">A second AI check looked at this pair. It said: <b>${esc(STEP4_SAID[s.answer]||'it was not asked')}</b>. The pair is now stored as: <b>${esc(STEP4_NOW[s.result]||s.result)}</b>${s.result_subtype_ab?' ('+esc(s.result_subtype_ab.replace(/_/g,' ').toLowerCase())+')':''}. Your ruling below is on the first AI's verdict, and it decides how the pair is counted.</div>`}
 function verdictRow(f){return `<div class="q" role="group" aria-label="Verdict"><div class="ql">Do you agree that these two details cannot both be true?</div><div class="opts">${VERDICTS.map(v=>`<button class="${v==='agree'?'yes':v==='disagree'?'no':'cannot_tell'}" data-f="verdict" data-v="${v}" aria-pressed="${f.verdict===v}" ${dis()}>${v==='agree'?'Yes, I agree':v==='disagree'?'No, I disagree':"Can't tell"}</button>`).join('')}</div></div>`}
 
 function ansText(a){
@@ -442,7 +446,7 @@ function evidence(p,label){
 function recallBody(i,f){
  const se=i.type==='same_event';
  const why=se?'The two AIs disagree on whether the two videos tell the same event at all.':i.type==='recall_only'?'Only the <b>second AI</b> said the two details below cannot both be true.':'Only the <b>first AI</b> said the two details below cannot both be true.';
- return `<div class="body"><div class="ai">${why}${i.story_part?` Part of the story (the AI's label): <b>${esc(i.story_part)}</b> (${esc(PART_L[i.story_part]||'')}).`:''}</div></div>
+ return `<div class="body"><div class="ai">${why}${partNote(i)}</div></div>
  <div class="pair">${rcSide(i,'earlier','Earlier video')}${rcSide(i,'later','Later video')}</div>
  <div class="body rc"><div class="ans2">${se?evidence(i.primary,'The first AI')+evidence(i.recall,'The second AI'):`<div class="ai"><b>The first AI</b>: ${ansText(i.primary)}</div><div class="ai"><b>The second AI</b>: ${ansText(i.recall)}</div>`}</div>
  <div class="q" role="group" aria-label="Your ruling"><div class="ql">Which AI is right?</div><div class="opts">${[['primary_right','The first AI is right'],['recall_right','The second AI is right'],['both_wrong','Both are wrong'],['cannot_tell',"Can't tell"]].map(([v,l])=>`<button class="${v==='cannot_tell'?'cannot_tell':''}" data-f="ruling" data-v="${v}" aria-pressed="${f.ruling===v}" ${dis()}>${l}</button>`).join('')}</div></div></div>`}

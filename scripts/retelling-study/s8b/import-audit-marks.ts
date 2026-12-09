@@ -8,7 +8,8 @@
  * Input: the export of the page's collection "marks8b" (one JSON object per line). Mapping to rt_marks (see audit-config.ts):
  *   audit_detail             rt_details      answer correct | incorrect | cannot_tell (fields: quote_real, speaker_right, one_detail, correct_origin)
  *   audit_change             rt_alignments   the code in the STORED labelling (OMITTED / NEW from ONLY_A / ONLY_B by the pair's recorded coin); shown_ai_answer false
- *   s4_contradiction_review  rt_alignments   agree | disagree | cannot_tell (the rows s7/load.ts reads: target_id = the full S4 run's rt_alignments id)
+ *   s4_contradiction_review  rt_alignments   agree | disagree | cannot_tell (the rows s7/load.ts reads: target_id = the full S4 run's rt_alignments id;
+ *                            for an align-v3 composed run, target_table null and target_id 'v3cx:<detail a>:<detail b>', s4/v3-review.ts)
  * sample_id is the seed (rt-audit8b-s3-v1, rt-audit8b-s4-v1; rt-audit8b-contra-v1 for the census).
  */
 import path from 'path';

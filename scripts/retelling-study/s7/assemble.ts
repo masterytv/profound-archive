@@ -10,13 +10,17 @@
  *  4. NOT_COVERED rows are dropped (PROTOCOL 6d: left out of the rates).
  *  5. A row's part comes from its details (segment_type); a row whose two details differ in part is MIXED and counted.
  *  6. Contradictions: each CONTRADICTORY row carries the owner's ruling (rt_marks s4_contradiction_review, latest owner mark), and only
- *     'confirmed' counts (PROTOCOL 8b).
+ *     'confirmed' counts (PROTOCOL 8b). An align-v3 run (s4/v3-review.ts): rulings are keyed by the detail pair, and a step-2 / step-3
+ *     CONTRADICTORY that step 4 recoded (SIMILAR / CONSISTENT) or unpaired counts as a CONTRADICTORY row when the owner CONFIRMED it (its
+ *     composed row, or its two one-sided rows, are replaced); one the owner did not confirm stays as composed. Before rule 1 applies to rows.
  *  A person is anyone with at least one aligned pair.
  */
 import { INCOMPLETE_MARKER_SUFFIX } from '../lib/config';
 import { extractStatedDate, type StatedDate } from '../lib/dates';
 import { tokensOf } from '../lib/text';
 import { judgementOf, sameEventFlow, type FlowRow, type SameEventFlow } from '../s4/flow';
+import { detailKey, withContradictions } from '../s4/v3-review';
+import type { StoredReviewItem } from '../s4/v3-logic';
 import { DAYS_PER_YEAR } from './config';
 import { RATE_CODES, TELLING_CODES, byKey, type AlignedRow, type PairData, type PersonData, type RateCode, type Ruling, type TellingCode, type TellingData } from './model';
 
@@ -69,8 +73,10 @@ export interface RawS7Data {
   /** rt_details of every video of the plan (every attempt). */
   details: RawDetail[];
   snapshot: RawSnapshotRow[];
-  /** Owner marks of kind s4_contradiction_review: alignment id -> answer. */
+  /** Owner marks of kind s4_contradiction_review: alignment id -> answer (align-v1 / v2 runs). */
   reviews: ReadonlyMap<number, string>;
+  /** align-v3 composed run: its recorded review items, and the owner's answers keyed by detail pair (detailKey). */
+  v3?: { items: ReadonlyArray<StoredReviewItem>; reviews: ReadonlyMap<string, string> };
   /** Experiencer word count per video (S2 spans, PROTOCOL 4.4); absent / null when it could not be measured. */
   experiencerWords: ReadonlyMap<string, number | null>;
   /**
@@ -109,6 +115,18 @@ export interface ContradictionFlow {
   unreviewed: number;
   /** Of the AI-reported rows, those that are in the volunteered-only score (both details volunteered). */
   inVolunteeredScore: number;
+  /** align-v3 only: the review items of the aligned pairs, and what the owner's rulings did with the ones step 4 recoded or unpaired. */
+  v3?: {
+    items: number;
+    /** confirmed by the owner although step 4 recoded the pair to SIMILAR / CONSISTENT: counted as CONTRADICTORY rows */
+    confirmedRecoded: number;
+    /** confirmed although step 4 unpaired the details: their two one-sided rows replaced by one CONTRADICTORY row */
+    confirmedUnpaired: number;
+    /** confirmed, but one of the details is now in another pair: left as composed, counted */
+    confirmedNotApplicable: number;
+    /** recoded or unpaired by step 4 and without an owner ruling (they keep C2 provisional, as unreviewed rows do) */
+    unreviewedRecoded: number;
+  };
 }
 
 export interface Assembled {
@@ -171,6 +189,11 @@ export function assemble(raw: RawS7Data): Assembled {
   const zero = (): PartCount => ({ NDE: 0, BACKSTORY: 0, neither: 0 });
   const rows: RowFlow = { total: zero(), invalid: zero(), missingDetail: zero(), notCovered: zero(), mixedPart: 0, kept: zero(), notVolunteered: zero() };
   const contra: ContradictionFlow = { aiReported: 0, confirmed: 0, rejected: 0, cannotTell: 0, unreviewed: 0, inVolunteeredScore: 0 };
+  const v3 = raw.v3;
+  const v3ByPair = new Map<string, StoredReviewItem[]>();
+  for (const it of v3?.items ?? []) (v3ByPair.get(it.pair_id) ?? v3ByPair.set(it.pair_id, []).get(it.pair_id)!).push(it);
+  const v3Ruling = (a: number | null, b: number | null): Ruling => rulingOf(a === null || b === null ? undefined : v3!.reviews.get(detailKey(a, b)));
+  if (v3) contra.v3 = { items: 0, confirmedRecoded: 0, confirmedUnpaired: 0, confirmedNotApplicable: 0, unreviewedRecoded: 0 };
 
   const dateMsOf = (v: string): number | null => { const s = snap.get(v); return s ? Date.parse(s.upload_date ?? s.created_at_source) : null; };
   /** A telling with no upload date is dated from its ingestion time (nde_vids.created_at): a later date than the real upload, so it is labelled and counted. */
@@ -189,7 +212,18 @@ export function assemble(raw: RawS7Data): Assembled {
     if (!aligned.has(pl.pair_id)) continue;
     // the pair's final attempt (the highest over all its rows, as s4/flow.ts pairStates reads it), without the judgement rows
     // (and without the marker of an incomplete align-v2 answer that was not retried: a marker, not an alignment row)
-    const mine = finalAttempt(rowsByPair.get(pl.pair_id) ?? []).filter((r) => judgementOf(r.error) === null && !(r.error ?? '').endsWith(INCOMPLETE_MARKER_SUFFIX));
+    let mine = finalAttempt(rowsByPair.get(pl.pair_id) ?? []).filter((r) => judgementOf(r.error) === null && !(r.error ?? '').endsWith(INCOMPLETE_MARKER_SUFFIX));
+    if (v3 && contra.v3) {
+      // an owner-confirmed contradiction counts whatever step 4 made of it
+      const items = v3ByPair.get(pl.pair_id) ?? [];
+      contra.v3.items += items.length;
+      contra.v3.unreviewedRecoded += items.filter((it) => it.result !== 'CONTRADICTORY' && v3Ruling(it.detail_id_a, it.detail_id_b) === 'unreviewed').length;
+      const w = withContradictions(mine, items, (it) => it.result !== 'CONTRADICTORY' && v3Ruling(it.detail_id_a, it.detail_id_b) === 'confirmed');
+      mine = w.rows;
+      contra.v3.confirmedRecoded += w.recoded;
+      contra.v3.confirmedUnpaired += w.rejoined;
+      contra.v3.confirmedNotApplicable += w.notApplicable.length;
+    }
     const aligned_: AlignedRow[] = [];
     for (const r of mine) {
       const da = r.detail_id_a === null ? null : detailById.get(r.detail_id_a) ?? null;
@@ -213,7 +247,7 @@ export function assemble(raw: RawS7Data): Assembled {
       if (part === 'MIXED') { rows.mixedPart++; }
       else { rows.kept[part]++; }
       if (code === 'CONTRADICTORY') {
-        ruling = rulingOf(raw.reviews.get(r.id));
+        ruling = v3 ? v3Ruling(r.detail_id_a, r.detail_id_b) : rulingOf(raw.reviews.get(r.id));
         row.ruling = ruling;
         if (part !== 'MIXED') {
           contra.aiReported++;

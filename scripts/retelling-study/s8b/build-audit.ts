@@ -20,6 +20,9 @@
  *                  random so that the agreement estimates the accuracy of the whole run; rows of any subset (one code, two-sided pairs) are then
  *                  themselves a simple random sample of that subset.
  *   s4_contradiction_review  EVERY valid CONTRADICTORY row of those rows. A row that was also drawn into the 200 is marked blind first.
+ *                  An align-v3 composed run instead: EVERY step-2 / step-3 CONTRADICTORY it recorded (params.v3.review) in the pairs judged the
+ *                  same event, with step 4's answer and the code it left on the card; target_id 'v3cx:<detail a>:<detail b>', target_table null
+ *                  (s4/v3-review.ts), the key s7 reads the ruling by.
  *   second checker: a seeded 20% (rounded up) of each kind (rt-audit8b-second-v1), flagged `second_checker` in the items.
  *
  * Deterministic: the same database state gives byte-identical files (no timestamps; build_id is a hash of the seeds, runs and target ids).
@@ -36,6 +39,8 @@ import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase
 import type { TimestampedSegment } from '../../book-tally/lib/transcript';
 import { pairStates, judgementOf } from '../s4/flow';
 import { assignmentSwapped, storedSubtype, type ChangeCode, type ModelCode } from '../s4/logic';
+import { assertComposedIfV3, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
+import type { StoredReviewItem } from '../s4/v3-logic';
 import { compareSample, missingTimeReport, readSample, sampleOf, type Ctx, type Side } from '../s6/build-pilot-marking';
 import { rankSample, secondCheckerIds, shuffled } from '../s6/sampling';
 import { buildView, captionIndex, makeTimeCoder, quoteContext, transcriptMarks, type CaptionIndex, type QuoteContext, type TextView } from '../s6/text-view';
@@ -125,6 +130,8 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   if (s4Plan.s3_run_id !== s3.id) throw new CliError(`S4 run ${s4.id} read S3 run ${s4Plan.s3_run_id}, not ${s3.id}`);
   if (spanRuleOfRun(s4.params) !== SPAN_RULE_TILED) throw new CliError(`S4 run ${s4.id} used span rule ${spanRuleOfRun(s4.params)}, not ${SPAN_RULE_TILED}`);
   if (s4.params.recall_check) throw new CliError(`run ${s4.id} is a recall check, not a primary S4 run`);
+  assertComposedIfV3(s4, 's8b audit');
+  const v3Review = v3ReviewOf(s4);
   const snapshotRunId = String(s3.params.snapshot_run_id);
   if (String(s4.params.snapshot_run_id) !== snapshotRunId) throw new CliError('the S3 and S4 runs use different snapshots');
   const orderSeed = String(s4.params.order_seed ?? ALIGN_ORDER_SEED);
@@ -152,14 +159,24 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   const pickCounts: Record<string, number> = Object.fromEntries(CODE_ORDER.map((c) => [c, 0]));
   for (const r of changePick) pickCounts[r.change_code!]++;
   const contradictions = codedPool.filter((r) => r.change_code === 'CONTRADICTORY').sort((a, b) => a.id - b.id);
+  // align-v3: every recorded step-2 / step-3 CONTRADICTORY of the pairs judged the same event, whatever step 4 made of it
+  const v3Items: StoredReviewItem[] = v3Review === null ? [] : v3Review.filter((it) => states.get(it.pair_id)?.verdict === 'yes').sort((x, y) => x.detail_id_a - y.detail_id_a || x.detail_id_b - y.detail_id_b);
+  const reviewCount = v3Review === null ? contradictions.length : v3Items.length;
   report.push(`change codes: pool ${codedPool.length} valid coded rows in ${new Set(codedPool.map((r) => r.pair_id)).size} pairs; counts ${CODE_ORDER.map((c) => `${c} ${counts[c]}`).join(', ')}`);
-  report.push(`change codes: sampled ${changePick.length} (simple random, no stratification, seed ${SEEDS.s4}); sample counts ${CODE_ORDER.map((c) => `${c} ${pickCounts[c]}`).join(', ')}; CONTRADICTORY for review (all): ${contradictions.length}`);
+  report.push(`change codes: sampled ${changePick.length} (simple random, no stratification, seed ${SEEDS.s4}); sample counts ${CODE_ORDER.map((c) => `${c} ${pickCounts[c]}`).join(', ')}; CONTRADICTORY for review (all): ${reviewCount}${v3Review === null ? '' : ` (align-v3 review items; step 4 left CONTRADICTORY ${v3Items.filter((x) => x.result === 'CONTRADICTORY').length}, SIMILAR ${v3Items.filter((x) => x.result === 'SIMILAR').length}, CONSISTENT ${v3Items.filter((x) => x.result === 'CONSISTENT').length}, unpaired ${v3Items.filter((x) => x.result === 'UNPAIRED').length})`}`);
   if (changePick.length < sizes.changes) report.push(`NOTE: the pool holds fewer than ${sizes.changes} coded rows, so every row is in the sample`);
   if (detailPick.length < sizes.details) report.push(`NOTE: the pool holds fewer than ${sizes.details} details, so every detail is in the sample`);
 
   // ---- details behind the S4 rows (the S3 rows the alignments name)
   const need = new Set<number>();
-  for (const r of [...changePick, ...contradictions]) { if (r.detail_id_a !== null) need.add(r.detail_id_a); if (r.detail_id_b !== null) need.add(r.detail_id_b); }
+  const pairOf = new Map(s4Plan.pairs.map((p) => [p.pair_id, p]));
+  const v3Rows = v3Items.map((it) => {
+    const pr = pairOf.get(it.pair_id);
+    if (!pr) throw new CliError(`review item of pair ${it.pair_id} is not in the plan of S4 run ${s4.id}`);
+    return { it, pr, r: { id: -1, pair_id: it.pair_id, person_code: pr.person_code, pair_kind: pr.kind, video_id_a: pr.a, video_id_b: pr.b, attempt: 1, detail_id_a: it.detail_id_a, detail_id_b: it.detail_id_b, story_part: it.story_part, covered: true, change_code: 'CONTRADICTORY', similar_subtype: null, valid: true, error: null } as AlignRow };
+  });
+  const reviewRows: AlignRow[] = v3Review === null ? contradictions : v3Rows.map((x) => x.r);
+  for (const r of [...changePick, ...reviewRows]) { if (r.detail_id_a !== null) need.add(r.detail_id_a); if (r.detail_id_b !== null) need.add(r.detail_id_b); }
   const detailById = new Map<number, DetailRow>(detailPick.map((d) => [d.id, d]));
   const missing = [...need].filter((i) => !detailById.has(i)).sort((a, b) => a - b);
   for (const idc of chunk(missing, 100)) {
@@ -171,7 +188,7 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   // ---- transcripts (verified against the frozen hashes, as every stage does) of the videos behind the cards only
   const wanted = new Set<string>();
   for (const d of detailPick) wanted.add(d.video_id);
-  for (const r of [...changePick, ...contradictions]) { wanted.add(r.video_id_a); wanted.add(r.video_id_b); }
+  for (const r of [...changePick, ...reviewRows]) { wanted.add(r.video_id_a); wanted.add(r.video_id_b); }
   const wantedVideos = [...wanted].sort(compareStr);
   const unknown = wantedVideos.filter((v) => !personOf.has(v));
   if (unknown.length) throw new CliError(`${unknown.length} video(s) named by the sampled rows are not in the plan of S3 run ${s3.id}, e.g. ${unknown.slice(0, 3).join(', ')}`);
@@ -208,9 +225,9 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   // ---- assemble
   type Item = Record<string, unknown> & { ref: string; kind: AuditKind };
   const keyItems: Record<string, Record<string, unknown>> = {};
-  const mk = (kind: AuditKind, ref: string, targetId: string, extraItem: Record<string, unknown>, extraKey: Record<string, unknown>, ai: Record<string, unknown> | null): Item => {
+  const mk = (kind: AuditKind, ref: string, targetId: string, extraItem: Record<string, unknown>, extraKey: Record<string, unknown>, ai: Record<string, unknown> | null, targetTable: string | null = TARGET_TABLE[kind]): Item => {
     if (keyItems[ref]) throw new Error(`duplicate ref ${ref}`);
-    keyItems[ref] = { kind, target_table: TARGET_TABLE[kind], target_id: targetId, sample_id: SAMPLE_ID[kind], shown_ai_answer: SHOWN_AI_ANSWER[kind], ...(ai ? { ai } : {}), ...extraKey };
+    keyItems[ref] = { kind, target_table: targetTable, target_id: targetId, sample_id: SAMPLE_ID[kind], shown_ai_answer: SHOWN_AI_ANSWER[kind], ...(ai ? { ai } : {}), ...extraKey };
     return { ref, kind, target_id: targetId, ...extraItem };
   };
 
@@ -243,7 +260,16 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   });
 
   const pickedIds = new Set(changePick.map((x) => x.id));
-  const reviewItems = contradictions.map((r): Item => {
+  const reviewItems = v3Review !== null ? v3Rows.map(({ it, r }): Item => {
+    const m = modelSides(r, true);
+    const step4 = { answer: it.contra, result: it.result, result_subtype_ab: storedSubtype(it.result_subtype, m.swapped) };
+    return mk('s4_contradiction_review', `rv-v3-${it.detail_id_a}-${it.detail_id_b}`, reviewTargetId(it.detail_id_a, it.detail_id_b), {
+      story_part: it.story_part, a: m.a, b: m.b, ai: { code: 'CONTRADICTORY' }, step4,
+    }, {
+      pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b,
+      also_in_blind_sample: changePick.some((x) => x.detail_id_a === it.detail_id_a && x.detail_id_b === it.detail_id_b), v3: { source: it.source, step4_answer: it.contra, result: it.result, result_subtype: it.result_subtype },
+    }, { code: 'CONTRADICTORY', subtype: null, code_ab: 'CONTRADICTORY', subtype_ab: null, step4_answer: it.contra, step4_result: it.result, step4_result_subtype: it.result_subtype }, null);
+  }) : contradictions.map((r): Item => {
     const m = modelSides(r, true);
     return mk('s4_contradiction_review', `rv-${r.id}`, String(r.id), {
       story_part: r.story_part, a: m.a, b: m.b, ai: { code: 'CONTRADICTORY' },
@@ -286,7 +312,7 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   const key = {
     format: KEY_FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, snapshot_run_id: snapshotRunId, sizes, second_checker_share: SECOND_CHECKER_SHARE,
     s4_order_seed: orderSeed,
-    pools: { details: detailPool.length, coded_rows: codedPool.length, contradictory: contradictions.length, coded_pairs: new Set(codedPool.map((r) => r.pair_id)).size, people: s3Plan.people.length, tellings: videos.length },
+    pools: { details: detailPool.length, coded_rows: codedPool.length, contradictory: reviewCount, coded_pairs: new Set(codedPool.map((r) => r.pair_id)).size, people: s3Plan.people.length, tellings: videos.length },
     sampling: {
       details: 'simple random sample of the valid detail rows of the final attempt of each telling (lowest seeded sha256 rank)',
       changes: 'simple random sample (no stratification) of the valid change-coded rows of the final attempt of every pair judged the same event (lowest seeded sha256 rank)',

@@ -9,7 +9,8 @@
  *   rt_snapshot        dates, titles and descriptions of the run's snapshot (through readSnapshot, which refuses an incomplete snapshot), and each person's
  *                      number of videos in it, before de-duplication (PROTOCOL 4.6)
  *   rt_segments        S2 spans, to measure each telling's experiencer word count
- *   rt_latest_marks    the owner's s4_contradiction_review rulings, only for the run's own CONTRADICTORY alignment ids (latest owner mark per id)
+ *   rt_latest_marks    the owner's s4_contradiction_review rulings, only for the run's own CONTRADICTORY alignment ids (latest owner mark per id);
+ *                      for an align-v3 composed run, for its recorded review items, keyed by detail pair ('v3cx:<a>:<b>', s4/v3-review.ts)
  *   nde_vids           transcripts, ONLY to count the experiencer's words; each page is checked against the frozen SHA-256 first, the text is
  *                      discarded after counting, and no text is stored or printed.
  */
@@ -24,6 +25,7 @@ import { readS2SegmentsFor, segInfos } from '../s3/stage';
 import type { StoredSegment } from '../s2/logic';
 import type { RawAlignment, RawDetail, RawS7Data } from './assemble';
 import { readOnlyDb } from './readonly';
+import { V3_REVIEW_TARGET_PREFIX, detailKey, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
 
 export class S7LoadError extends Error {
   constructor(message: string) { super(message); this.name = 'S7LoadError'; }
@@ -76,6 +78,7 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
   if (run.stage !== 'S4') throw new S7LoadError(`run ${s4RunId} is stage ${run.stage}, not S4`);
   if (run.status !== 'completed') throw new S7LoadError(`S4 run ${s4RunId} has status "${run.status}", not "completed"`);
   if (run.params.recall_check) throw new S7LoadError(`run ${s4RunId} is a recall-check run; S7 reads the primary S4 run`);
+  if (run.params.v3 && run.params.v3.step !== 'compose') throw new S7LoadError(`run ${s4RunId} is an align-v3 ${String(run.params.v3.step)} step run; S7 reads the composed run (<base>-c1 or a later compose version)`);
   assertPlanIntact(run);
   const plan = run.params.plan as S4Plan;
   if (!plan || !Array.isArray(plan.pairs) || !Array.isArray(plan.people)) throw new S7LoadError(`S4 run ${s4RunId} records no plan`);
@@ -127,7 +130,10 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
 
   // ---- the owner's rulings on AI-reported contradictions ----
   // only the marks that target this run's AI-reported contradictions (latest mark per target and marker, from the view), read in chunks of ids
-  const contradictionIds = alignments.filter((a) => a.valid && a.change_code === 'CONTRADICTORY').map((a) => String(a.id));
+  const v3Items = v3ReviewOf(run);
+  const contradictionIds = v3Items !== null
+    ? [...new Set(v3Items.map((it) => reviewTargetId(it.detail_id_a, it.detail_id_b)))]
+    : alignments.filter((a) => a.valid && a.change_code === 'CONTRADICTORY').map((a) => String(a.id));
   const marks: Array<{ mark_id: number; marker_id: string; marker_role: string; target_id: string; answer: string } & Record<string, unknown>> = [];
   for (const ids of chunk(contradictionIds, 200)) {
     marks.push(...await selectAllKeyset<{ mark_id: number; marker_id: string; marker_role: string; target_id: string; answer: string } & Record<string, unknown>>(
@@ -137,13 +143,21 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
   const owners = [...new Set(marks.filter((m) => m.marker_role === 'owner').map((m) => m.marker_id))];
   if (owners.length > 1) throw new S7LoadError(`more than one owner marker id in rt_latest_marks (${owners.length}); S7 reads one owner's rulings`);
   const reviews = new Map<number, string>();
-  for (const m of marks) if (m.marker_role === 'owner' && /^\d+$/.test(m.target_id)) reviews.set(Number(m.target_id), m.answer);
+  const v3Reviews = new Map<string, string>();
+  for (const m of marks) {
+    if (m.marker_role !== 'owner') continue;
+    if (v3Items !== null) {
+      const k = /^v3cx:(\d+):(\d+)$/.exec(m.target_id);
+      if (k && m.target_id.startsWith(V3_REVIEW_TARGET_PREFIX)) v3Reviews.set(detailKey(Number(k[1]), Number(k[2])), m.answer);
+    } else if (/^\d+$/.test(m.target_id)) reviews.set(Number(m.target_id), m.answer);
+  }
 
   const raw: RawS7Data = {
     plan: { people: plan.people.map((p) => ({ person_code: p.person_code, videos: p.videos })), pairs: plan.pairs },
     alignments, details,
     snapshot: snapRows.map((r) => ({ video_id: r.video_id, upload_date: r.upload_date, created_at_source: r.created_at_source, title: r.title, description: r.description })),
     reviews, experiencerWords, snapshotVideos,
+    ...(v3Items !== null ? { v3: { items: v3Items, reviews: v3Reviews } } : {}),
   };
   const isLong = run.params.mode === 'long_run' || plan.reuse !== undefined;
   const notConfirmatoryReason = isLong ? 'a long-run run (exploratory, never pooled into C1 or C2)' : run.scope !== 'full' ? `scope ${run.scope ?? 'none'}, not the full run` : null;

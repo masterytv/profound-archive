@@ -269,6 +269,10 @@ export function buildReport(r: S7Results, meta: ReportMeta, flow: FlowRow[]): st
   L.push(...confBlock('C2', c.c2, 'Contradictions confirmed by hand: rarer or equally rare in the NDE part?', 'confirmed contradiction rate', g));
   L.push(`Contradiction review (PROTOCOL 8b): the AI reported ${ct.aiReported} CONTRADICTORY rows among the kept rows; the owner confirmed ${ct.confirmed}, rejected ${ct.rejected}, could not tell on ${ct.cannotTell}, and ${ct.unreviewed} have no ruling yet. Only confirmed contradictions are counted in C2. ${ct.inVolunteeredScore} of the AI-reported rows are in the volunteered-only score.`, '');
   if (ct.unreviewed > 0) L.push(`**C2 is provisional: ${ct.unreviewed} AI-reported contradictions have no owner ruling yet and are counted as not confirmed. No C2 decision is given until every contradiction has a ruling.**`, '');
+  if (ct.v3) {
+    L.push(`align-v3: ${ct.v3.items} step-2 / step-3 contradictions went to the owner's review with step 4's answer. Confirmed although step 4 recoded the pair (counted as CONTRADICTORY): ${ct.v3.confirmedRecoded}; confirmed although step 4 unpaired the details (counted as one CONTRADICTORY row): ${ct.v3.confirmedUnpaired}; confirmed but one detail is now in another pair (left as composed): ${ct.v3.confirmedNotApplicable}; recoded or unpaired and not yet ruled on: ${ct.v3.unreviewedRecoded}.`, '');
+    if (ct.v3.unreviewedRecoded > 0) L.push(`**C2 is provisional while ${ct.v3.unreviewedRecoded} contradictions that step 4 recoded or unpaired have no owner ruling.**`, '');
+  }
   L.push('Scores are proportions of the details in a pair (for two-detail codes this is the Dice coefficient of PROTOCOL 6f). Differences are in percentage points.', '');
 
   const rs = c.rehearsal;
