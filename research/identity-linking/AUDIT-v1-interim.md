@@ -80,38 +80,38 @@ themselves; the AI marker read the full transcripts. Two typed answers were mapp
 one "yes, with challenges" to `yes`, and one "partial_conflict", whose note says one person had two
 NDEs, to `other_nde_same_person`.
 
-**Agreement on the error flag** (wrong link, or several experiencers on an unnamed card), n = 38:
+**Agreement on the error flag** (wrong link, or several experiencers on an unnamed card), n = 38.
+The first row is your blind marking. You then re-checked the two differences and corrected both
+(second row). The re-check came after you saw the AI's answers, so it is not blind.
 
-| Both error | Both fine | AI only | You only | Agreement | Cohen's kappa | Gwet's AC1 | Positive / negative agreement |
+| Marks | Both error | Both fine | AI only | You only | Agreement | Cohen's kappa | Gwet's AC1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2 | 34 | 1 | 1 | 94.7% | 0.64 | 0.94 | 0.67 / 0.97 |
+| Blind | 2 | 34 | 1 | 1 | 94.7% | 0.64 | 0.94 |
+| After your re-check | 3 | 35 | 0 | 0 | 100% | 1.00 | 1.00 |
 
-**Agreement by question:** Q1 21 of 28, Q2 21 of 21, Q3 11 of 13, Q5 9 of 10. On the 7 unnamed cards
-you and the AI agreed on whether a name is given for 6; the seventh is a compilation, which you both
-marked as several experiencers (you listed its names, the AI gave none).
+**Agreement by question, after the re-check:** Q1 22 of 28, Q2 21 of 21, Q3 11 of 13, Q5 10 of 10. On
+the 7 unnamed cards you and the AI agreed on whether a name is given for 6; the seventh is a
+compilation, which you both marked as several experiencers (you listed its names, the AI gave none).
 
-What the differences show:
+What the differences showed:
 
-- **Q1 `two_plus` was read two ways.** In 5 of the 7 Q1 differences you chose `two_plus` for one person
-  telling two or more of their own NDEs. The sheet meant two or more people. The other 2 are a narrated
-  reading of two people's accounts (AI `reading`, you `two_plus`) and a two-speaker panel (AI
-  `two_plus`, you `one`). Neither reading changes the
-  error flag for linked videos. The final audit's sheet must split the two.
-- **The one AI-only error** is a narrated reading (W2) that you marked as the linked person's telling.
-  Since readings now count as witnesses, the final audit splits "wrong person" from "reading" (decision 3),
-  and this item is then not a wrong person.
-- **The one you-only error** is a merge (W7). You found that one profile's only telling is a clip of a
-  different person, which the summaries did not show. The AI marked the pair the same person.
+- **The two blind differences were both corrected on re-check.** One was a narrated reading (the AI
+  had it right). The other was a merge: one profile's only video is a compilation of several NDEs, and
+  its clip of this man is part of the other profile's full video, so the merge is right.
+- **Q1 `two_plus` was read two ways.** In 5 of the 6 remaining Q1 differences you chose `two_plus` for
+  one person telling two or more of their own NDEs. The sheet meant two or more people. The other is a
+  two-speaker panel (AI `two_plus`, you `one`). Neither reading changes the error flag for linked
+  videos. The final audit's sheet must split the two.
+- **Compilations linked to one person.** The merge re-check shows a compilation video linked to a single
+  profile. That is W3 (several experiencers, the link covers one), not a wrong merge.
 - **Notes found one more wrong link the questions did not ask about:** in a merge you judged correct,
   one telling under one profile is the host's own NDE, not the guest's. Telling-level checks inside
   merged profiles belong in the pipeline's cluster check, not only the merge question.
 
-E (merges) on your 10: 1 wrong (W7). With the AI's 0 of 40, the evidence for merges is no longer zero
-errors; the final audit should re-check merged profiles telling by telling.
-
 ## Limits
 
-- One AI marker; your 20% gives the agreement figures above, with kappa unstable at 3 errors in 38.
+- One AI marker; your 20% gives the agreement figures above. With 2 to 3 errors in 38, kappa is unstable,
+  and the 100% figure is after a non-blind re-check of the two differences.
 - You and the AI saw different material (videos versus full transcripts).
 - The marker could see an unnamed card was unnamed (stated in §3).
 - Q2 ("is the main experiencer the linked person?") reads badly for compilations and panels.
