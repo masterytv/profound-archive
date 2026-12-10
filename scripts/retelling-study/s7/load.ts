@@ -25,7 +25,7 @@ import { readS2SegmentsFor, segInfos } from '../s3/stage';
 import type { StoredSegment } from '../s2/logic';
 import type { RawAlignment, RawDetail, RawS7Data } from './assemble';
 import { readOnlyDb } from './readonly';
-import { V3_REVIEW_TARGET_PREFIX, detailKey, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
+import { V3_REVIEW_TARGET_PREFIX, detailKey, isV4Run, reviewTargetId, v3ReviewOf, v4RepeatsOf, v4SupplementaryOf } from '../s4/v3-review';
 
 export class S7LoadError extends Error {
   constructor(message: string) { super(message); this.name = 'S7LoadError'; }
@@ -79,6 +79,8 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
   if (run.status !== 'completed') throw new S7LoadError(`S4 run ${s4RunId} has status "${run.status}", not "completed"`);
   if (run.params.recall_check) throw new S7LoadError(`run ${s4RunId} is a recall-check run; S7 reads the primary S4 run`);
   if (run.params.v3 && run.params.v3.step !== 'compose') throw new S7LoadError(`run ${s4RunId} is an align-v3 ${String(run.params.v3.step)} step run; S7 reads the composed run (<base>-c1 or a later compose version)`);
+  if (!run.params.v3 && run.params.v4 && run.params.v4.step !== 'compose') throw new S7LoadError(`run ${s4RunId} is an align-v4 ${String(run.params.v4.step)} step run; S7 reads the composed run (<base>-c1 or a later compose version)`);
+  if (!run.params.v3 && run.params.v4?.arm === 'e') throw new S7LoadError(`run ${s4RunId} is align-v4 arm E (information only, PROTOCOL 13); S7 reads the primary composed run`);
   assertPlanIntact(run);
   const plan = run.params.plan as S4Plan;
   if (!plan || !Array.isArray(plan.pairs) || !Array.isArray(plan.people)) throw new S7LoadError(`S4 run ${s4RunId} records no plan`);
@@ -109,6 +111,14 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
     for (const r of (data ?? []) as unknown as Array<{ id: number; term: string | null }>) termOf.set(r.id, r.term);
   }
   for (const d of details) if (termOf.has(d.id)) d.term = termOf.get(d.id) ?? null;
+  // align-v4: the supplementary details its rows name (rt_details rows of its look-up run, origin UNCLEAR; never in S3's own counts)
+  const suppIds = v4SupplementaryOf(run) ?? [];
+  for (const ids of chunk(suppIds, 200)) {
+    const { data, error } = await db.from('rt_details').select('id, video_id, attempt, row_kind, telling_code, segment_type, origin, quote, valid').in('id', ids);
+    if (error) throw new S7LoadError(`read rt_details (supplementary) failed: ${error.message}`);
+    for (const r of (data ?? []) as unknown as RawDetail[]) details.push({ ...r, telling_code: r.telling_code ?? null, term: null });
+  }
+  if (suppIds.length) log(`S7 load: ${suppIds.length} supplementary details of the align-v4 look-up (origin UNCLEAR)`);
 
   // ---- snapshot (dates, titles, descriptions) ----
   const allSnapshot = await readSnapshot(db, snapshotRunId);
@@ -157,7 +167,7 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
     alignments, details,
     snapshot: snapRows.map((r) => ({ video_id: r.video_id, upload_date: r.upload_date, created_at_source: r.created_at_source, title: r.title, description: r.description })),
     reviews, experiencerWords, snapshotVideos,
-    ...(v3Items !== null ? { v3: { items: v3Items, reviews: v3Reviews } } : {}),
+    ...(v3Items !== null ? { v3: { items: v3Items, reviews: v3Reviews, ...(isV4Run(run) ? { repeats: v4RepeatsOf(run)!, supplementary: new Set(suppIds) } : {}) } } : {}),
   };
   const isLong = run.params.mode === 'long_run' || plan.reuse !== undefined;
   const notConfirmatoryReason = isLong ? 'a long-run run (exploratory, never pooled into C1 or C2)' : run.scope !== 'full' ? `scope ${run.scope ?? 'none'}, not the full run` : null;

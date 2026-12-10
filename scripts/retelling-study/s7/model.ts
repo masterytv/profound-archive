@@ -37,6 +37,11 @@ export interface AlignedRow {
   originB: string | null;
   /** Only for CONTRADICTORY rows. */
   ruling: Ruling | null;
+  /**
+   * align-v4 rows only (absent for align-v1 to v3, whose counting is unchanged): the detail ids, which side is a repeat of an earlier detail
+   * (it took its head's code), and whether a side is a supplementary detail (found by the look-up, origin UNCLEAR).
+   */
+  v4?: { idA: number | null; idB: number | null; repeat: 'a' | 'b' | null; supplementary: boolean };
 }
 
 export interface PairData {
@@ -100,18 +105,48 @@ export function shareKeyOf(r: Pick<AlignedRow, 'code' | 'ruling'>): ShareKey {
   return r.ruling === 'confirmed' ? 'CONTRADICTORY_CONFIRMED' : 'CONTRADICTORY_NOT_CONFIRMED';
 }
 
-/** Tally of one pair over the given parts (one part, or both pooled), volunteered details only. */
+/**
+ * Tally of one pair over the given parts (one part, or both pooled), volunteered details only. align-v4 rows (r.v4 set): each DISTINCT
+ * detail is counted once per share key (a repeat takes its head's code and names the same partner, so per-row counting would count the
+ * partner twice; with one-to-one links this equals Dice). Rows of align-v1 to v3 have no ids here and are counted per row, as before.
+ */
 export function tallyPair(rows: ReadonlyArray<AlignedRow>, parts: readonly Part[]): PairTally {
   const t: PairTally = { details: 0, byKey: zeroKeys(), rowsCounted: 0, rowsNotVolunteered: 0 };
+  const seen = new Map<ShareKey, Set<number>>();
   for (const r of rows) {
     if (r.part === 'MIXED' || !parts.includes(r.part)) continue;
     if (!isVolunteeredOnly(r)) { t.rowsNotVolunteered++; continue; }
-    const d = detailsIn(r);
+    const key = shareKeyOf(r);
+    let d = detailsIn(r);
+    if (r.v4) {
+      const s = seen.get(key) ?? seen.set(key, new Set()).get(key)!;
+      d = 0;
+      for (const id of [r.hasA ? r.v4.idA : null, r.hasB ? r.v4.idB : null]) if (id !== null && !s.has(id)) { s.add(id); d++; }
+    }
     t.details += d;
-    t.byKey[shareKeyOf(r)] += d;
+    t.byKey[key] += d;
     t.rowsCounted++;
   }
   return t;
+}
+
+/**
+ * The AI-CONS sensitivity reading of align-v4 rows (S4-LOOKUP-DESIGN.md §6): a repeat is OTHER, on its own side only, instead of taking
+ * its head's code. Rows without a repeat are unchanged.
+ */
+export function repeatsAsOther(rows: ReadonlyArray<AlignedRow>): AlignedRow[] {
+  return rows.map((r) => {
+    if (!r.v4?.repeat) return r;
+    const a = r.v4.repeat === 'a';
+    return {
+      ...r, code: 'OTHER', ruling: null, hasA: a, hasB: !a, originA: a ? r.originA : null, originB: a ? null : r.originB,
+      v4: { ...r.v4, idA: a ? r.v4.idA : null, idB: a ? null : r.v4.idB, supplementary: false },
+    };
+  });
+}
+
+export function personsRepeatsAsOther(persons: readonly PersonData[]): PersonData[] {
+  return persons.map((p) => ({ ...p, pairs: p.pairs.map((pr) => ({ ...pr, rows: repeatsAsOther(pr.rows) })) }));
 }
 
 /** The share of one key in a pair over the given parts, or null when the pair has no counted detail there. */

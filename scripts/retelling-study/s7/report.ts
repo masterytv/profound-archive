@@ -134,6 +134,9 @@ const ROW_FLOW_STEPS = (rw: S7Results['assembled']['rows']): Array<[string, Part
   ['the two details are in different parts (in neither part)', rw.mixedPart],
   ['kept rows', rw.kept],
   ['of the kept rows: a detail after a specific question or of unclear origin (outside the volunteered-only scores)', rw.notVolunteered],
+  // align-v4 only
+  ...(rw.supplementary ? [['of the kept rows: a supplementary side (a fact S3 did not extract, found by the look-up; origin unclear, so outside the volunteered-only scores)', rw.supplementary] as [string, PartCount]] : []),
+  ...(rw.repeats ? [['of the kept rows: a repeat that took its head\'s code (each detail counted once per code)', rw.repeats] as [string, PartCount]] : []),
 ];
 const partCells = (v: PartCount | number): number[] => (typeof v === 'number' ? [0, 0, v] : [v.NDE, v.BACKSTORY, v.neither]);
 
@@ -183,6 +186,13 @@ export function buildTables(r: S7Results, flow: FlowRow[]): Record<string, strin
       ? ['this study (volunteered details, owner-confirmed contradictions)', p, SMALL_CSV, '', '', '', '', '', '']
       : ['this study (volunteered details, owner-confirmed contradictions)', p, share(p, 'CONSISTENT').people, ...csvCi(share(p, 'CONSISTENT').interval), ...csvCi(share(p, 'CONTRADICTORY_CONFIRMED').interval)])),
   ]);
+  if (r.sensitivityRepeatsAsOther) {
+    const s = r.sensitivityRepeatsAsOther;
+    t['sensitivity_repeats_as_other.csv'] = tbl(['measure', 'part', 'code', 'people', 'pairs', 'details', 'estimate', 'lo', 'hi'], [
+      ...[s.c1, s.c2].map((x) => (isSmall(x.people) ? [x.id, 'NDE minus BACKSTORY', '', SMALL_CSV, SMALL_CSV, '', '', '', ''] : [x.id, 'NDE minus BACKSTORY', '', x.people, x.pairs, '', ...csvCi(x.diff)])),
+      ...s.shares.map((x) => (isSmall(x.people) ? ['share', x.part, x.key, SMALL_CSV, SMALL_CSV, SMALL_CSV, '', '', ''] : ['share', x.part, x.key, x.people, x.pairs, x.details, ...csvCi(x.interval)])),
+    ]);
+  }
   const ct = r.assembled.contradictions;
   t['contradiction_review.csv'] = tbl(['status', 'rows'], [
     ['AI-reported CONTRADICTORY (kept rows, all origins)', ct.aiReported], ['confirmed by the owner', ct.confirmed], ['rejected by the owner', ct.rejected],

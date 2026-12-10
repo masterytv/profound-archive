@@ -19,7 +19,7 @@ import { INCOMPLETE_MARKER_SUFFIX } from '../lib/config';
 import { extractStatedDate, type StatedDate } from '../lib/dates';
 import { tokensOf } from '../lib/text';
 import { judgementOf, sameEventFlow, type FlowRow, type SameEventFlow } from '../s4/flow';
-import { detailKey, withContradictions } from '../s4/v3-review';
+import { detailKey, headPair, withContradictions, withContradictionsV4 } from '../s4/v3-review';
 import type { StoredReviewItem } from '../s4/v3-logic';
 import { DAYS_PER_YEAR } from './config';
 import { RATE_CODES, TELLING_CODES, byKey, type AlignedRow, type PairData, type PersonData, type RateCode, type Ruling, type TellingCode, type TellingData } from './model';
@@ -76,7 +76,11 @@ export interface RawS7Data {
   /** Owner marks of kind s4_contradiction_review: alignment id -> answer (align-v1 / v2 runs). */
   reviews: ReadonlyMap<number, string>;
   /** align-v3 composed run: its recorded review items, and the owner's answers keyed by detail pair (detailKey). */
-  v3?: { items: ReadonlyArray<StoredReviewItem>; reviews: ReadonlyMap<string, string> };
+  v3?: {
+    items: ReadonlyArray<StoredReviewItem>; reviews: ReadonlyMap<string, string>;
+    /** align-v4 composed run: repeat detail id -> head detail id (a repeat takes its head's code and ruling), and the supplementary detail ids */
+    repeats?: ReadonlyMap<number, number>; supplementary?: ReadonlySet<number>;
+  };
   /** Experiencer word count per video (S2 spans, PROTOCOL 4.4); absent / null when it could not be measured. */
   experiencerWords: ReadonlyMap<string, number | null>;
   /**
@@ -104,6 +108,9 @@ export interface RowFlow {
   kept: PartCount;
   /** Of the kept rows: left out of the volunteered-only score because a detail came after a specific question or is unclear. */
   notVolunteered: PartCount;
+  /** align-v4 only: of the kept rows, those with a supplementary side (origin UNCLEAR, so outside the volunteered-only scores), and repeats. */
+  supplementary?: PartCount;
+  repeats?: PartCount;
 }
 
 export interface ContradictionFlow {
@@ -192,7 +199,9 @@ export function assemble(raw: RawS7Data): Assembled {
   const v3 = raw.v3;
   const v3ByPair = new Map<string, StoredReviewItem[]>();
   for (const it of v3?.items ?? []) (v3ByPair.get(it.pair_id) ?? v3ByPair.set(it.pair_id, []).get(it.pair_id)!).push(it);
-  const v3Ruling = (a: number | null, b: number | null): Ruling => rulingOf(a === null || b === null ? undefined : v3!.reviews.get(detailKey(a, b)));
+  const repeats = v3?.repeats ?? null;
+  const v3Ruling = (a0: number | null, b0: number | null): Ruling => { const [a, b] = headPair(a0, b0, repeats); return rulingOf(a === null || b === null ? undefined : v3!.reviews.get(detailKey(a, b))); };
+  if (repeats) { rows.supplementary = zero(); rows.repeats = zero(); }
   if (v3) contra.v3 = { items: 0, confirmedRecoded: 0, confirmedUnpaired: 0, confirmedNotApplicable: 0, unreviewedRecoded: 0 };
 
   const dateMsOf = (v: string): number | null => { const s = snap.get(v); return s ? Date.parse(s.upload_date ?? s.created_at_source) : null; };
@@ -218,7 +227,8 @@ export function assemble(raw: RawS7Data): Assembled {
       const items = v3ByPair.get(pl.pair_id) ?? [];
       contra.v3.items += items.length;
       contra.v3.unreviewedRecoded += items.filter((it) => it.result !== 'CONTRADICTORY' && v3Ruling(it.detail_id_a, it.detail_id_b) === 'unreviewed').length;
-      const w = withContradictions(mine, items, (it) => it.result !== 'CONTRADICTORY' && v3Ruling(it.detail_id_a, it.detail_id_b) === 'confirmed');
+      const pick = (it: StoredReviewItem) => it.result !== 'CONTRADICTORY' && v3Ruling(it.detail_id_a, it.detail_id_b) === 'confirmed';
+      const w = repeats ? withContradictionsV4(mine, items, pick, repeats) : withContradictions(mine, items, pick);
       mine = w.rows;
       contra.v3.confirmedRecoded += w.recoded;
       contra.v3.confirmedUnpaired += w.rejoined;
@@ -244,6 +254,12 @@ export function assemble(raw: RawS7Data): Assembled {
       const code = r.change_code as RateCode;
       let ruling: Ruling | null = null;
       const row: AlignedRow = { code, hasA: da !== null, hasB: db !== null, part, originA: da?.origin ?? null, originB: db?.origin ?? null, ruling };
+      if (repeats) {
+        const repeat = r.detail_id_a !== null && repeats.has(r.detail_id_a) ? 'a' : r.detail_id_b !== null && repeats.has(r.detail_id_b) ? 'b' : null;
+        const supp = [r.detail_id_a, r.detail_id_b].some((x) => x !== null && v3!.supplementary!.has(x));
+        row.v4 = { idA: r.detail_id_a, idB: r.detail_id_b, repeat, supplementary: supp };
+        if (part !== 'MIXED') { if (supp) rows.supplementary![part]++; if (repeat) rows.repeats![part]++; }
+      }
       if (part === 'MIXED') { rows.mixedPart++; }
       else { rows.kept[part]++; }
       if (code === 'CONTRADICTORY') {

@@ -1,5 +1,5 @@
 /**
- * A small S2 -> S3 world for the align-v3 tests (the same world as tests/pipeline.test.ts): three people, one narrated reading, a fake
+ * A small S2 -> S3 world for the align-v3 and align-v4 tests (the same world as tests/pipeline.test.ts): three people, one narrated reading, a fake
  * Anthropic client whose answer depends on the request's custom_id. Not a *.test.ts file, so vitest does not collect it.
  */
 import { mkdtempSync, writeFileSync } from 'fs';
@@ -114,7 +114,7 @@ export async function worldUpToS3(v3: Answerer) {
   const client = new FakeAnthropic((id, user) => {
     if (id.includes('_s2_')) return s2Answer(/_([abc]\d)_s2_\d+$/.exec(id)![1]);
     if (id.includes('_s3_')) return s3Answer;
-    const m = /^.+?-(?:map|parts|contra1|propose|code|contra2|code2|contra3)_(.+)_([a-z0-9]+)_(\d+)$/.exec(id);
+    const m = /^.+?-(?:map|parts|contra1|propose|code|contra2|code2|contra3|enrich|lookup|lookupe|contra)_(.+)_([a-z0-9]+)_(\d+)$/.exec(id);
     if (!m) throw new Error(`unexpected custom_id ${id}`);
     return v3(m[2], m[1], Number(m[3]), user);
   });

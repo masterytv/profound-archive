@@ -1,0 +1,275 @@
+/**
+ * S4 align-v4 end to end on the in-memory database (constraint mirror on every insert) with a fake Anthropic client (no network, no real
+ * database): an align-v3 map run for the same-event verdicts, then enrich -> lookup -> code -> contra -> compose, arm E, the recall check
+ * (look-up only, compared on the raw head answers), the failure rules, and the command line's refusals and --dry-run (no API call, no write).
+ */
+import { describe, expect, it } from 'vitest';
+import { S4V4 } from '../lib/config';
+import { fetchRun } from '../lib/engine';
+import { loadStagePrompt } from '../lib/rt-prompts';
+import { main } from '../s4/align-v4';
+import { planCompose, planV3Step, recordCompose, writeCompose, V3NoRequests } from '../s4/v3-stage';
+import type { StepName } from '../s4/v3-logic';
+import { assertBaseV4, composedRunIdV4, planComposeV4, planV4Step, readV4RecallComparison, recordComposeV4, stepRunIdV4, V4NoRequests, v4StepFromRun, writeComposeV4, type V4Step } from '../s4/v4-stage';
+import { loadS7 } from '../s7/load';
+import { assemble } from '../s7/assemble';
+import { alignAnswer, ENV, HAIKU, SHAFILE, worldUpToS3, type Answerer } from './v3-world';
+
+const SE = 'rt-v4se';
+const BASE = 'rt-v4-t';
+const RECALL_SE = 'rt-v4ser';
+const RECALL = 'rt-v4-r';
+const START_BACK = 'So the accident happened on a rainy night';
+const START_NDE = 'The doctors said my heart stopped on the table';
+const Q1 = 'the accident happened on a rainy night in March';
+const Q2 = 'The doctors said my heart stopped on the table';
+const FLOATED = 'Then I floated above my body and saw them working';
+const mapYes = JSON.stringify({
+  same_event: 'yes', event_quote_a: START_NDE, event_quote_b: START_NDE,
+  parts: [{ label: 'the accident', start_quote_a: START_BACK, start_quote_b: START_BACK }, { label: 'heart and tunnel', start_quote_a: START_NDE, start_quote_b: START_NDE }],
+});
+
+const idsOf = (user: string, re: RegExp) => [...user.matchAll(re)].map((m) => m[1]);
+const ans = (id: string, answer: string, quote: string | null, subtype: string | null = null, bLine: string | null = 'b line') => ({ id, answer, subtype, quote, b_line: answer === 'not_said' || answer === 'not_reached' ? null : bLine });
+
+/**
+ * enrich: D3 repeats D2 in every telling; telling c1's answer never parses (enrich_failed). Look-up, by pair index:
+ *   p0  D2 contradicts both ways (final by code; contra keeps it)
+ *   p1  A's D1 finds a passage no detail covers (a supplementary candidate, decided by the code prompt); D2 same / changed (disagree)
+ *   p2  A's D1 not_said, B's not_reached; A's D2 quote is not in the transcript (1 of 2 heads failed: a bad answer, used head by head after
+ *       the retries), B's D2 not_said
+ *   other pairs: D1 same both ways (final), D2 same / changed MORE_SPECIFIC (to the code prompt)
+ * The world's pairs: p0 a1-a2, p1 c1-c2, p2 c2-c3, p3 c1-c3 (c1's enrich fails: passages that land on its details cannot be linked).
+ * arm E: as the primary, except p0's B -> A D2 changed (a disagreement the primary's code run never decided: arm_e_undecided).
+ */
+function v4Answers(armE = false): Answerer {
+  return (pass, key, _attempt, user) => {
+    switch (pass) {
+      case 's4m': return mapYes;
+      case 's4a': return alignAnswer(user, []);
+      case 's4q': return JSON.stringify({ proposals: [] });
+      case 's4n': {
+        if (key.startsWith('c1-')) return 'not json';
+        const now = user.slice(user.indexOf('Details to rewrite now'));
+        return JSON.stringify({ details: idsOf(now, /"id":"(D\d+)"/g).map((id) => ({ id, line: `line of ${id}`, kind: 'fact', corrects: null, same_as: id === 'D3' ? 'D2' : null })) });
+      }
+      case 's4l': case 's4h': {
+        const [p, dir] = [Number(/^p(\d+)-/.exec(key)![1]), key.split('-')[1][0]];
+        const ids = idsOf(user.slice(0, user.indexOf('Telling B, transcript')), /"id":"(D\d+)"/g);
+        return JSON.stringify({ answers: ids.map((id) => {
+          if (id === 'D1') {
+            if (p === 1 && dir === 'a') return ans(id, 'same', FLOATED, null, 'floated above the body');
+            if (p === 2) return dir === 'a' ? ans(id, 'not_said', Q1) : ans(id, 'not_reached', null);
+            return ans(id, 'same', Q1);
+          }
+          if (p === 0) return armE && dir === 'b' ? ans(id, 'changed', Q2, 'LESS_SPECIFIC') : ans(id, 'contradicts', Q2);
+          if (p === 2) return dir === 'a' ? ans(id, 'same', 'words that are nowhere in this transcript at all') : ans(id, 'not_said', Q2);
+          return dir === 'a' ? ans(id, 'same', Q2) : ans(id, 'changed', Q2, 'MORE_SPECIFIC');
+        }) });
+      }
+      case 's4o': {
+        // pairs listed one by one: a supplementary side (its description is the b_line) is CONSISTENT, anything else SIMILAR
+        const listed = [...user.matchAll(/^- (A\d+) and (B\d+)$/gm)].map((m) => [m[1], m[2]]);
+        const desc = (id: string) => (new RegExp(`"id":"${id}","description":"([^"]*)"`).exec(user) ?? [])[1] ?? '';
+        const used = new Set<string>();
+        const pairs: Array<Record<string, unknown>> = [];
+        for (const [a, b] of [...listed].sort((x, y) => Number(desc(y[1]).includes('floated')) - Number(desc(x[1]).includes('floated')))) {
+          if (used.has(a) || used.has(b)) continue;
+          used.add(a); used.add(b);
+          pairs.push(desc(b).includes('floated') ? { a_id: a, b_id: b, change_code: 'CONSISTENT', similar_subtype: null } : { a_id: a, b_id: b, change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC' });
+        }
+        return alignAnswer(user, pairs as never);
+      }
+      case 's4x': return JSON.stringify({ answer: 'keep', similar_subtype: null, reason: 'x' });
+      default: throw new Error(`pass ${pass}`);
+    }
+  };
+}
+
+async function runV3(w: Awaited<ReturnType<typeof worldUpToS3>>, base: string, steps: StepName[], o: { recall?: boolean; upstream?: string; env?: Record<string, string>; sampleSize?: number; compose?: boolean }) {
+  for (const step of steps) {
+    try {
+      const p = await planV3Step(w.ctx, { step, mode: 'pilot', base, upstream: step === 'map' ? o.upstream : undefined, recall: o.recall === true, pilotShaFile: SHAFILE, env: o.env ?? ENV, sampleSize: o.sampleSize });
+      expect(await w.cycle(p.def, p.params)).toBe('completed');
+    } catch (e) { if (!(e instanceof V3NoRequests)) throw e; }
+  }
+  if (o.compose) { const c = await planCompose(w.ctx, { mode: 'pilot', base, recall: false, env: o.env ?? ENV }); await recordCompose(w.ctx, c, { script: 't', gitSha: null }); await writeCompose(w.ctx, c); }
+}
+
+async function runV4(w: Awaited<ReturnType<typeof worldUpToS3>>, base: string, steps: V4Step[], o: { sameEventRun?: string; recall?: boolean; upstream?: string; arm?: 'e'; env?: Record<string, string>; sampleSize?: number }) {
+  const skipped: V4Step[] = [];
+  for (const [i, step] of steps.entries()) {
+    try {
+      const p = await planV4Step(w.ctx, { step, mode: 'pilot', base, sameEventRun: i === 0 ? o.sameEventRun : undefined, upstream: o.upstream, recall: o.recall === true, arm: o.arm, pilotShaFile: SHAFILE, env: o.env ?? ENV, sampleSize: o.sampleSize });
+      expect(await w.cycle(p.def, p.params)).toBe('completed');
+    } catch (e) { if (!(e instanceof V4NoRequests)) throw e; skipped.push(step); }
+  }
+  return skipped;
+}
+
+const RECALL_ENV = { ...ENV, RT_MODEL_RECALL: HAIKU };
+
+async function world() {
+  const w = await worldUpToS3(v4Answers());
+  // the same-event step: a completed align-v3 chain (its map run is what align-v4 reuses), and a v3 recall check of it for the recall map
+  await runV3(w, SE, ['map', 'parts', 'contra1', 'propose', 'code', 'contra2'], { upstream: w.s3RunId, compose: true });
+  return w;
+}
+
+describe('S4 align-v4 chain', () => {
+  it('runs enrich, look-up, code and contra as their own runs on the same-event verdicts of an align-v3 map run, and composes rows the readers take', async () => {
+    const w = await world();
+    expect(await runV4(w, BASE, ['enrich', 'lookup', 'code', 'contra'], { sameEventRun: `${SE}-map` })).toEqual([]);
+    for (const step of ['enrich', 'lookup', 'code', 'contra'] as const) {
+      const run = (await fetchRun(w.f.db, stepRunIdV4(BASE, step)))!;
+      expect(run.status).toBe('completed');
+      expect((run.params as any).prompt.name).toBe(S4V4.steps[step].promptName);
+      expect((run.params as any).model_env).toBe(S4V4.steps[step].modelEnv);
+      expect((run.params as any).v4.chain.same_event_run).toBe(`${SE}-map`);
+      expect(run.effort).toBe('medium');
+      const sent = w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.startsWith(`${stepRunIdV4(BASE, step)}_`));
+      expect(sent.length).toBeGreaterThan(0);
+      expect(sent.filter((q) => q.custom_id.endsWith('_1')).every((q) => q.params.max_tokens === S4V4.steps[step].maxTokens && q.custom_id.length <= 64)).toBe(true);
+    }
+    // blinding: the model never sees the interviewer's words, the order, a date or a part
+    const v4Sent = w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.startsWith(`${BASE}-`));
+    for (const q of v4Sent) {
+      const u = String(q.params.messages[0].content);
+      expect(u).not.toContain('Tell us what happened to you that night please');
+      expect(u).not.toMatch(/NDE|BACKSTORY|earlier|later|2020-/);
+    }
+    // enrich: one request per telling (keys per telling), with the reference list and the chunk
+    const enrich = v4Sent.filter((q) => q.custom_id.startsWith(`${BASE}-enrich_`) && q.custom_id.endsWith('_1'));
+    const tellingsSent = new Set(enrich.map((q) => /_(.+)-e0_/.exec(q.custom_id)![1]));
+    expect(enrich.length).toBe(tellingsSent.size);
+    expect(String(enrich[0].params.messages[0].content)).toMatch(/Reference list, every detail of this telling \(JSON\):\n\[\n {2}\{"id":"D1","description":"a rainy night in March"\}/);
+    // look-up: the facts carry the ENRICH line and the S3 quote with context; B's whole experiencer-only text follows
+    const look = v4Sent.find((q) => q.custom_id.startsWith(`${BASE}-lookup_p1-a0_`))!;
+    expect(String(look.params.messages[0].content)).toMatch(/\{"id":"D1","line":"line of D1","before":".*","quote":"the accident happened on a rainy night in March","after":/);
+    expect(String(look.params.messages[0].content)).toContain(`Telling B, transcript:\n\n`);
+    // repeats are not looked up: D3 repeats D2
+    expect(String(look.params.messages[0].content)).not.toContain('"id":"D3"');
+
+    const c = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, write: true });
+    expect(c.runId).toBe(`${BASE}-c1`);
+    expect(await recordComposeV4(w.ctx, c, { script: 't', gitSha: null })).toBe('inserted');
+    expect(await recordComposeV4(w.ctx, c, { script: 't', gitSha: null })).toBe('same');
+    // the supplementary detail is written once: composing the same runs again writes nothing and gives the same fingerprint
+    const again = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, write: true });
+    expect(again.fingerprint).toBe(c.fingerprint);
+    expect(again.supp).toMatchObject({ written: 0, present: c.supp.total });
+    const r = await writeComposeV4(w.ctx, c);
+    expect(r.status).toBe('completed');
+    expect(r.notes.join('\n')).toMatch(/ALIGN-V4 FLOW/);
+    expect(r.notes.join('\n')).toMatch(/enrich failed after retries: json_parse_error 1 -> 3 details invalid 'enrich_failed'/);
+
+    const rows = w.f.tables.rt_alignments.filter((x) => x.run_id === c.runId);
+    const pairs = c.chain.plan.pairs;
+    const byPair = (i: number) => rows.filter((x) => x.pair_id === pairs[i].pair_id && x.story_part === 'v4');
+    const hash = (name: string, v: string) => loadStagePrompt(name, v).sha256;
+    // p0: D2 contradicts both ways -> CONTRADICTORY by code, kept by contra, its repeat D3 takes the same code with the same partner
+    const p0 = byPair(0).filter((x) => x.valid);
+    const contra = p0.filter((x) => x.change_code === 'CONTRADICTORY');
+    expect(contra).toHaveLength(3);                          // head pair + the two repeats (one per side)
+    expect(contra.filter((x) => String(x.error ?? '').startsWith('repeat_of:'))).toHaveLength(2);
+    expect(contra.find((x) => x.error === null)!.prompt_hash).toBe(hash('lookup', 'v1'));
+    expect(p0.filter((x) => x.change_code === 'CONSISTENT')).toHaveLength(1);
+    // review: every CONTRADICTORY with contra's answer, keyed by detail pair; repeats are not separate review items
+    const review = (c.params as any).v4.review as Array<Record<string, unknown>>;
+    expect(review.filter((x) => x.pair_id === pairs[0].pair_id)).toEqual([expect.objectContaining({ source: 'lookup', contra: 'keep', result: 'CONTRADICTORY', story_part: 'v4' })]);
+    // p1: the supplementary passage was paired by the code prompt: a new rt_details row of the look-up run (origin UNCLEAR, verified)
+    const supp = w.f.tables.rt_details.filter((x) => x.run_id === stepRunIdV4(BASE, 'lookup'));
+    expect(supp.length).toBe(c.supp.total);
+    expect(supp.length).toBeGreaterThan(0);
+    expect(supp.every((x) => x.origin === 'UNCLEAR' && x.quote_verified === true && x.valid === true && x.detail_text === 'floated above the body' && x.prompt_hash === hash('lookup', 'v1'))).toBe(true);
+    const p1 = byPair(1);
+    const suppRow = p1.find((x) => supp.some((s) => s.id === x.detail_id_a || s.id === x.detail_id_b))!;
+    expect(suppRow).toMatchObject({ change_code: 'CONSISTENT', covered: true, valid: true, prompt_hash: hash('align', 'v3') });
+    expect(p1.filter((x) => x.valid)).toEqual([suppRow]);
+    // c2's other heads found passages on c1's details, whose enrich failed: they cannot be linked (invalid, counted, flagged)
+    expect(p1.filter((x) => x.error === 'lookup_passage_on_unusable_detail')).toHaveLength(2);
+    // p2 (c2 earlier): A's D1 not_said -> OMITTED; B's D1 not_reached -> NOT_COVERED (covered false); A's D2 quote not placed -> invalid
+    // lookup_quote_unverified (never not_said), and its repeat carries the same tag; B's D2 not_said -> NEW, its repeat NEW 'repeat_of:'
+    const ids = (v: string) => w.f.tables.rt_details.filter((x) => x.video_id === v && x.run_id === w.s3RunId && x.row_kind === 'detail' && x.valid).map((x) => x.id as number).sort((x, y) => x - y);
+    const [c2, c3] = [ids('c2'), ids('c3')];
+    const p2 = byPair(2).map((x) => [x.detail_id_a, x.detail_id_b, x.change_code, x.covered, x.error]);
+    expect(p2).toEqual(expect.arrayContaining([
+      [c2[0], null, 'OMITTED', true, null], [null, c3[0], 'NOT_COVERED', false, null],
+      [c2[1], null, null, null, 'lookup_quote_unverified'], [c2[2], null, null, null, 'lookup_quote_unverified'],
+      [null, c3[1], 'NEW', true, null], [null, c3[2], 'NEW', true, `repeat_of:${c3[1]}`],
+    ]));
+    expect(p2).toHaveLength(6);
+    // c1's enrich failed: its details are invalid enrich_failed rows wherever c1 is a side
+    const c1Pairs = pairs.map((p, i) => [p, i] as const).filter(([p]) => p.a === 'c1' || p.b === 'c1');
+    for (const [, i] of c1Pairs) expect(byPair(i).filter((x) => x.error === 'enrich_failed')).toHaveLength(3);
+    // every row: one per detail, attempt 1, story_part v4; flags recorded by pair id
+    expect(rows.every((x) => x.attempt === 1)).toBe(true);
+    const flags = (c.params as any).v4.flags;
+    expect(flags.enrich_failed.length).toBe(c1Pairs.length);
+    expect(flags.lookup_failed).toContain(pairs[2].pair_id);
+    expect((c.params as any).v4.repeats.length).toBeGreaterThan(0);
+
+    // S7 reads the composed run; distinct details per code (repeats cannot double-count)
+    const { raw } = await loadS7(w.f.db, c.runId);
+    expect(raw.details.some((d) => supp.some((s) => s.id === d.id))).toBe(true);
+    const a = assemble(raw);
+    expect(a.rows.total.NDE + a.rows.total.BACKSTORY + a.rows.total.neither).toBeGreaterThan(0);
+
+    // arm E: the look-up at effort high, composed with the primary's code and contra answers for identical requests only
+    w.client.answer = ((orig) => (id: string, user: string) => (id.includes('-lookupe_') ? (() => { const m = /^.+?-lookupe_(.+)_([a-z0-9]+)_(\d+)$/.exec(id)!; return v4Answers(true)(m[2], m[1], Number(m[3]), user); })() : orig(id, user)))(w.client.answer);
+    expect(await runV4(w, BASE, ['lookup'], { arm: 'e' })).toEqual([]);
+    const lookupe = (await fetchRun(w.f.db, stepRunIdV4(BASE, 'lookup', 'e')))!;
+    expect(lookupe.effort).toBe('high');
+    expect((lookupe.params as any).v4.arm).toBe('e');
+    expect(w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.startsWith(`${BASE}-lookupe_`)).every((q) => JSON.stringify(q.params).includes('"high"'))).toBe(true);
+    const e = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, arm: 'e', write: true });
+    expect(e.runId).toBe(`${BASE}-e1`);
+    await recordComposeV4(w.ctx, e, { script: 't', gitSha: null });
+    await writeComposeV4(w.ctx, e);
+    const eRows = w.f.tables.rt_alignments.filter((x) => x.run_id === e.runId);
+    expect(eRows.filter((x) => x.pair_id === pairs[0].pair_id && x.error === 'arm_e_undecided').length).toBe(4);   // both D2 heads + their repeats
+    expect(eRows.filter((x) => x.pair_id === pairs[3].pair_id).map((x) => [x.detail_id_a, x.detail_id_b, x.change_code])).toEqual(rows.filter((x) => x.pair_id === pairs[3].pair_id).map((x) => [x.detail_id_a, x.detail_id_b, x.change_code]));
+
+    // the recall check: look-up only on the primary's enrich answers, its own same-event run, compared on the raw head answers
+    await runV3(w, RECALL_SE, ['map'], { recall: true, upstream: `${SE}-c1`, env: RECALL_ENV, sampleSize: 2 });
+    expect(await runV4(w, RECALL, ['lookup'], { recall: true, sameEventRun: `${RECALL_SE}-map`, upstream: c.runId, env: RECALL_ENV, sampleSize: 2 })).toEqual([]);
+    const rl = (await fetchRun(w.f.db, stepRunIdV4(RECALL, 'lookup')))!;
+    expect(rl.model).toBe(HAIKU);
+    expect((rl.params as any).model_env).toBe('RT_MODEL_RECALL');
+    expect(w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.startsWith(`${RECALL}-lookup_`) && q.custom_id.endsWith('_1')).every((q) => q.params.max_tokens === S4V4.recallLookupMaxTokens)).toBe(true);
+    // no enrich request of its own
+    expect(w.client.created.flatMap((b) => b.requests).some((q) => q.custom_id.startsWith(`${RECALL}-enrich`))).toBe(false);
+    const cmp = await readV4RecallComparison(w.ctx, RECALL);
+    expect(cmp.comparison.heads).toBeGreaterThan(0);
+    expect(cmp.comparison.agree).toBe(cmp.comparison.heads);          // the same answerer: every raw head answer agrees
+    expect(cmp.lines[0]).toMatch(/^RECALL \(look-up, raw head answers\)/);
+    // rebuilt from its run, a step gives the recorded requests
+    await expect(v4StepFromRun(w.ctx, (await fetchRun(w.f.db, stepRunIdV4(BASE, 'code')))!)).resolves.toBeTruthy();
+  }, 120_000);
+
+  it('run ids and bases', () => {
+    expect(() => assertBaseV4('x'.repeat(25))).toThrow(/longer than 24/);
+    expect(stepRunIdV4('x'.repeat(24), 'lookup', 'e')).toHaveLength(32);
+    expect(composedRunIdV4('b', undefined)).toBe('b-c1');
+    expect(composedRunIdV4('b', undefined, 'e')).toBe('b-e1');
+    expect(() => composedRunIdV4('b', 'c1', 'e')).toThrow(/e1, e2/);
+    expect(() => stepRunIdV4('b', 'code', 'e')).toThrow(/look-up only/);
+  });
+
+  it('the command line refuses wrong combinations, and --dry-run makes no API call and writes nothing', async () => {
+    const w = await world();
+    const run = (argv: string) => main(argv.split(' '), { db: w.f.db, env: ENV, log: () => undefined, makeClient: () => { throw new Error('no client in a dry run'); } });
+    await expect(run('--pilot --step code --run-id x --arm e --estimate')).rejects.toThrow(/--arm e goes with/);
+    await expect(run('--pilot --step enrich --run-id x --effort low --estimate')).rejects.toThrow(/--effort takes high/);
+    await expect(run('--pilot --step code --run-id x --recall-check --estimate')).rejects.toThrow(/recall check runs lookup only/);
+    await expect(run('--pilot --step compose --run-id x --estimate --budget-usd 1')).rejects.toThrow(/code only/);
+    await expect(run(`--pilot --step enrich --run-id ${BASE} --upstream-run y --estimate`)).rejects.toThrow(/--upstream-run goes with --recall-check only/);
+    const before = { runs: w.f.tables.rt_runs.length, raw: w.f.tables.rt_raw_responses.length, batches: w.client.created.length, count: w.client.countCalls };
+    const logs: string[] = [];
+    await main(`--pilot --step enrich --run-id ${BASE} --same-event-run ${SE}-map --estimate --dry-run --budget-usd 2`.split(' '), { db: w.f.db, env: ENV, log: (l) => logs.push(l), makeClient: () => { throw new Error('no client in a dry run'); } });
+    expect(logs.join('\n')).toMatch(/DRY RUN: nothing was written/);
+    expect({ runs: w.f.tables.rt_runs.length, raw: w.f.tables.rt_raw_responses.length, batches: w.client.created.length, count: w.client.countCalls }).toEqual(before);
+    // later steps need the chain's first run
+    await expect(run(`--pilot --step lookup --run-id ${BASE} --estimate --dry-run --budget-usd 2`)).rejects.toThrow(/no enrich run/);
+  }, 60_000);
+});
