@@ -11,13 +11,13 @@ import { loadStagePrompt, validateSchema, type JsonSchema } from '../lib/rt-prom
 import {
   applyContra, applyMap, applyParts, applyPropose, applyCode, buildSide, buildUnits, checkAlignV3, codeUserMessage, composeRows, contraRequests, DETAIL_UNACCOUNTED, newChainPair, parseAlignV3, parseContra, parseMap, parsePropose,
   partsRequests, proposeRequests, reviewItemsStored, type MapPart, type Outcome, type Prov, type V3PairData, type V3Side,
-  codeRequests, contextAt, flagsOf, labelLeaks, MAP_LABEL_LEAK, MAP_START_UNVERIFIED, type StoredReviewItem,
+  codeRequests, contextAt, flagsOf, labelLeaks, MAP_LABEL_LEAK, MAP_START_UNVERIFIED, type StoredReviewItem, placeStart, mapRulesOf, COVERAGE_UNKNOWN,
 } from '../s4/v3-logic';
 import { withContradictions, assertComposedIfV3, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
 import { buildView } from '../s6/text-view';
 import { checkRow } from './rt-checks';
 
-const map = loadStagePrompt('map', 'v1'), align = loadStagePrompt('align', 'v3'), match = loadStagePrompt('match', 'v1'), contra = loadStagePrompt('contra', 'v1');
+const map = loadStagePrompt('map', 'v2'), map1 = loadStagePrompt('map', 'v1'), align = loadStagePrompt('align', 'v3'), match = loadStagePrompt('match', 'v1'), contra = loadStagePrompt('contra', 'v1');
 const tok = (i: number) => `w${i}`;
 /** A telling of `n` distinct words; details are given as [first word, id]; quotes are 5 words long. */
 function side(label: 'A' | 'B', n: number, details: Array<[number, number]>, video = label === 'A' ? 'va' : 'vb'): V3Side {
@@ -73,6 +73,15 @@ describe('align-v3 prompts and schemas', () => {
       expect(p.template.replace(/\("first telling".*?are not allowed\)/, '')).not.toMatch(/earlier telling|later telling|first telling|second telling/i);
     }
     expect(map.template).toMatch(/never names or hints at the order, the date or the age of a telling/);
+  });
+  it('map-v2 adds the quoting rules to map-v1 (kept unchanged for its run), and new chains use map-v2', () => {
+    expect(S4V3.steps.map.promptVersion).toBe('v2');
+    expect(map.schema).toEqual(map1.schema);
+    for (const rule of ['including filler words such as "uh", "um", "like", "so" and "you know"', 'Never begin a quote with a word that is not there', 'never fewer than 5, never more than 15', "start_quote_a from telling A, start_quote_b from telling B"]) {
+      expect(map.template).toContain(rule);
+      expect(map1.template).not.toContain(rule);
+    }
+    expect(map1.sha256).not.toBe(map.sha256);
   });
   it('max_tokens per step are the §13 values, and no align-v3 code file names a model id', () => {
     // first-attempt values (review of 2026-12-09); a retry after a truncation doubles them (the engine's raisedMaxTokens)
@@ -300,23 +309,23 @@ describe('review fixes of 2026-12-09', () => {
     const A = side('A', 200, [[10, 1], [20, 2], [30, 3], [150, 4]]), B = side('B', 200, [[10, 11], [20, 12], [30, 13]]);
     return newChainPair(pairData(A, B, swapped));
   };
-  it('S1: a start quote that does not verify makes the map answer bad; the last answer after the retries is used with that part not covered', () => {
+  it('S1 (map-v1 rules, kept for map-v1 runs): a start quote that does not verify makes the map answer bad; the last answer after the retries is used with that part not covered', () => {
     const doc = JSON.stringify({ same_event: 'yes', event_quote_a: q(0), event_quote_b: q(0), parts: [
       { label: 'one', start_quote_a: q(0), start_quote_b: q(0) }, { label: 'two', start_quote_a: q(120), start_quote_b: 'not in this telling at all' }] });
     const cp = mk();
-    expect(parseMap(doc, map.schema, cp.data.A, cp.data.B)).toMatchObject({ kind: 'bad', error: MAP_START_UNVERIFIED });
-    expect(parseMap(doc, map.schema, cp.data.A, cp.data.B, { acceptUnverifiedStarts: true })).toMatchObject({ kind: 'ok', startsUnverified: { a: 0, b: 1 } });
+    expect(parseMap(doc, map1.schema, cp.data.A, cp.data.B, { rules: 'v1' })).toMatchObject({ kind: 'bad', error: MAP_START_UNVERIFIED });
+    expect(parseMap(doc, map1.schema, cp.data.A, cp.data.B, { acceptUnverifiedStarts: true, rules: 'v1' })).toMatchObject({ kind: 'ok', startsUnverified: { a: 0, b: 1 } });
     // the engine's "not retried" marker carries the last answer's text and its cause
-    applyMap(cp, { ok: false, error: 'retry_allowance_exhausted', cause: MAP_START_UNVERIFIED, text: doc, prov: prov(1, 'map') }, map.schema);
+    applyMap(cp, { ok: false, error: 'retry_allowance_exhausted', cause: MAP_START_UNVERIFIED, text: doc, prov: prov(1, 'map') }, map1.schema, 'v1');
     expect(cp.verdict).toBe('yes');
     expect(cp.startUnverified).toBe(true);
     expect(cp.units.find((u) => u.label === 'two')).toMatchObject({ coversA: true, coversB: false });
     applyParts(cp, new Map([['p0-u0', ok(ans([], [], ['A1', 'A2', 'A3', 'B1', 'B2', 'B3']), 2)]]), align.schema);
     expect(composeRows(cp).find((r) => r.detail_id_a === 4)).toMatchObject({ change_code: 'NOT_COVERED', covered: false, story_part: 'two' });
-    expect(flagsOf([cp])).toEqual({ step3_failed: [], start_unverified: ['P0001:va:vb'], context_unlocated: [] });
+    expect(flagsOf([cp])).toEqual({ step3_failed: [], start_unverified: ['P0001:va:vb'], start_tolerant: [], context_unlocated: [] });
     // any other failure of the map step excludes the pair
     const cp2 = mk();
-    applyMap(cp2, { ok: false, error: 'retry_allowance_exhausted', cause: 'map_no_parts', text: doc, prov: prov(1) }, map.schema);
+    applyMap(cp2, { ok: false, error: 'retry_allowance_exhausted', cause: 'map_no_parts', text: doc, prov: prov(1) }, map1.schema, 'v1');
     expect(cp2.verdict).toBe('failed');
   });
   it('nit: a part label naming a year or the order of the tellings makes the map answer bad', () => {
@@ -445,3 +454,114 @@ describe('align-v3 for the readers (s4/v3-review.ts)', () => {
 });
 
 void ({} as JsonSchema);
+
+describe('map-v2 (build note 25): tolerant start quotes, unknown coverage, the 20% gate', () => {
+  /** A telling from free text, one experiencer span over all of it; details as [quote, id]. */
+  const told = (label: 'A' | 'B', text: string, details: Array<[string, number]> = []): V3Side => {
+    const nt = prepareTranscript(text);
+    return buildSide(label, label === 'A' ? 'va' : 'vb', nt, [{ start: 0, endExcl: nt.normalized.length }], text, details.map(([quote, id]) => ({ id, part: 'NDE', text: `detail ${id}`, quote })));
+  };
+  const fill = (tag: string, n: number) => Array.from({ length: n }, (_, i) => `${tag}${i}`).join(' ');
+  const textA = [
+    fill('a', 20), 'i was uh sad very sad for a few days after the crash happened', fill('b', 20),
+    'well for me the lights went out all at once that night in the ward', fill('c', 20),
+    'the next thing i knew i was above my body looking down at the bed', fill('d', 20),
+    'we walked to the river and sat down by the big old willow tree', fill('e', 20),
+  ].join(' ');
+  const textB = [fill('p', 20), 'my grandmother stood at the gate and waved for me to come over', fill('q', 20), 'the car hit the tree and then everything went very quiet around me', fill('r', 20)].join(' ');
+  const A = told('A', textA), B = told('B', textB);
+  const at = (side: V3Side, phrase: string) => side.nt.normalized.indexOf(phrase);
+
+  it('places by exact match first, then by the tolerant rule for a dropped filler, a changed first word and one swapped word', () => {
+    expect(placeStart('we walked to the river and sat down', A, B)).toEqual({ at: at(A, 'we walked to the river'), how: 'exact' });
+    // filler left out ("uh")
+    expect(placeStart('i was sad very sad for a few days after the crash', A, B)).toEqual({ at: at(A, 'i was uh sad'), how: 'tolerant' });
+    // the first word changed ("and" for "well")
+    expect(placeStart('and for me the lights went out all at once that night', A, B)).toMatchObject({ how: 'tolerant' });
+    expect(placeStart('and for me the lights went out all at once that night', A, B).at).toBeGreaterThanOrEqual(at(A, 'well for me'));
+    expect(placeStart('and for me the lights went out all at once that night', A, B).at).toBeLessThanOrEqual(at(A, 'for me the lights'));
+    // one word swapped ("know" for "knew")
+    expect(placeStart('the next thing i know i was above my body looking down', A, B)).toEqual({ at: at(A, 'the next thing i knew'), how: 'tolerant' });
+  });
+  it('leaves unplaced a rewrite, a quote under 8 words, a quote from the other telling and a quote with two equally close places', () => {
+    // three words changed in ten
+    expect(placeStart('the following moment i floated far above my own body looking', A, B)).toMatchObject({ at: null, how: 'unknown' });
+    // 7 words, one changed: too short for the tolerant rule
+    expect(placeStart('the next thing i know i was', A, B)).toMatchObject({ at: null, how: 'unknown' });
+    // exact in the other telling: never placed in this one, even when it is one word away here
+    const Ax = told('A', `${fill('a', 20)} the car hit the tree and then everything went so quiet around me ${fill('b', 20)}`);
+    expect(placeStart('the car hit the tree and then everything went very quiet around me', Ax, B)).toMatchObject({ at: null, how: 'unknown' });
+    // two places one word away each: not one place
+    const Ad = told('A', `${fill('a', 20)} we drove down to the lake every summer with the kids ${fill('b', 20)} we drove down to the lake every winter with the kids ${fill('c', 20)}`);
+    expect(placeStart('we drove down to the lake every spring with the kids', Ad, B)).toMatchObject({ at: null, how: 'unknown' });
+    // filler words do not count toward the 5 words left after dropping them
+    expect(placeStart('so uh like um just then now the crash', A, B)).toMatchObject({ at: null, how: 'unknown' });
+  });
+  it('an answer is bad only when more than 20% of the starts it gives stay unplaced; the last answer after the retries is used', () => {
+    const doc = (bad: number) => JSON.stringify({ same_event: 'yes', event_quote_a: 'we walked to the river and sat down', event_quote_b: 'my grandmother stood at the gate', parts: [
+      { label: 'sad days', start_quote_a: 'i was uh sad very sad for a few', start_quote_b: null },
+      { label: 'lights out', start_quote_a: bad >= 1 ? 'nothing like this was ever said by anyone here' : 'well for me the lights went out', start_quote_b: 'my grandmother stood at the gate and waved' },
+      { label: 'above the body', start_quote_a: bad >= 2 ? 'nor was this sentence ever said in the telling' : 'the next thing i knew i was above', start_quote_b: null },
+      { label: 'the crash', start_quote_a: 'we walked to the river and sat down', start_quote_b: 'the car hit the tree and then everything' },
+    ] });
+    // 1 of 6 starts (17%): fine; 2 of 6 (33%): bad, unless it is the last answer after the retries
+    expect(parseMap(doc(1), map.schema, A, B)).toMatchObject({ kind: 'ok', startsUnverified: { a: 1, b: 0 }, startsGiven: { a: 4, b: 2 } });
+    expect(parseMap(doc(2), map.schema, A, B)).toMatchObject({ kind: 'bad', error: MAP_START_UNVERIFIED });
+    expect(parseMap(doc(2), map.schema, A, B, { acceptUnverifiedStarts: true })).toMatchObject({ kind: 'ok', startsUnverified: { a: 2, b: 0 } });
+    // map-v1 rules on the same answer: one unverified start is enough to make it bad
+    expect(parseMap(doc(1), map1.schema, A, B, { rules: 'v1' })).toMatchObject({ kind: 'bad', error: MAP_START_UNVERIFIED });
+    // and a start that only the tolerant rule places is unverified under map-v1
+    const tol = JSON.stringify({ same_event: 'yes', event_quote_a: 'we walked to the river and sat down', event_quote_b: 'my grandmother stood at the gate', parts: [
+      { label: 'x', start_quote_a: 'the next thing i know i was above my body looking down', start_quote_b: 'my grandmother stood at the gate and waved' },
+      { label: 'y', start_quote_a: 'we walked to the river and sat down', start_quote_b: null }] });
+    expect(parseMap(tol, map.schema, A, B)).toMatchObject({ kind: 'ok', startsTolerant: { a: 1, b: 0 }, startsUnverified: { a: 0, b: 0 } });
+    expect(parseMap(tol, map1.schema, A, B, { rules: 'v1' })).toMatchObject({ kind: 'bad', error: MAP_START_UNVERIFIED });
+    expect(mapRulesOf('v1')).toBe('v1');
+    expect(mapRulesOf('v2')).toBe('v2');
+  });
+  it('a start not placed is UNKNOWN: its details fall in the part before, the other telling\'s unpaired details there are invalid coverage_unknown rows', () => {
+    const A2 = told('A', textA, [['i was uh sad very sad', 1], ['the lights went out all at once', 2], ['i was above my body looking down', 3], ['sat down by the big old willow', 4]]);
+    const B2 = told('B', textB, [['stood at the gate and waved', 11], ['everything went very quiet around me', 12]]);
+    const cp = newChainPair(pairData(A2, B2));
+    const doc = JSON.stringify({ same_event: 'yes', event_quote_a: 'we walked to the river and sat down', event_quote_b: 'my grandmother stood at the gate', parts: [
+      { label: 'sad days', start_quote_a: 'i was uh sad very sad for a few', start_quote_b: null },
+      { label: 'lights out', start_quote_a: 'well for me the lights went out', start_quote_b: 'my grandmother stood at the gate and waved' },
+      { label: 'above the body', start_quote_a: 'nothing like this was ever said by anyone here', start_quote_b: null },
+      { label: 'the crash', start_quote_a: 'we walked to the river and sat down', start_quote_b: 'the car hit the tree and then everything' },
+    ] });
+    applyMap(cp, ok(doc, 1, 'map'), map.schema, 'v2');
+    expect(cp.verdict).toBe('yes');
+    expect(cp.startUnverified).toBe(true);
+    const unitOf = (id: number) => cp.units.find((u) => [...u.a, ...u.b].some((d) => d.id === id))!.label;
+    // A3 ("above my body") has no part of its own in A: it falls in the part before
+    expect(unitOf(3)).toBe('lights out');
+    expect(cp.units.find((u) => u.label === 'lights out')).toMatchObject({ unknownA: false, unknownB: false, coversA: true, coversB: true });
+    expect(flagsOf([cp])).toMatchObject({ start_unverified: ['P0001:va:vb'], start_tolerant: [] });
+    // B's unpaired details: "lights out" is covered by A (OMITTED / NEW as usual); nothing in B lands in "above the body", so make one that does
+    const doc2 = JSON.stringify({ same_event: 'yes', event_quote_a: 'we walked to the river and sat down', event_quote_b: 'my grandmother stood at the gate', parts: [
+      { label: 'gate', start_quote_a: 'nothing like this was ever said by anyone here', start_quote_b: 'my grandmother stood at the gate and waved' },
+      { label: 'the crash', start_quote_a: 'we walked to the river and sat down', start_quote_b: 'the car hit the tree and then everything' },
+    ] });
+    const cp2 = newChainPair(pairData(A2, B2));
+    applyMap(cp2, { ok: false, error: 'retry_allowance_exhausted', cause: MAP_START_UNVERIFIED, text: doc2, prov: prov(1, 'map') }, map.schema, 'v2');
+    expect(cp2.verdict).toBe('yes');
+    // A's first part with a start given is unknown: it begins at the telling's start, so A1 to A3 land in it, not in the crash
+    expect(cp2.units.find((u) => u.label === 'gate')).toMatchObject({ unknownA: true, coversA: false, coversB: true });
+    expect(cp2.units.find((u) => u.label === 'gate')!.a.map((d) => d.id)).toEqual([1, 2, 3]);
+    const units = cp2.units.filter((u) => u.a.length > 0 && u.b.length > 0);
+    applyParts(cp2, new Map(units.map((u) => [`p0-u${u.u}`, ok(JSON.stringify({ pairs: [], others: [], unmatched: [...u.a, ...u.b].map((d) => d.label) }), 2)])), align.schema);
+    const rows = composeRows(cp2);
+    // B1 (gate) unpaired, A's coverage of "gate" unknown: invalid coverage_unknown, never NOT_COVERED or a change code
+    const b1 = rows.find((r) => r.detail_id_b === 11)!;
+    expect(b1).toMatchObject({ valid: false, error: COVERAGE_UNKNOWN, change_code: null, covered: null, story_part: 'gate' });
+    // A's unpaired details in "gate": B covers it, so they are coded as usual (valid, covered)
+    expect(rows.filter((r) => [1, 2, 3].includes(Number(r.detail_id_a))).every((r) => r.valid && r.covered === true)).toBe(true);
+    // every composed row, coverage_unknown included, passes the migration's CHECK constraints
+    const tables = { rt_prompts: [{ sha256: 'h' }], rt_snapshot: [{ run_id: 's', video_id: 'va' }, { run_id: 's', video_id: 'vb' }], rt_details: [1, 2, 3, 4].map((id) => ({ id, video_id: 'va' })).concat([11, 12].map((id) => ({ id, video_id: 'vb' }))) };
+    for (const r of rows) {
+      const { prov: p, ...rest } = r;
+      const row = { ...rest, run_id: 'x', snapshot_run_id: 's', check_role: 'primary', pair_id: 'P0001:va:vb', person_code: 'P0001', pair_kind: 'consecutive', video_id_a: 'va', video_id_b: 'vb', attempt: 1, model: p.model, prompt_hash: 'h' };
+      expect(checkRow('rt_alignments', row, tables)).toBeNull();
+    }
+  });
+});

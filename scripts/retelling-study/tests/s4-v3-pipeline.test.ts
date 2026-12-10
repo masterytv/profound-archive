@@ -35,7 +35,7 @@ const mapDoc = (startNdeB: string) => JSON.stringify({
   ],
 });
 const mapYes = mapDoc(START_NDE);
-/** the start of telling B's second part is not in its transcript: a bad answer, used after the retries with that part not covered by B */
+/** the start of telling B's second part is not in its transcript (1 of 4 starts: over 20%): a bad answer, used after the retries with B's start of that part unknown */
 const mapStartUnverified = mapDoc('a start quote that is not in the transcript');
 const mapUnverified = JSON.stringify({ same_event: 'yes', event_quote_a: 'words the experiencer never said at all', event_quote_b: START_NDE, parts: [] });
 const pair = (a: string, b: string, code: string, sub: string | null = null) => ({ a_id: a, b_id: b, change_code: code, similar_subtype: sub });
@@ -127,7 +127,7 @@ describe('S4 align-v3 chain', () => {
       expect(v.every((x) => x.covered === true && typeof x.story_part === 'string' && !String(x.story_part).startsWith('v3:'))).toBe(true);
       // each row records the step that decided it
       expect(v.find((x) => x.change_code === 'CONSISTENT')!.prompt_hash).toBe(hash('align', 'v3'));
-      expect(v.find((x) => x.change_code === 'OMITTED')!.prompt_hash).toBe(hash('map', 'v1'));
+      expect(v.find((x) => x.change_code === 'OMITTED')!.prompt_hash).toBe(hash('map', 'v2'));
       expect(raw.get(v.find((x) => x.change_code === 'CONSISTENT')!.raw_response_id)).toBe(stepRunId(BASE, 'parts'));
     }
     const sim = v1.find((x) => x.change_code === 'SIMILAR')!;
@@ -141,13 +141,13 @@ describe('S4 align-v3 chain', () => {
     const composedRun = (await fetchRun(w.f.db, COMPOSED))!;
     const review = await readV3Review(w.ctx, composedRun, { recheck: true });
     expect(review.map((x) => `${x.source}:${x.contra}:${x.result}`).sort()).toEqual(['code:not_same:UNPAIRED', 'code:similar:SIMILAR', 'parts:not_same:UNPAIRED', 'parts:not_same:UNPAIRED']);
-    expect((composedRun.params as any).v3).toMatchObject({ step: 'compose', compose_version: 'c1', flags: { step3_failed: [], start_unverified: [], context_unlocated: [] } });
+    expect((composedRun.params as any).v3).toMatchObject({ step: 'compose', compose_version: 'c1', flags: { step3_failed: [], start_unverified: [], start_tolerant: [], context_unlocated: [] } });
     // a flow line for every failure case
     const notes = r.notes.join('\n');
     expect(notes).toMatch(/SAME-EVENT FLOW: 4 pairs: same event yes 3/);
     expect(notes).toMatch(/unverified after 3 billed attempts: 1/);            // the map run's attempts, not the composed row's attempt 1
     expect(notes).toMatch(/map: 6 story parts, 6 units/);
-    expect(notes).toMatch(/start quotes that did not verify in the last answer after retries: 0 in 0 pairs/);
+    expect(notes).toMatch(/not placed 0 in 0 pairs/);
     expect(notes).toMatch(/parts: 6 requests; failed after retries: json_parse_error 1 -> 4 details stored as invalid 'detail_not_aligned'/);
     expect(notes).toMatch(/parts: last answers that left details out of pairs, others and unmatched: 0/);
     expect(notes).toMatch(/propose: 4 requests; failed after retries: none; proposals kept 2, same pair from both sides 2; dropped: rejected_by_contra 2/);
@@ -155,7 +155,7 @@ describe('S4 align-v3 chain', () => {
     expect(notes).toMatch(/contra-1 .* not_same\.NDE 2/);
     expect(notes).toMatch(/contra-2 .* not_same\.NDE 1, similar\.NDE 1/);
     expect(notes).toMatch(/CONTRADICTORY for the owner's review \(§8b\): 4 \(step 2 2, step 3 2\); step 4 said keep 0, similar 1, consistent 0, not the same detail 3, failed 0; composed as CONTRADICTORY 0, SIMILAR 1, CONSISTENT 0, unpaired 3/);
-    expect(notes).toMatch(/flagged pairs .*: step 3 failed 0, start quotes unverified 0, contexts not located 0/);
+    expect(notes).toMatch(/flagged pairs .*: step 3 failed 0, start quotes not placed 0, start quotes placed by the tolerant rule 0, contexts not located 0/);
     // the composed run is code only; the old S4 entry point refuses align-v3 runs
     expect(composedRun.actual_cost_usd).toBe(0);
     await expect(s4FromRun(w.ctx, composedRun)).rejects.toThrow(/align-v3 run: use s4\/align-v3\.ts/);
@@ -219,7 +219,7 @@ describe('S4 align-v3 chain', () => {
     expect(a.contradictions).toMatchObject({ aiReported: 2, confirmed: 2 });
   }, 60_000);
 
-  it('a truncated answer is asked again at double max_tokens within the allowance; beyond it the pair is flagged; an unverified start counts as not covered', async () => {
+  it('a truncated answer is asked again at double max_tokens within the allowance; beyond it the pair is flagged; a start not placed makes coverage unknown, never NOT_COVERED', async () => {
     const trunc: Answerer = (pass, key, attempt, user) => {
       if (pass === 's4m') return key === 'p3' ? mapStartUnverified : mapYes;
       if (pass === 's4k') return (attempt === 1 ? TRUNCATED : '') + answers(pass, key, attempt, user);
@@ -239,13 +239,18 @@ describe('S4 align-v3 chain', () => {
     expect(flags.step3_failed).toHaveLength(2);
     expect(r.notes.join('\n')).toMatch(/code: 3 requests; failed after retries: retry_allowance_exhausted 2/);
     expect(r.notes.join('\n')).toMatch(/pairs flagged because step 3 failed \(they keep their step-2 rows\): 2/);
-    // p3's map answer had an unverified start in telling B (3 attempts, then used): B does not cover that part
+    // p3's map answer had a start in telling B that could not be placed (3 attempts, then used): B's coverage of that part is unknown, so
+    // the other telling's unpaired details there are invalid 'coverage_unknown' rows, never NOT_COVERED (map-v2, build note 25)
     const p3 = c.chain.plan.pairs[3].pair_id;
     expect(flags.start_unverified).toEqual([p3]);
-    const rows3 = w.f.tables.rt_alignments.filter((x) => x.run_id === c.runId && x.pair_id === p3 && x.valid === true);
-    expect(rows3.filter((x) => x.change_code === 'NOT_COVERED').length).toBeGreaterThan(0);
-    expect(rows3.every((x) => (x.change_code === 'NOT_COVERED') === (x.covered === false))).toBe(true);
-    expect(r.notes.join('\n')).toMatch(/start quotes that did not verify in the last answer after retries: 1 in 1 pairs/);
+    const all3 = w.f.tables.rt_alignments.filter((x) => x.run_id === c.runId && x.pair_id === p3);
+    expect(all3.filter((x) => x.valid === true && x.change_code === 'NOT_COVERED')).toHaveLength(0);
+    const unknown = all3.filter((x) => x.error === 'coverage_unknown');
+    expect(unknown.length).toBeGreaterThan(0);
+    expect(unknown.every((x) => x.valid === false && x.change_code === null && x.covered === null && x.story_part === 'heart and tunnel')).toBe(true);
+    expect(r.notes.join('\n')).toMatch(/not placed 1 in 1 pairs/);
+    expect(r.notes.join('\n')).toMatch(/last answers used after the retries with starts not placed: 1/);
+    expect(r.notes.join('\n')).toMatch(/invalid:coverage_unknown/);
   }, 60_000);
 
   it('refuses out-of-order steps, foreign chains, long bases and a later step with --upstream-run', async () => {
