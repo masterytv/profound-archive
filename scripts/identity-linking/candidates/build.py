@@ -199,6 +199,7 @@ def main():
     S_hidden = sims(hidden)
     nb_named = neighbours(S_named)
     nb_hidden = neighbours(S_hidden)
+    S_embed, nb_embed = load_embedding(ids, neighbours)
     with gzip.open(os.path.join(OUT, 'neighbours.json.gz'), 'wt', encoding='utf-8') as f:
         json.dump({'ids': ids, 'named': nb_named, 'hidden': nb_hidden}, f)
 
@@ -206,6 +207,10 @@ def main():
     for i, lst in enumerate(nb_named):
         for r, j in enumerate(lst):
             pairs.add(ids[i], ids[j], 'tfidf', rank=r + 1, sim=round(float(S_named[i, j]), 4))
+    if nb_embed is not None:
+        for i, lst in enumerate(nb_embed):
+            for r, j in enumerate(lst):
+                pairs.add(ids[i], ids[j], 'embed_summary', rank=r + 1, sim=round(float(S_embed[i, j]), 4))
 
     def nearest_pair(vs_a, vs_b, S=S_named):
         best = None
@@ -285,7 +290,8 @@ def main():
         firsts = {N.parse_name(x)['first'] for x in stated if len(N.parse_name(x)['tokens']) == 1}
         return {f_ for f_ in firsts if len(f_) >= 2}
 
-    def ranked_compatible(v, include_own=False):
+    def ranked_compatible(v, include_own=False, S=None):
+        S = S_hidden if S is None else S
         hits = {}
         for f_ in stated_firsts(v):
             for g, kind in compatible_firsts(f_):
@@ -296,8 +302,8 @@ def main():
         for q, kind in hits.items():
             others = [u for u in tellings[q] if u != v]
             if others:
-                u = max(others, key=lambda x: (S_hidden[idx[v], idx[x]], x))
-                scored.append((float(S_hidden[idx[v], idx[u]]), q, u, kind))
+                u = max(others, key=lambda x: (S[idx[v], idx[x]], x))
+                scored.append((float(S[idx[v], idx[u]]), q, u, kind))
         scored.sort(key=lambda t: (-t[0], t[1]))
         return scored
 
@@ -331,6 +337,7 @@ def main():
     # one-word profile name: the link and the name agree, but this is weaker than a full name);
     # where does that person rank among all compatible persons (names hidden)?
     fa = collections.Counter()
+    fe = collections.Counter()
     for v in ids:
         p = person[v]
         if p.startswith(('none:', 'anon:')) or len(tellings[p]) < 2 or not stated_firsts(v):
@@ -342,9 +349,17 @@ def main():
         ranks = [r for r, t in enumerate(ranked_compatible(v, include_own=True)) if t[1] == p]
         for m in (1, 3, 5, 10):
             fa[f'found_top{m}'] += int(bool(ranks) and ranks[0] < m)
+        if S_embed is not None:
+            ranks_e = [r for r, t in enumerate(ranked_compatible(v, include_own=True, S=S_embed)) if t[1] == p]
+            for m in (1, 3, 5, 10):
+                fe[f'found_top{m}'] += int(bool(ranks_e) and ranks_e[0] < m)
     report['names']['first_name_anchor_rank'] = {
         'anchors': fa['anchors'],
         **{f'top{m}': wilson(fa[f'found_top{m}'], fa['anchors']) for m in (1, 3, 5, 10)}}
+    if S_embed is not None:
+        report['names']['first_name_anchor_rank_embed'] = {
+            'anchors': fa['anchors'],
+            **{f'top{m}': wilson(fe[f'found_top{m}'], fa['anchors']) for m in (1, 3, 5, 10)}}
 
     # ---------------- 3. metadata ----------------
     title_tok = {v: set(t for t in plain_tokens(meta[v]['title']) if len(t) >= 4 and t not in TITLE_STOP) for v in ids}
@@ -436,6 +451,13 @@ def main():
     # ---------------- 5. re-uploads ----------------
     if '--no-reuploads' in sys.argv:
         report['reuploads'] = 'skipped (--no-reuploads; debugging run only)'
+    elif '--reuse-reuploads' in sys.argv:
+        # the re-upload step reads only transcripts and is deterministic: reuse its last full result
+        with open(os.path.join(OUT, 'report.json')) as f:
+            report['reuploads'] = json.load(f)['reuploads']
+        with open(os.path.join(OUT, 'reuploads.json')) as f:
+            for r in json.load(f):
+                pairs.add(r['a'], r['b'], 'reupload', coverage=r['coverage'], longest_run=r['longest_run'])
     else:
         report['reuploads'] = reuploads(ids, person, meta, pairs)
 
@@ -443,6 +465,14 @@ def main():
     report['recall_known_positives'] = {'tfidf_with_names': recall(nb_named, ids, person, meta, status),
                                         'tfidf_names_hidden': recall(nb_hidden, ids, person, meta, status)}
     report['anchor_test'] = anchor_test(nb_hidden, ids, person, meta, status, intro, pnames, desc_hits, tellings)
+    if nb_embed is not None:
+        both = (nb_hidden, nb_embed)
+        report['recall_known_positives']['embed_names_hidden'] = recall(nb_embed, ids, person, meta, status)
+        report['recall_known_positives']['union_tfidf_embed_names_hidden'] = recall(both, ids, person, meta, status)
+        report['anchor_test_embed'] = anchor_test(nb_embed, ids, person, meta, status, intro, pnames, desc_hits,
+                                                  tellings)
+        report['anchor_test_union'] = anchor_test(both, ids, person, meta, status, intro, pnames, desc_hits,
+                                                  tellings)
 
     # ---------------- union, Haiku-load preview ----------------
     src_count = collections.Counter(s for r in pairs.rows.values() for s in r['sources'])
@@ -452,6 +482,9 @@ def main():
                        'within_person_pairs': len(pairs.rows) - len(cross),
                        'by_source_count': dict(collections.Counter(len(r['sources']) for r in pairs.rows.values()))}
     report['haiku_load_preview'] = haiku_preview(pairs, nb_hidden, ids, person, status, meta)
+    if nb_embed is not None:
+        report['haiku_load_preview_embed'] = haiku_preview(pairs, nb_embed, ids, person, status, meta)
+        report['haiku_load_preview_union'] = haiku_preview(pairs, (nb_hidden, nb_embed), ids, person, status, meta)
     report['blocking'] = ('not run at G3: the person facts it needs (stated gender, birth year, self-stated full '
                           'names, each with a verified quote) come from the fingerprint pass (G4/G5). No such '
                           'fields exist in the database today.')
@@ -638,14 +671,44 @@ def reuploads(ids, person, meta, pairs):
             'largest_group': max(groups.values(), default=0)}
 
 
+def _lists(nb):
+    """A neighbour list set, or a tuple of several (their union at each k)."""
+    return nb if isinstance(nb, tuple) else (nb,)
+
+
 def _attached(nb, ids, person):
-    """Undirected neighbour graph: rank[i][j] = the best rank at which i lists j or j lists i."""
+    """Undirected neighbour graph: rank[i][j] = the best rank at which i lists j or j lists i (over every list
+    set when given several, so k means 'within the top k of any of them')."""
     rank = [dict() for _ in range(len(ids))]
-    for i, lst in enumerate(nb):
-        for r, j in enumerate(lst):
-            rank[i][j] = min(rank[i].get(j, 99), r + 1)
-            rank[j][i] = min(rank[j].get(i, 99), r + 1)
+    for lists in _lists(nb):
+        for i, lst in enumerate(lists):
+            for r, j in enumerate(lst):
+                rank[i][j] = min(rank[i].get(j, 99), r + 1)
+                rank[j][i] = min(rank[j].get(i, 99), r + 1)
     return rank
+
+
+def load_embedding(ids, neighbours):
+    """The paid summary embedding (embed.py), if it exists: cosine similarities and neighbour lists, else None.
+    Tellings without a summary get similarity -1 to everything."""
+    path = os.path.join(OUT, 'embed', 'summaries_hidden.npy')
+    if not os.path.exists(path):
+        return None, None
+    with open(os.path.join(OUT, 'embed', 'ids.json')) as f:
+        eids = json.load(f)
+    V = np.load(path).astype(np.float32)
+    V /= np.linalg.norm(V, axis=1, keepdims=True)
+    full = np.zeros((len(ids), V.shape[1]), dtype=np.float32)
+    pos = {v: i for i, v in enumerate(ids)}
+    present = np.zeros(len(ids), dtype=bool)
+    for r, v in enumerate(eids):
+        full[pos[v]] = V[r]
+        present[pos[v]] = True
+    S = full @ full.T
+    S[~present, :] = -1.0
+    S[:, ~present] = -1.0
+    np.fill_diagonal(S, -1.0)
+    return S, neighbours(S)
 
 
 def recall(nb, ids, person, meta, status):
@@ -778,7 +841,7 @@ def haiku_preview(pairs, nb_hidden, ids, person, status, meta):
     for k in K_LIST:
         s = set()
         for i in uncertain:
-            for j in nb_hidden[i][:k]:
+            for j in {j for lists in _lists(nb_hidden) for j in lists[i][:k]}:
                 if person[ids[i]] != person[ids[j]]:
                     a, b = sorted((ids[i], ids[j]))
                     s.add((a, b))
