@@ -1,4 +1,4 @@
-# Identity and story linking: plan (draft 3, 2026-12-10: your decisions recorded)
+# Identity and story linking: plan (draft 4, 2026-12-10: audit-gate decisions recorded)
 
 Status: **plan only. Nothing built, nothing written to the database, nothing spent.**
 Aggregate figures only; no names, no transcripts, no person-level rows in this repo.
@@ -79,12 +79,20 @@ not linked 616.
 
 - **Telling** = (video, speaker): one person telling an NDE in one video. A video can hold 0, 1 or
   several tellings (a panel, a couple, a host retelling someone else's story).
-- **Telling label**: `own` (the experiencer tells their own NDE), `retelling` (someone else tells it:
-  host, relative, narrator reading a written account), `unsure`. Only `own` tellings count as
-  witnesses; a retelling is still attached to the story it tells, so it can appear on that person's page.
+- **Telling label** (decided 2026-12-10 after the audit):
+  - `own`: the experiencer tells their own NDE;
+  - `reading`: someone reads the experiencer's own first-person written account aloud. **It counts as
+    that experiencer's testimony**, and every count is reported with and without readings;
+  - `retelling`: someone else tells it in their own words (host, relative, friend). It never counts as a
+    witness by itself;
+  - `mention`: the NDE is mentioned but not told. The video stays on the person's page, but it is not
+    a telling of a story and does not count;
+  - `unsure`.
+  A retelling or a mention is still attached to the story it concerns, so it can appear on that person's
+  page.
 - **Person** = one human being. **Story** = one NDE of one person. A person can have several stories.
-- **Witness count** = number of distinct persons with at least one `own` telling of at least one
-  story, in a frozen link version, reported with its uncertainty (§8).
+- **Witness count** = number of distinct persons with at least one `own` or `reading` telling of at
+  least one story (also reported with `own` only), in a frozen link version, reported with its uncertainty (§8).
 - **Link version** = a frozen, numbered set of (telling → story → person) assignments plus the rules
   and run ids that produced it. Version 0 is today's `bt_effective_person_map`, imported by code.
 
@@ -102,7 +110,7 @@ decision can be reversed by appending. Transcript text is never stored; quotes (
 | `il_runs` | run (paid or code-only) | id, step, status, model, effort, params, estimate, estimated_cost_usd, budget_usd, actual_cost_usd, batch_ids, git_sha. Bookkeeping columns updatable only |
 | `il_prompts` | prompt version | sha256, name, version, template, output_schema |
 | `il_raw_responses` | API response | run_id, custom_id, attempt, batch_id, model, model_version, result_type, response, input_tokens, output_tokens, `request_sha256` (no request body: it would copy the transcript) |
-| `il_readings` | experiencer found in one video by the fingerprint pass | run_id, video_id, speaker_idx, label (own / retelling / reading / unsure), is_main, n_experiencers_in_video, stated_name, name_source (self / host / title / description / none), fingerprint jsonb (§5.1), transcript_sha256, raw_response_id, valid, error |
+| `il_readings` | experiencer found in one video by the fingerprint pass | run_id, video_id, speaker_idx, label (own / reading / retelling / mention / unsure), is_main, n_experiencers_in_video, stated_name, name_source (self / host / title / description / none), fingerprint jsonb (§5.1), transcript_sha256, raw_response_id, valid, error |
 | `il_quotes` | quote in a reading or a comparison | owner table + id, field, quote, verified, match (exact / tolerant / failed), word_edits, norm_offset. Checked **one at a time** (§5.4) |
 | `il_candidates` | candidate pair of readings | reading_a < reading_b, sources text[] (name, nickname, metadata, merge_candidate, tfidf, embed_card, embed_summary, reupload, same_profile), features jsonb (similarities, ranks, fact conflicts), run_id |
 | `il_judgments` | model answer on a pair | candidate_id, run_id, person_verdict, story_verdict, matched jsonb, conflicts jsonb, name_relation, code_verdict (after the code rule, §6), raw_response_id, valid, error |
@@ -350,7 +358,7 @@ given, so the reading stays independent of the links being checked.
 **Output:**
 
 - `experiencers[]`: everyone in the video who tells an NDE (their own or someone else's). For each:
-  - `label` (own / retelling / reading / unsure), `is_main`;
+  - `label` (own / reading / retelling / mention / unsure, as defined in §1), `is_main`;
   - `stated_name` with source (self-introduction / host / title / description / none) and a quote
     when spoken;
   - `start_quote`, where their account begins.
@@ -480,8 +488,9 @@ The answer either confirms the cluster or proposes a split. Disagreement goes to
 
 ## 6. Cluster rule (goal 5: matching is a cluster problem)
 
-**Nodes** are readings: one per experiencer per video, whatever their label. A retelling node can
-attach to the story it retells. It never counts as a witness and never joins a person by itself.
+**Nodes** are readings: one per experiencer per video, whatever their label. An `own` or `reading` node
+carries the experiencer's own words and can join a person. A `retelling` or `mention` node can attach to
+the story it concerns; it never counts as a witness and never joins a person by itself.
 
 **Groups.** Version 0 enters as *groups*, not as edges: each version-0 person is one group. A group is
 a starting point, not a verdict (§3: every old link is re-checked).
@@ -492,8 +501,8 @@ a starting point, not a verdict (§3: every old link is re-checked).
 
 **Negative edges (cannot link):**
 - "different person";
-- two **distinct `own` tellers in the same video** (a host's retelling in that video is not blocked from
-  the guest's story);
+- two **distinct experiencers in the same video**, each `own` or `reading` (two written accounts read in
+  one video are two people; a host's retelling in that video is not blocked from the guest's story);
 - a **person-invariant** conflict with verified quotes on both sides: stated gender, derived birth year
   more than 10 years apart, two different self-stated full names with no sign of a name change.
   Age and year at the NDE never make a person-level cannot-link; they only block "same story" (§4).
@@ -579,8 +588,12 @@ For a frozen version:
   limit (§6, step 6), on a local marking page built like the study's s6 pages, with quotes and time
   codes. *Estimate:* 150 to 400 items. The pilot gives a firmer figure.
 - **Blind audit of the decisions:** seeded samples, marked by the same blind-marker arrangement as §3
-  (your choice there carries over), with your 20% spot-check.
-- **Pass bars, to agree now, before the pilot.** One bar for every identity error: **at most 2%, with
+  (your choice there carries over), with your 20% spot-check. Q2 is split in two (decided 2026-12-10):
+  "Does the linked person tell their own NDE here?" (a "no" is a wrong link) and "Is the linked person
+  the main experiencer?" (reported, not an error in a compilation or panel).
+- **You review more than first estimated:** the interim audit found readings, panels, compilations
+  and mentions in about 1 in 5 linked videos, so the label check and your review list will be larger.
+- **Pass bars (agreed 2026-12-10).** One bar for every identity error: **at most 2%, with
   a Wilson upper bound of at most 6%.**
 
 | Check | Sample | Pass if |
@@ -588,7 +601,7 @@ For a frozen version:
 | False join (automatic "same person" that is not) | 150 | at most 3 errors (2.0%; Wilson upper 5.7%) |
 | Carried-forward old links (no pair to compare, name-checked only) | 60 | 0 errors (Wilson upper 6.0%) |
 | Story grouping (two NDEs merged or one split) among automatic "same story" | 100 | at most 5 errors (Wilson upper 11.2%) |
-| Telling label (own / retelling / reading) | 100 | at least 91 right (Wilson lower 83.8%) |
+| Telling label (own / reading / retelling / mention) | 100 | at least 91 right (Wilson lower 83.8%) |
 | Speaker found (every experiencer in the video found) | 60 videos, enriched for panels and couples | at least 54 right (Wilson lower 79.9%) |
 | Missed persons | from §4 | estimated and reported, not a gate |
 
@@ -724,7 +737,7 @@ projected total against the $40 and stop.
 | Two experiences of one person | a second NDE is merged into the first story, or split into a new person | one fingerprint per NDE told; `other_ndes_mentioned`; story verdict separate from person verdict; "different story" never splits a person |
 | Same name, different person | exact-name links join strangers (most exact links were in the deleted channel, now out of scope) | stratum B audited (40 of the 84 in scope); a name match is never enough; person-invariant conflicts (gender, birth year more than 10 years apart, different self-stated full names) block a pair; age at the event, year and cause block only "same story" |
 | Different names, same person | nickname across families (the Roberta/Bob example), married name, a misspelling | cross-family nickname rule; name variants are not cannot-links; mutual-neighbour rule for full-named pairs |
-| Retellings | a host or relative telling someone's NDE is counted as a witness | `label` per experiencer; the speaker gate in the pilot; only `own` counts |
+| Retellings | a host or relative telling someone's NDE is counted as a witness | `label` per experiencer; the speaker gate in the pilot; only `own` and `reading` count, and counts are also given with `own` only |
 | Two experiencers in one video | one link covers two people, or both are merged | `experiencers[]` per video; two distinct `own` tellers in one video is a negative edge (a host retelling is not); speaker check with panels oversampled |
 | Tellings the shortlist misses | real links never compared, so the count runs high | several sources (names, metadata, re-uploads, TF-IDF, two embeddings); neighbours de-duplicated per person; the anchor test with names held out, counted in missed persons and by name status, run on free sources before any spend and again after fingerprints; capture-recapture only as a secondary lower bound; missed persons enter the count's interval (§8) |
 | Haiku misquotes (about 3%) | good answers thrown away, or false absences | per-quote check, exact then tolerant (both conditions); attribution must fall in the speaker's span; tolerant use on evidence calibrated in the pilot; a failed quote voids one field only |
@@ -749,6 +762,15 @@ projected total against the $40 and stop.
 6. The Retelling Study branch is not on `staging`: I copy the quote rule, citing its source (§5.4).
 7. Budget: **$40**.
 8. The $0.03 summary embedding before the large spend: yes (§4).
+
+**After the audit gate (interim AI-marker results in `AUDIT-v1-interim.md`):**
+
+9. The stop rule fired (stratum A: 6 wrong links in 60). Go ahead: the pipeline re-checks every old
+   link and labels every telling, which covers what the audit found.
+10. Readings of the experiencer's own written account count as witnesses (§1).
+11. The final audit (§9) splits Q2 into "Does the linked person tell their own NDE here?" and "Is the
+    linked person the main experiencer?", so compilations and panels are not scored as wrong links.
+12. A `mention` label for videos that only mention an NDE (§1).
 
 **Not verified in this session:**
 
