@@ -1,7 +1,7 @@
 # Audit of existing links, v1: interim (AI marker only), 2026-12-10
 
-Status: **interim.** Blind AI marker only (Claude Fable 5.2, high effort, 7 batches, in session). Your
-blind 20% (39 items, seed `il-audit-second-v1`) is not in yet, so there is no agreement figure.
+Status: **interim.** Blind AI marker (Claude Fable 5.2, high effort, 7 batches, in session), plus your
+blind 20% (39 items, seed `il-audit-second-v1`), scored in "Your blind marks" below.
 Aggregates only. Method: `PLAN.md` §3; code: `scripts/identity-linking/audit/`. Cost: $0.
 
 Checks on the marking itself: 193 of 193 items marked, no format problems; every marker read all of
@@ -72,8 +72,46 @@ different person with the same name; the pipeline checks each one by content.
 
 39 of 40 judged the same person, 1 can't tell, 0 wrong (upper bound 8.8%).
 
+## Your blind marks (39 items, marked 2026-12-10)
+
+You marked 38 of 39 items; one video is no longer on YouTube, so it was left unmarked. The 39 items
+were 12 in A, 7 in B, 3 in C, 7 in D and 10 in E. You marked from the shortened cards and the videos
+themselves; the AI marker read the full transcripts. Two typed answers were mapped to allowed values:
+one "yes, with challenges" to `yes`, and one "partial_conflict", whose note says one person had two
+NDEs, to `other_nde_same_person`.
+
+**Agreement on the error flag** (wrong link, or several experiencers on an unnamed card), n = 38:
+
+| Both error | Both fine | AI only | You only | Agreement | Cohen's kappa | Gwet's AC1 | Positive / negative agreement |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 34 | 1 | 1 | 94.7% | 0.64 | 0.94 | 0.67 / 0.97 |
+
+**Agreement by question:** Q1 21 of 28, Q2 21 of 21, Q3 11 of 13, Q5 9 of 10. On the 7 unnamed cards
+you and the AI agreed on whether a name is given for 6; the seventh is a compilation, which you both
+marked as several experiencers (you listed its names, the AI gave none).
+
+What the differences show:
+
+- **Q1 `two_plus` was read two ways.** In 5 of the 7 Q1 differences you chose `two_plus` for one person
+  telling two or more of their own NDEs. The sheet meant two or more people. The other 2 are a narrated
+  reading of two people's accounts (AI `reading`, you `two_plus`) and a two-speaker panel (AI
+  `two_plus`, you `one`). Neither reading changes the
+  error flag for linked videos. The final audit's sheet must split the two.
+- **The one AI-only error** is a narrated reading (W2) that you marked as the linked person's telling.
+  Since readings now count as witnesses, the final audit splits "wrong person" from "reading" (decision 3),
+  and this item is then not a wrong person.
+- **The one you-only error** is a merge (W7). You found that one profile's only telling is a clip of a
+  different person, which the summaries did not show. The AI marked the pair the same person.
+- **Notes found one more wrong link the questions did not ask about:** in a merge you judged correct,
+  one telling under one profile is the host's own NDE, not the guest's. Telling-level checks inside
+  merged profiles belong in the pipeline's cluster check, not only the merge question.
+
+E (merges) on your 10: 1 wrong (W7). With the AI's 0 of 40, the evidence for merges is no longer zero
+errors; the final audit should re-check merged profiles telling by telling.
+
 ## Limits
 
-- One AI marker, no agreement figure yet.
+- One AI marker; your 20% gives the agreement figures above, with kappa unstable at 3 errors in 38.
+- You and the AI saw different material (videos versus full transcripts).
 - The marker could see an unnamed card was unnamed (stated in §3).
 - Q2 ("is the main experiencer the linked person?") reads badly for compilations and panels.
