@@ -1,0 +1,564 @@
+# Identity and story linking: plan (draft 1, 2026-12-10)
+
+Status: **plan only. Nothing built, nothing written to the database, nothing spent.**
+Aggregate figures only; no names, no transcripts, no person-level rows in this repo.
+
+Goal: a versioned, append-only layer that links every **telling** (one experiencer speaking in one
+video) to the right **person** and the right **story** (one NDE), so that we get an exact witness
+count with its uncertainty, and data to attach first-name-only and unnamed tellings to each
+experiencer's page.
+
+Sources read for this plan: `CLAUDE.md`, `FABLE5_IMPROVEMENT_PROMPTS.md`, `sources/DRIVE_SOURCES.md`,
+`scripts/book-tally/README.md`, `supabase/migrations/20261118_001_book_tally.sql`, and from the
+unmerged branch `claude/intelligent-gates-9pfm8m` (the Retelling Study is not on `staging` yet):
+`research/retelling-study/PROTOCOL.md` §13, `S4-FIX-DESIGN.md`, `scripts/retelling-study/` (read only).
+Every number below comes from a read-only query or command run on 2026-12-10, unless marked
+*estimate* or *not verified*.
+
+---
+
+## 0. Counts re-checked (2026-12-10) and where they differ from the brief
+
+| Item | Brief | Found | Note |
+|---|---|---|---|
+| `nde_vids` by `isNde` | clear 6,555 / possible 533 / not 2,732 / insufficient 245 / unclassified 1,255 | same | |
+| Clear-NDE transcript characters | ~199M | 199,296,961 | |
+| Clear-NDE tokens | ~57M | **~62.3M** | free `count_tokens` on 60 seeded transcripts (seed `link-calib-v1`): 3.20 characters per token pooled (median 3.24), not 3.5; mean 9,250 tokens per transcript, largest in sample 27,377; longest transcript 319,636 characters (about 100k tokens, at the edge of Haiku's 100k-token price tier) |
+| `analysis_nde_summary` (clear) | 6,553 | 6,553 (mean 974 characters) | |
+| `subtitles_embedding` (clear) | 1,824 | 1,824 | it embeds **only the first 8,000 characters** of a transcript (METHODOLOGY §8.1), which is mostly introductions |
+| `experience_fingerprint` (clear) | 1,820 | 1,813 | it is a **27-number phenomenology score vector**, not a text embedding (METHODOLOGY §8.1). It measures exactly the shared NDE features that cannot tell people apart. **Not usable for identity.** |
+| People | 3,036 (911 unnamed, 242 first-name-only) | **not reproduced** | closest: 3,039 people with at least one clear-NDE video outside the deleted "Life After Life NDE" channel: 988 unnamed (`anon:`), 13 named without profile, 2,038 profiles, of which 216 have a one-word name. Please tell me the definition behind 3,036 / 911 / 242 |
+| People in the current map (all videos) | | 3,559 (6,054 videos) | `bt_effective_person_map`; the book's 3,229 excludes the deleted channel |
+| Clear-NDE tellings by name | | full name 5,016 (4,428 profile, 29 named, 559 not linked); first name only 883 (326 profile, 465 unnamed, 92 not linked); no name 656 (605 unnamed, 2 profile, 49 not linked) | name = `experiencerFullName`, titles stripped |
+| Clear-NDE videos with **no link at all** | | **700** | the link map's NDE set is `nde_analysis.experience_type = 'nde'`, not `isNde`. Of the 700: 639 typed obe 187, sde 179, ste 143, adc 77, other 39, analysis_failed 13, meditation 1; 61 typed nde but not linked (most were ingested after the job-1 run) |
+| `not_nde` videos that **are** linked | | 198 | typed `nde` by `nde_analysis` but `not_nde` by `isNde`. The two NDE flags disagree on 837 videos |
+| `possible_nde` linked | | 0 of 533 | |
+| Link sources (clear NDE) | profile auto-accept / exact / core / unnamed | profile 4,293 videos (2,038 people); exact name 461 (374 people; **377 of the 461 are from the deleted channel**); baseline 1,101 (1,070 unnamed, 29 named, 2 profile); **core: 0 links**; self-stated names: 8 links pending, none accepted | |
+| `bt_merge_candidates` | 224 open + 45 near-identical | **318 open** (no decision); 155 merged (154 by Haiku and Sonnet, 1 by hand); 1 kept separate | open ones by latest verdicts: both unsure 239; Haiku unsure and Sonnet same 45; Haiku same and Sonnet unsure 33; Haiku unsure and Sonnet different 1. The 45 may be your "near-identical" group (not verified) |
+| Existing codes | f0, n9, n1 | f0 (cause): 6,054 videos coded, 5,344 addressed; n1 (who they met): 5,578 coded, 5,110 addressed; n9 (age): 5,578 coded, 2,452 addressed | `bt_coded_answers` (v1) and `bt_coded_answers_v2` |
+| Within-person load | | 753 people have 2 or more clear-NDE tellings (3,239 tellings, max 38 for one person, 66 people with 10 or more); 11,202 within-person pairs | |
+| Retelling Study pilot | 98 tellings, 33 people | S2: of the tellings that reached S3, 0 had the target not confident (2 of 114 were excluded at S2 for it); composed align-v3 run `rt-s4v3-pilot-1210-c1`: same event yes 75, **no 11**, evidence unverified 2, of 88 pairs | the 11 are audit leads |
+| Retelling Study spend so far | | $12.87 actual over all `rt_runs` | separate budget, untouched here |
+| Study frozen snapshot | 618 people, 1,784 tellings | S0 `rt-s0-20261207`: 5,523 videos, 3,229 people; S1 cohort 618 / 1,784 (from `S4-FIX-DESIGN.md` §5, not re-queried) | |
+
+**Scope decisions I need from you** (my recommendation first):
+
+1. **Which NDE flag.** Recommend: link every `isNde = clear_nde` video (6,555, as the brief says),
+   carry `nde_analysis.experience_type` on each telling, and report the witness count both for
+   clear-NDE videos and for the subset typed `nde`. The 198 `not_nde` videos already linked keep their
+   version-0 link but get no new work.
+2. **`possible_nde` (533).** Recommend: **out of version 1.** It adds about 8% to the fingerprint cost
+   (about $1.2 expected), none of it is linked today, and the label itself is uncertain. It can be added
+   as version 1.1 once version 1 passes its audit, reading only possible-NDE videos whose shortlist hits a
+   version-1 person.
+3. **The deleted channel "Life After Life NDE"** (531 clear-NDE videos; 377 of the 461 exact-name
+   links). Recommend: link it (the transcripts exist, and dropping it would hide errors in the exact-name
+   stratum), flag it, and report every count with and without it, as the book does.
+
+---
+
+## 1. Units and definitions
+
+- **Telling** = (video, speaker): one person telling an NDE in one video. A video can hold 0, 1 or
+  several tellings (a panel, a couple, a host retelling someone else's story).
+- **Telling label**: `own` (the experiencer tells their own NDE), `retelling` (someone else tells it:
+  host, relative, narrator reading a written account), `unsure`. Only `own` tellings count as
+  witnesses; a retelling is still attached to the story it tells, so it can appear on that person's page.
+- **Person** = one human being. **Story** = one NDE of one person. A person can have several stories.
+- **Witness count** = number of distinct persons with at least one `own` telling of at least one
+  story, in a frozen link version, reported with its uncertainty (§8).
+- **Link version** = a frozen, numbered set of (telling → story → person) assignments plus the rules
+  and run ids that produced it. Version 0 is today's `bt_effective_person_map`, imported by code.
+
+---
+
+## 2. Table design (migration written later; you run it)
+
+Prefix `il_` ("identity links"). Same rules as `bt_*` and `rt_*`: append-only (a trigger blocks
+UPDATE, DELETE, TRUNCATE except `il_runs` bookkeeping columns), RLS on with no policies, service
+role only, no foreign keys to live tables (ids checked in code), latest decision wins so every
+decision can be reversed by appending. Transcript text is never stored; quotes (a sentence or two) are.
+
+| Table | One row per | Key columns |
+|---|---|---|
+| `il_runs` | run (paid or code-only) | id, step, status, model, effort, params, estimate, estimated_cost_usd, budget_usd, actual_cost_usd, batch_ids, git_sha. Bookkeeping columns updatable only |
+| `il_prompts` | prompt version | sha256, name, version, template, output_schema |
+| `il_raw_responses` | API response | run_id, custom_id, attempt, batch_id, model, model_version, result_type, response, input_tokens, output_tokens, `request_sha256` (no request body: it would copy the transcript) |
+| `il_readings` | experiencer found in one video by the fingerprint pass | run_id, video_id, speaker_idx, label (own / retelling / reading / unsure), is_main, n_experiencers_in_video, stated_name, name_source (self / host / title / description / none), fingerprint jsonb (§5.1), transcript_sha256, raw_response_id, valid, error |
+| `il_quotes` | quote in a reading or a comparison | owner table + id, field, quote, verified, match (exact / tolerant / failed), word_edits, norm_offset. Checked **one at a time** (§5.4) |
+| `il_candidates` | candidate pair of readings | reading_a < reading_b, sources text[] (name, nickname, metadata, merge_candidate, tfidf, embed_card, embed_summary, reupload, same_profile), features jsonb (similarities, ranks, fact conflicts), run_id |
+| `il_judgments` | model answer on a pair | candidate_id, run_id, person_verdict, story_verdict, matched jsonb, conflicts jsonb, name_relation, code_verdict (after the code rule, §6), raw_response_id, valid, error |
+| `il_cluster_checks` | model answer on a proposed cluster | run_id, members, verdict, split proposal, raw_response_id |
+| `il_decisions` | decision on a pair or cluster | target, decision (same_person / different / same_story / different_story / unsure / revert), decided_by (auto:rule-v1, human, ai-marker), note |
+| `il_marks` | audit or review mark | marker_id, marker_role, sample_id, target, answers jsonb, blind, shown_ai_answer |
+| `il_link_versions` | version | id, parent_id, status (draft / frozen), rule_version, inputs jsonb (run ids, max decision id), frozen_at. Frozen rows never change |
+| `il_version_persons` | person in a version | version_id, person_id, display_name, name_status (full / first_only / unnamed), source_keys text[] (the `bt` keys it came from), n_own_tellings, n_stories |
+| `il_version_stories` | story in a version | version_id, story_id, person_id, summary, fingerprint jsonb, representative reading |
+| `il_version_tellings` | telling in a version | version_id, video_id, speaker_idx, person_id, story_id, label, evidence jsonb (decision ids, judgment ids) |
+
+Views: `il_latest_decision`, `il_version_counts` (witness count per version, with and without the
+deleted channel, by NDE flag), `il_page_feed` (per person: profile id if any, display name, stories
+with summary and tellings, labels and name status, for experiencer pages; read by nothing in
+production until you say so).
+
+**Stable ids.** A person whose cluster holds exactly one curated profile keeps `profile:<id>`; otherwise
+`il:<n>`. `source_keys` records every earlier key merged into it, so version-to-version diffs and the
+Retelling Study's frozen keys can be followed.
+
+**Reuse.**
+
+| Existing | Used for | How |
+|---|---|---|
+| `bt_effective_person_map`, `bt_person_links`, `bt_link_decisions` | version 0; audit strata; prior links | read only |
+| `bt_merge_candidates`, `bt_merge_judgments` | candidate source; earlier verdicts as features | read only |
+| `bt_name_extractions` | self-stated names | read only |
+| `bt_coded_answers(_v2)` f0, n1, n9 | free blocking features (cause, who met, age) and how common each answer is | read only |
+| `nde_vids` | transcripts (punctuated, then cleaned, then raw, as `book-tally/lib/transcript.ts`), title, channel, description, date, `experiencerFullName`, `analysis_nde_summary` | read only |
+| `nde_analysis` | `experience_type`, `trigger_category` | read only; `experience_fingerprint` **not** used (above) |
+| `experiencer_profiles` | names, curated video lists | read only |
+| `rt_segments`, `rt_details`, `rt_alignments`, `rt_snapshot` | pilot checks: S2 speakers and narrated-reading flags; S4 same-event verdicts on 88 pairs; cohort diff | read only, never written |
+| `scripts/book-tally/lib` | batch, cost, estimate and spend gates, quote normaliser, names, nicknames, transcript tiers, env, write guard | imported |
+| `scripts/retelling-study/lib` | engine with per-run caps and retries; tolerant quote rule (`S4V3.startTolerance`) | **only after that branch is merged into `staging`**; otherwise I port the tolerant rule (one small module) |
+
+Version 0 adds no table rows beyond the import; nothing in `bt_*` changes.
+
+---
+
+## 3. Audit of existing links (goal 1, before any paid step)
+
+**Unit.** A link = (clear-NDE video, the person it is linked to). For a merge, the unit is the merged
+pair of profiles.
+
+**Strata and sample sizes** (seeded draw, lowest sha256 rank of seed + id, seed `il-audit-v1`):
+
+| Stratum | Population (clear NDE) | Sample | Wilson 95% upper bound if 0 / 1 / 2 errors |
+|---|---|---|---|
+| A. Profile video list, auto-accepted | 4,293 | 60 | 6.0% / 8.9% / 11.4% |
+| B. Exact name match | 461 | 50 (25 deleted channel, 25 other, weighted back) | 7.1% / 10.5% / 13.5% |
+| C. Named baseline (full name, no profile) | 29 | 29 (all) | 11.7% / 17.2% / 22.0% |
+| D. Unnamed baseline (`anon:`) | 1,070 | 40 | 8.8% / 12.9% / 16.5% |
+| E. Automatic profile merges (Haiku and Sonnet) | 154 | 40 | 8.8% / 12.9% / 16.5% |
+| **Total** | | **219** | |
+
+Core-name links: none exist, so there is no stratum. The 8 pending self-name links are not accepted and
+not sampled. The 11 same-event "no" pairs from the Retelling Study pilot are marked as well, but as
+**leads**, outside the random sample, and never pooled into its rates.
+
+**What the marker sees (blind).** Title, channel, description, the transcript, the linked person's name,
+and the existing summaries (`analysis_nde_summary`) of up to 3 of that person's other tellings. Not
+shown: the link source, the stratum, any model verdict. For E: both profiles' names and up to 3
+summaries each.
+
+**Questions.**
+
+1. Who tells an NDE as their own in this video? one person / two or more / nobody: someone retells
+   another's NDE / a written account read aloud / not an NDE telling / can't tell.
+2. Is the main experiencer the linked person? yes / no / can't tell, with the evidence used (name said,
+   title, description, story).
+3. Does the story fit the person's other tellings? same NDE / another NDE of the same person (they
+   mention more than one) / conflicts: looks like a different person / can't tell.
+4. (D only) Does anything in the video name this experiencer? name and where; then, free code check:
+   is that name an existing person (a missed link)?
+5. (E only) Are the two profiles the same person? yes / no / can't tell.
+
+**Error types reported (count, rate, Wilson 95%, per stratum and weighted overall).**
+W1 wrong person; W2 a retelling or reading linked as the person's own; W3 two or more experiencers,
+link covers one; W4 story conflicts with the person's other tellings (wrong link or second NDE: kept
+separate); W5 not an NDE telling; W6 same name, different person; W7 wrong merge. For D: M1 missed
+link (names an existing person), M2 several experiencers. "Wrong link" = W1 + W2 + W6 + W7.
+
+**Who marks: your choice before sampling.** My recommendation: a blind AI marker (a fresh Claude
+Fable 5.2 helper at high effort inside a Claude Code session, given only the cards and this
+question sheet, as you accepted for §8a on 2026-12-09), plus **your** blind marks on a seeded 20%
+(44 items, seed `il-audit-second-v1`), with agreement and Cohen's kappa reported. Caveat for every
+report: an AI model judging. It runs inside the session, not through the project's API key, so I do not
+count it against the $30. Please confirm that reading of the budget. The alternative is that you mark
+all 219.
+
+**Pass bars (fixed before sampling).** The audit measures; the bars decide how much the old links are
+trusted in the cluster rule (§6):
+
+- A stratum is **trusted** if its wrong-link rate is at most 2% and its Wilson upper bound is at most
+  9%: A passes with at most 1 error of 60 (upper 8.9%), B and E only with 0 errors (7.1% and 8.8%).
+  C (0 of 29 still gives 11.7%) cannot pass at its size and is **re-verified** whatever the result.
+  D is not a wrong-link test (an unnamed video is trivially "its own person"); it measures missed links
+  (M1) and multi-speaker videos (M2), and unnamed tellings are always candidates.
+- A trusted stratum's link becomes a positive edge in the cluster rule, which fingerprint evidence can
+  still overturn (a different stated name, a conflicting story, a retelling label). A re-verified
+  stratum's link is only a candidate and needs a same-person verdict like any other pair.
+- If A fails, I stop and report before any paid step, because the plan assumes profile lists are mostly
+  right.
+
+---
+
+## 4. Candidates (goal 4: free rules first, then the shortlist)
+
+Comparing every pair is impossible (6,555 tellings give about 21 million pairs). Candidates come from
+these sources, each recorded on the pair (`il_candidates.sources`).
+
+**Free, before any spend:**
+
+1. **Same profile today** (within-person pairs, for story grouping and to check old links). Instead of
+   all 11,202 pairs: each telling is compared with its most similar other telling of the same person,
+   and with each story representative already formed for that person (§6). Expected about 3,200 to 3,800
+   pairs (*estimate*: 3,239 tellings, a few people with more than one story).
+2. **Names, nickname-tolerant.** The `book-tally/lib/names.ts` rules, plus: first-name-only and unnamed
+   tellings whose stated name (title, description, `experiencerFullName`, self-introduction) matches the
+   first name of an existing person; and a **cross-family nickname rule** (two names whose nickname
+   families share a form or a stem: Roberta → Bobbie/Bobbi and Robert → Bob/Bobby share "bob").
+   The checked-in list has Roberta → Bobbie, Bobbi but not Bob, so today the brief's "Roberta" and "Bob"
+   example would never pair; this rule fixes that. A name match only makes a candidate, never a link.
+3. **Metadata.** Same channel and a shared name token or rare title words; the description names an
+   existing person; the same video id inside another video's description; titles that announce a retelling
+   ("the story of", "read by", "narrated") are flagged for the speaker step.
+4. **`bt_merge_candidates`**: the 318 open pairs, with their earlier verdicts as features.
+5. **Re-uploads.** The same recording uploaded twice is the same telling. Free text check over all
+   clear-NDE transcripts: MinHash on 8-word shingles after skipping the first 500 words to find
+   candidate pairs, then the Retelling Study's duplicate rule (runs of 5+ identical words cover at least
+   27% of the shorter transcript **and** one unbroken run of 50+ words). That rule was calibrated only on
+   same-person pairs, so every cross-person re-upload it finds goes to the AI marker before it counts.
+   A re-upload group is read **once** by the fingerprint pass, which also cuts the cost.
+6. **TF-IDF over the existing summaries** (`analysis_nde_summary`, local code, no API). Each telling's 20
+   nearest neighbours. Common NDE words weigh little, so this already leans toward distinctive wording.
+   Used mainly to measure the shortlist (below) before anything is paid for.
+
+**After the fingerprint pass (embeddings: §7):**
+
+7. **Embedding shortlist.** Each telling's 15 nearest neighbours on an embedding of its *identity
+   card* (hard facts, distinctive details and identity clues, with common NDE features left out), and
+   its 15 nearest on an embedding of its self-contained summary. **Embeddings only narrow the field;
+   nothing ever merges on a score.**
+
+**Free blocking before any paid compare.** A pair is not sent if the two tellings conflict on a hard
+fact that both state with a verified quote: age at the NDE more than 10 years apart, NDE year more than
+5 years apart, or different stated gender. The ones blocked are counted, and a seeded 50 of them go
+to the AI marker to check that blocking loses nothing.
+
+**Which pairs go to Haiku** (cross-person; *estimates* until the free counts exist):
+
+- every telling whose identity is uncertain: first name only 883, no name 656, full name but not linked
+  559, so about 2,100 tellings, each against its shortlist after blocking, with k set by the recall
+  curve below; *estimate* 4,000 to 6,000 pairs;
+- full-named people against each other only when a name rule, a metadata rule or a merge candidate
+  fires, or when the pair is a mutual top-3 neighbour above the similarity that 95% of known same-person
+  pairs reach (name changes, married names); *estimate* 500 to 1,000 pairs.
+
+**What the shortlist misses, estimated three ways (reported at the candidate gate):**
+
+1. **Recall on known positives.** People with 2 or more linked tellings give known same-person pairs.
+   For each, the rank of the partner in the other's neighbour list gives recall at k (TF-IDF now, free;
+   embeddings later). Bias: tellings by the same person on the same channel may look more alike than an
+   unnamed upload does, so this flatters recall. It is reported with that caveat, and separately for
+   pairs on different channels.
+2. **Capture-recapture.** Name and metadata rules and the embedding shortlist are roughly independent
+   sources. Among confirmed same-person pairs, N ≈ |A|·|B| / |A∩B| (Lincoln-Petersen, with a
+   Chapman correction and its interval). The pairs missed by both sources are N − |A∪B|.
+   Independence is only approximate and that is stated.
+3. **Anchor test.** Unnamed tellings whose video names the experiencer (title, description,
+   self-introduction): is that named person in the telling's shortlist?
+
+---
+
+## 5. Paid steps and prompt outlines
+
+All Haiku 5.5 work goes through the Batches API, with the model read from env variables
+(`IL_MODEL_FINGERPRINT`, `IL_MODEL_COMPARE`), never written in code. The prompts are versioned files
+in `scripts/identity-linking/prompts/` with JSON-schema outputs, and every raw response is stored.
+Every run starts with `--estimate`, which uses the free `count_tokens` endpoint and prints the
+expected cost, the worst case (every request at max_tokens plus 10% retries) and the proposed cap.
+Then I stop and ask. A run submits only after your yes, with a dollar cap.
+
+### 5.1 Fingerprint pass (`fingerprint-v1`), one request per video, read once
+
+**Input:** the whole transcript, title, channel and description. No existing link or name list is
+given, so the reading stays independent of the links being checked.
+
+**Output:**
+
+- `experiencers[]`: everyone in the video who tells an NDE (their own or someone else's). For each:
+  - `label` (own / retelling / reading / unsure), `is_main`;
+  - `stated_name` with source (self-introduction / host / title / description / none) and a quote
+    when spoken;
+  - `start_quote`, where their account begins.
+- Per experiencer, one `fingerprint` per NDE told (a person who describes two NDEs gets two):
+  - `summary`: 120 to 200 words, third person, **self-contained**: every person, place and object is
+    named or described. "Saw people in the place" fails; "saw deceased relatives, including her
+    grandmother, on the other side" passes.
+  - `facts`: gender (only if stated), age at the NDE, year or decade, country/city/hospital, cause in
+    the f0 categories plus the specific cause, setting, how long they were gone if stated. Each has a
+    quote or `null`. Nothing is guessed.
+  - `met`: who they met, with relation and name if given, in the n1 categories.
+  - `distinctive`: 3 to 8 details unlikely to appear in other NDE accounts, each a self-contained
+    sentence with a quote and a rarity tag (common / uncommon / rare). The prompt lists features that
+    are **common** and never count as distinctive unless their content is specific: light, tunnel,
+    peace, life review, leaving the body, seeing the body, deceased relatives in general, being told to
+    go back, a border. Examples are made up and checked against the pilot sample (as in the study).
+  - `identity_clues`: profession, books, organisations, family members named, earlier media, each with
+    a quote. Used for linking; shown on no page.
+  - `other_ndes_mentioned`: count and a one-line description.
+
+**Settings:** effort chosen at the pilot (below). max_tokens 16,000 on the first attempt; an answer cut
+off there is retried once at 32,000, within the 10% retry allowance.
+
+### 5.2 Compare (`compare-v1`), one request per candidate pair
+
+**Input:** fingerprints A and B (order from a recorded coin), each with detail ids and stated names
+with their sources, plus how common each coded fact is in the corpus, computed by code (for example,
+"met a grandmother: n% of tellings").
+
+**Output:**
+
+- `story_verdict`: same story / different story / unsure;
+- `person_verdict`: same person / different person / unsure;
+- `matched`: pairs of detail ids, A to B, each with a one-line note;
+- `conflicts`: field, A value, B value, hard or soft;
+- `name_relation`: same / variant / different / absent;
+- `reason`: at most 60 words.
+
+The model cites detail ids whose quotes were already verified, so a comparison adds no new quotes.
+
+**Rules in the prompt:**
+
+- weigh distinctive details over common ones: a car-crash NDE where she meets her grandmother is common;
+- a name match alone is never enough;
+- a different name is not proof against: nicknames, married names, a host's mistake;
+- when in doubt, answer unsure.
+
+**Code rule on the answer (lean toward not merging):** "same person" stands only if there are at least
+2 matched details, each with a verified quote on **both** sides and tagged uncommon or rare by at least
+one side, and no hard conflict. Otherwise it becomes unsure. "Same story" also needs "same person".
+
+### 5.3 Evidence check for unsure pairs (`compare-evidence-v1`)
+
+The same question, plus about 150 words of transcript around each cited quote on both sides. Any new
+quote is checked one at a time (§5.4). Only pairs that are still unsure after this go to you.
+
+### 5.4 Quote checking (lesson: about 3% of quotes are slightly misquoted)
+
+- Each quote is checked on its own.
+- First try an exact match after the `book-tally/lib/quote.ts` normalisation.
+- If that fails, use the map-v2 tolerant rule:
+  - drop a fixed list of fillers (uh, um, like, so, then, just, literally, now, you know, i mean);
+  - the quote must be at least 8 words, or 5 after the fillers;
+  - at most max(1, 10% of its words) word edits;
+  - one unique place in the transcript.
+- Each quote is recorded in `il_quotes` with exact / tolerant / failed.
+- A failed quote voids only its own field. The detail stops counting as evidence and is counted, but
+  the rest of the answer stands.
+- An answer is retried only when more than 20% of its quotes fail.
+
+### 5.5 Cluster check (`cluster-check-v1`)
+
+Any proposed cluster that the rule in §6 cannot settle by itself: its members' fingerprints, at most 12
+at a time. The answer either confirms the cluster or proposes a split. Disagreement goes to you.
+
+---
+
+## 6. Cluster rule (goal 5: matching is a cluster problem)
+
+Nodes are readings (tellings). Edges:
+
+- **Positive:** a code-ruled "same person" (§5.2); a confirmed re-upload; a link from a trusted
+  stratum (§3) that no fingerprint evidence contradicts.
+- **Negative (cannot link):**
+  - "different person";
+  - two experiencers in the same video;
+  - a hard fact conflict with verified quotes on both sides;
+  - two different full names, both self-stated with verified quotes, with no evidence of a name change.
+
+**Steps:**
+
+1. Connected components over positive edges give *proposed* persons.
+2. **Conflict check:** a component holding any negative edge between its members is **not** merged and
+   **not** chained. The whole component goes to review with the conflicting edges shown. Nothing is
+   dropped silently: every proposal is recorded with its outcome (merged / review / not merged because
+   of a conflict), and the counts appear in a flow table. (The Retelling Study's S4 step 4 lost 2,600
+   proposals this way.)
+3. **Anti-chaining check:** in a component of 3 or more, every member needs positive edges to at
+   least 2 others, or a cluster check (§5.5) that confirms it. A member that hangs on one edge goes to
+   the cluster check. Where the check disagrees, the component goes to review.
+4. **One telling proposed for two persons:** the pair of persons is compared directly (one extra
+   request). If that says "same person" and there is no conflict, the persons merge; otherwise the
+   telling goes to review as unsure. It is never given to both, and never dropped.
+5. **Size limit:** you review any component that (a) puts together 3 or more persons who were
+   separate in version 0, or (b) joins two curated profiles with different full names, or (c) has more than
+   8 tellings that were not already one person in version 0. Expected about 30 to 80 components
+   (*estimate*, set from the pilot).
+6. **Stories within a person:** the same rule, run only inside one person, on story verdicts.
+   Representatives are the story's most central reading. "Another NDE mentioned" makes a second story
+   possible, but only a "different story" verdict creates one.
+7. A telling that joins nobody stays its own person (as today's unnamed baseline).
+8. Version 1 = version 0 + the accepted decisions. A diff table counts merges, splits, relinks, and
+   tellings relabelled as retellings.
+
+---
+
+## 7. Embedding choice
+
+**Proposed: OpenAI `text-embedding-3-small`** (1,536 dimensions), the model this app already uses for
+search (`src/lib/pipeline/intake.ts`, `src/lib/ai/pricing.ts`: $0.02 per million tokens). The id comes
+from env `IL_EMBED_MODEL` and the key from `OPENAI_API_KEY` (already set). Two embeddings per reading
+(identity card about 400 tokens, summary about 250), so about 4.3M tokens: **about $0.09**, worst case
+$0.20. The neighbour search runs locally (6,555 × 6,555 cosine is small); the vectors are kept in the
+gitignored output folder, with the model id and file hash recorded on the run.
+
+**What it sends to a second provider:** the derived identity cards and summaries of public videos (no
+transcripts). If you would rather keep everything with Anthropic, the fallback is a local open model,
+which this container may not be able to download (not verified). **Anthropic has no embedding model.**
+
+---
+
+## 8. Witness count and its uncertainty (goal 7)
+
+For a frozen version:
+
+- **Point count:** persons with at least one `own` telling.
+- **Bounds from unresolved review items:** the lower bound merges every unsure same-person pair still
+  open; the upper bound merges none.
+- **Error-adjusted interval:** take the audited false-merge rate (each wrong merge hides one witness)
+  and the estimated missed-merge rate from §4's capture-recapture (each missed merge adds one). Bootstrap
+  both over their audit samples to get a 95% interval.
+- **Breakdowns:** by NDE flag; with and without the deleted channel; and named, first-name-only and
+  unnamed persons separately.
+- **Story count:** reported alongside, with the same treatment.
+
+---
+
+## 9. Review and the final audit (goal 6)
+
+- **You review:** pairs still unsure after §5.3, conflict components, and components over the size
+  limit (§6.5), on a local marking page built like the study's s6 pages, with quotes and time codes.
+  *Estimate:* 150 to 400 items. The pilot gives a firmer figure.
+- **Blind audit of the automatic decisions:** a seeded sample, marked by the same blind marker
+  arrangement as §3 (your choice there carries over), with your 20% spot-check.
+- **Pass bars, to agree now, before the pilot:**
+
+| Check | Sample | Pass if |
+|---|---|---|
+| False merge (auto "same person" that is not) | 150 | at most 3 errors (2.0%; Wilson upper 5.7%) |
+| Story grouping (two NDEs merged or one split) among auto "same story" | 100 | at most 5 errors (Wilson upper 11.2%) |
+| Telling label (own / retelling / reading) | 100 | at least 91 right (Wilson lower 83.8%) |
+| Speaker found (every experiencer in the video found) | 60 videos, enriched for panels and couples | at least 54 right (Wilson lower 79.9%) |
+| Missed merges | from §4 | estimated and reported, not a gate |
+
+**Pilot first.** These are measured on the compare pilot (300 pairs, the same bars scaled: 0 or 1
+false merge among at least 50 auto merges). The full compare runs only if the pilot passes. If the
+pilot fails, I stop and report. I don't tune toward the marks.
+
+---
+
+## 10. Steps, counts, cost and time (goal 3)
+
+Prices: Haiku 5.5 batch $0.05 per million input tokens and $0.25 per million output tokens (half
+the standard $0.10 / $0.50). Hidden reasoning is billed as output, and it is the main unknown. In the
+Retelling Study pilot, Haiku at effort medium wrote on average 11,300 to 15,800 output tokens per whole
+telling in S3 (about 0.9 to 1.1 times its input), 21,100 in S2, and 6,800 in the align-v3 map step
+(about 0.4 times its input). So the user brief's $5 to $15 for fingerprints is plausible only if the
+output stays near 0.4 to 0.7 times the input.
+
+| Step | Count | Expected | Worst case (all at max_tokens + 10% retries) | Proposed cap | Time |
+|---|---|---|---|---|---|
+| G1 Audit sample and marking | 219 links | $0 | $0 | – | 1 to 2 days of marking |
+| G2 Migration (you run it), build, tests | – | $0 | $0 | – | build in session |
+| G3 Free candidates: names, metadata, re-uploads, TF-IDF; recall estimate | 6,555 | $0 | $0 | – | hours |
+| G4 Fingerprint **pilot**, two arms (effort low and medium) | 2 × 150 tellings | $0.6 to $1.0 | $2.3 | $2.5 | a few hours |
+| G5 Fingerprint **full** (clear NDE, re-uploads read once) | about 6,400 to 6,555 | **$9 to $20** (output 3k to 10k per telling: $8.9 / $13.8 / $20.3 at 3k / 6k / 10k) | $33 at 16k for all at once, so it runs in **4 tranches** of about 1,640, worst case about $8.3 each | about $8.3 per tranche, stop rule below | 4 batches, hours each |
+| G6 Embeddings | about 13,000 texts, 4.3M tokens | $0.09 | $0.2 | $0.3 | minutes |
+| G7 Compare **pilot** | 300 pairs | $0.2 | $0.8 | $1 | an hour |
+| G8 Compare **full** + evidence check + cluster checks | *estimate* 8,000 to 10,000 pairs + about 500 evidence + about 300 clusters | $5 to $8 | $21 at 8k max_tokens, so it runs in tranches | per tranche | hours |
+| G9 Your review; blind audit | 150 to 400 items; 410 audit items | $0 | $0 | – | days of marking |
+| G10 Link version 1, counts, page data, study diff | – | $0 | $0 | – | hours |
+| **Total** | | **about $15 to $30** (middle about $21) | | **$30 hard** | |
+
+**Spend rule (every gate):** money already spent plus the worst case of every run not yet finished
+must fit within $30. Every gate report shows spent, committed and left.
+
+**Stop rule after the pilot:** if the measured pilot output projects the full fingerprint pass above
+$18 (expected), I stop and offer these levers, cheapest first:
+
+- effort low, if the pilot shows it holds quality;
+- leave out the deleted channel (531 videos, about 8%);
+- smaller shortlists (fewer compares);
+- leave out the obe/sde/ste/adc-typed clear-NDE videos (639);
+- raise the budget.
+
+**Fingerprint pilot sample (150):**
+
+- all 98 Retelling Study pilot tellings (their S2 speaker spans and narrated-reading flags check the
+  speaker step; their S4 same-event verdicts give a first check of the compare prompt);
+- 52 more, seeded: 20 unnamed, 15 first name only, 10 whose title or description suggests two speakers,
+  7 from the deleted channel.
+
+**Pilot gates for the fingerprint:**
+
+- quotes verified (exact or tolerant): at least 95% per quote;
+- the main experiencer agrees with S2's target person on the 98;
+- the narrated readings agree with S2's flags;
+- a blind marker check of 50 fingerprints: self-contained and accurate in at least 45.
+
+---
+
+## 11. Impact on the Retelling Study
+
+- **Nothing changes in `rt_*`.** This project reads `rt_snapshot`, `rt_segments`, `rt_details` and
+  `rt_alignments` only, to check its own pilot.
+- **Cohort.** The study's cohort is frozen from version-0 links (5,523 videos, 3,229 people; S1
+  618 people, 1,784 tellings). When version 1 exists, a free diff report gives, for cohort people only
+  and as aggregates:
+  - tellings that version 1 links to someone else (wrong links);
+  - cohort people merged with each other or with others;
+  - people who gain tellings (unnamed → named), which could change the cap-of-4 selection;
+  - tellings relabelled as retellings or readings;
+  - people with two or more stories (pairs across stories are not the same event).
+- **Snapshot: your decision then, not now.**
+  - Option A (recommended): keep the frozen cohort for the confirmatory analysis and use version 1 only
+    to exclude tellings it shows are wrong links or retellings, logged in a §13 row.
+  - Option B: re-snapshot on version 1. This is a protocol change that redoes S0/S1, and S2 to S4 for
+    changed people, at the study's cost.
+  - I recommend B only if more than 2% of cohort tellings change person.
+- **Budget.** Separate. This project spends nothing from the study's $100, and the study's runs are
+  not reused as paid work here.
+- **Hold.** The study's full run stays on hold until version 1 is frozen. *Estimate:* about 1 to 2 weeks
+  of calendar time, most of it marking and review.
+- **Leads.** The 11 same-event "no" pairs are marked in the audit (§3) as leads. If any is a wrong link,
+  I report it before acting, because it touches the frozen cohort.
+
+---
+
+## 12. Risks and how the plan meets them
+
+| Risk | What could happen | Mitigation |
+|---|---|---|
+| False merge | two people with similar stories become one, and the count drops | embeddings only shortlist; the code rule needs 2 or more matched uncommon details with verified quotes on both sides and no hard conflict; anti-chaining and conflict checks; size limit to review; audit bar ≤ 3 of 150 |
+| Two experiences of one person | a second NDE is merged into the first story, or split into a new person | one fingerprint per NDE told; `other_ndes_mentioned`; story verdict separate from person verdict; "different story" never splits a person |
+| Same name, different person | exact-name links join strangers (377 of 461 exact links are from one deleted channel) | stratum B audited with 25 on that channel; name match is never enough; hard-fact conflicts are cannot-links |
+| Different names, same person | nickname across families (the Roberta/Bob example), married name, a misspelling | cross-family nickname rule; name variants are not cannot-links; mutual-neighbour rule for full-named pairs |
+| Retellings | a host or relative telling someone's NDE is counted as a witness | `label` per experiencer; the speaker gate in the pilot; only `own` counts |
+| Two experiencers in one video | one link covers two people, or both are merged | `experiencers[]` per video; the same video is a cannot-link between its speakers; speaker check with panels oversampled |
+| Tellings the shortlist misses | real links never compared, so the count runs high | three sources (names/metadata, TF-IDF, two embeddings); recall at k on known positives; capture-recapture estimate of what is missed; anchor test; reported in the count's interval |
+| Haiku misquotes (about 3%) | good answers thrown away, or false absences | per-quote tolerant check; a failed quote voids one field only |
+| Pairwise conflicts dropped | true matches lost silently (as in S4 step 4) | every proposal has a recorded outcome; conflicts go to review, never dropped |
+| Cost overrun from reasoning tokens | the fingerprint pass alone takes most of the $30 | two-arm pilot; tranches with worst-case caps; stop rule at $18 projected |
+| Long transcripts | about 100k tokens crosses Haiku's higher price tier | counted per request at the estimate; at most a handful (*not verified*) |
+| The marker is an AI | a Claude model judging Claude output | your blind 20% spot-check with kappa; caveat in every report |
+| Privacy | linking unnamed tellings to named people | in scope by your decision (a public telling of the same story); identity clues are stored in the database, never in the repo; reports are aggregates; no production page changes without your go |
+
+---
+
+## 13. What I need from you now
+
+1. The scope decisions in §0 (NDE flag; `possible_nde`; the deleted channel).
+2. The definition behind 3,036 / 911 / 242 and the 224 open merge pairs.
+3. Who marks the audit (§3), and whether in-session marking counts against the $30.
+4. The audit pass bars (§3) and the final pass bars (§9).
+5. The embedding model (§7): OpenAI `text-embedding-3-small`, or local only.
+6. Whether the Retelling Study branch will be merged into `staging` before the build, so its engine
+   can be reused.
+
+**Not verified in this session:**
+
+- that the in-session AI marker costs nothing against the $30;
+- that a local embedding model can be downloaded here;
+- how many transcripts cross the 100k-token tier;
+- the re-upload count;
+- every count marked *estimate*.
