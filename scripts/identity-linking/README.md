@@ -9,7 +9,7 @@ goes only to `scripts/identity-linking/out/`, which is gitignored. Reports in th
 python3 scripts/identity-linking/audit/sample.py
 python3 scripts/identity-linking/audit/score.py
 python3 scripts/identity-linking/audit/score.py --user
-python3 -m unittest discover -s scripts/identity-linking/audit
+python3 -m unittest discover -s scripts/identity-linking/audit -p "*_test.py"
 ```
 
 - `sample.py` draws the seeded, stratified sample (seed `il-audit-v1`) of clear-NDE videos outside the

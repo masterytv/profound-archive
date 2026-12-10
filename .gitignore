@@ -90,3 +90,4 @@ graphify-out/20??-??-??/
 
 # identity-linking: person-level outputs (cards, marks, vectors, review lists) never committed
 scripts/identity-linking/out/
+scripts/identity-linking/**/__pycache__/
