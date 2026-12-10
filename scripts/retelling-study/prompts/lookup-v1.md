@@ -18,7 +18,7 @@ Quotes:
 Same, or only related (made-up examples):
 - A: "We sailed on the ferry to Corrin Bay at dawn." B: "the boat for Corrin Bay cast off at daybreak": same.
 - A: "We sailed on the ferry to Corrin Bay at dawn." B: "that ferry to Corrin Bay was usually crowded": not_said. It is about the same ferry, but it is not the same information; quote it as the passage that shows B tells this part.
-- A: "On the ferry deck I was kind of seasick." B: "up on deck I was horribly seasick": changed, OTHER_SHIFT (B says it more strongly).
+- A: "On the ferry deck I was kind of seasick." B: "up on deck I was wretchedly seasick": changed, OTHER_SHIFT (B says it more strongly).
 - A: "My aunt played the cello by the harbour." B: "my aunt played an instrument by the harbour": changed, LESS_SPECIFIC.
 - A: "The violin was warped." B: "the violin was flawless and straight": contradicts.
 - A fact about the ferry crossing, when B starts the story after they land at Corrin Bay: not_reached.
