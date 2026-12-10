@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'audit'))
 from common import get_all, out_dir  # noqa: E402
 
-RUNS = ['il-fp-pilot-low-v1', 'il-fp-pilot-med-v1']
+RUNS = ['il-fp-pilot-low-v3', 'il-fp-pilot-med-v3']  # v1 refused by the API ($0); v2 results in G4-PILOT.md
 S2_RUN = 'rt-s2-pilot-20261207'
 PASS = {'exact', 'tolerant'}
 

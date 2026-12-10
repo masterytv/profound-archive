@@ -1,6 +1,7 @@
 # G4: fingerprint pilot, prepared (2026-12-10)
 
-Status: **ready to run, waiting for your yes and a cap.** Nothing paid has run for G4. Only aggregate figures
+Status: **first submission refused by the API at $0; schema fixed (prompt v2); waiting for your yes to re-run.**
+See "First submission (v1): refused, $0" at the end. Only aggregate figures
 appear here. The sample, the estimate file and the reports stay in the gitignored
 `scripts/identity-linking/out/g4/`.
 
@@ -135,3 +136,35 @@ Effort low is chosen if it passes every gate. If only medium passes, I report th
 1. Yes or no to run the pilot, and a cap. I suggest **$5.60**, which covers the $5.54 worst case.
 2. Yes or no to the writes into `il_prompts`, `il_runs`, `il_raw_responses`, `il_readings` and
    `il_quotes` listed above.
+
+## First submission (v1): refused, $0
+
+You approved the pilot with a cap of $5.60 and the il_ writes. Both batches were submitted
+(`il-fp-pilot-low-v1`, `il-fp-pilot-med-v1`, $2.80 each).
+
+**All 300 requests were refused** with `invalid_request_error`. The API's message was that the schema has too
+many parameters with union types: 18 nullable fields, where the limit is 16. This is the schema risk named
+above. `count_tokens` did not check it.
+
+- **Cost: $0.0000.** Refused requests are not billed. Spend is still **$0.0233 of $40**.
+- **Database:**
+  - `il_prompts` holds 1 row (fingerprint v1), and `il_raw_responses` holds 300 error rows.
+  - The two v1 runs show `completed`, with 0 readings and $0. The status can no longer change, because the
+    table is append-only.
+  - The runner now marks a run in which no video gave a usable answer as `failed`.
+
+**Fix: prompt `fingerprint-v2`.** The six optional facts (age, when, place, specific cause, setting, time
+gone) are no longer fixed fields that are null when absent. They are now a list `facts.stated` with one
+`{kind, value, quote}` item for each fact the video states. Gender and cause category are unchanged.
+- The schema has 6 nullable fields now.
+- A new test counts union fields: it finds 18 in v1, which matches the API's count, and checks that v2
+  stays at 16 or fewer.
+- The quote checker checks each stated fact's quote on its own.
+- The new runs are `il-fp-pilot-low-v2` and `il-fp-pilot-med-v2`. The v1 rows stay as they are.
+
+**New free estimate (v2, count_tokens):**
+- input: 2,233,274 tokens per arm (median 14,427, max 31,360);
+- expected: **$0.75**;
+- worst case with 10% retries: **$5.53**, which fits the cap of $5.60 you approved.
+
+If the API refuses the v2 schema for some other limit, the cost is again $0, and I stop and report.
