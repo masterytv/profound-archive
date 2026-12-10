@@ -25,7 +25,7 @@ import { readS2SegmentsFor, segInfos } from '../s3/stage';
 import type { StoredSegment } from '../s2/logic';
 import type { RawAlignment, RawDetail, RawS7Data } from './assemble';
 import { readOnlyDb } from './readonly';
-import { V3_REVIEW_TARGET_PREFIX, detailKey, isV4Run, reviewTargetId, v3ReviewOf, v4RepeatsOf, v4SupplementaryOf } from '../s4/v3-review';
+import { V3_REVIEW_TARGET_PREFIX, detailKey, isV4Run, resolveV4Run, reviewTargetId, v3ReviewOf, v4RepeatsOf, v4SupplementaryOf } from '../s4/v3-review';
 
 export class S7LoadError extends Error {
   constructor(message: string) { super(message); this.name = 'S7LoadError'; }
@@ -73,8 +73,10 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
   // ---- the run ----
   const { data: runData, error: runErr } = await db.from('rt_runs').select('id, stage, scope, status, model, model_version, params, git_sha, snapshot_run_id').eq('id', s4RunId);
   if (runErr) throw new S7LoadError(`read rt_runs failed: ${runErr.message}`);
-  const run = ((runData ?? []) as unknown as Array<{ id: string; stage: string; scope: string | null; status: string; model: string | null; model_version: string | null; params: Record<string, any>; git_sha: string | null; snapshot_run_id: string | null }>)[0];
-  if (!run) throw new S7LoadError(`no rt_runs row "${s4RunId}"`);
+  const run0 = ((runData ?? []) as unknown as Array<{ id: string; stage: string; scope: string | null; status: string; model: string | null; model_version: string | null; params: Record<string, any>; git_sha: string | null; snapshot_run_id: string | null }>)[0];
+  if (!run0) throw new S7LoadError(`no rt_runs row "${s4RunId}"`);
+  // align-v4: its supplementary details' placeholder ids resolved to their rt_details ids (SELECT only)
+  const run = await resolveV4Run(db, run0);
   if (run.stage !== 'S4') throw new S7LoadError(`run ${s4RunId} is stage ${run.stage}, not S4`);
   if (run.status !== 'completed') throw new S7LoadError(`S4 run ${s4RunId} has status "${run.status}", not "completed"`);
   if (run.params.recall_check) throw new S7LoadError(`run ${s4RunId} is a recall-check run; S7 reads the primary S4 run`);

@@ -7,9 +7,10 @@
  *   npx tsx scripts/retelling-study/s4/align-v4.ts --pilot --step enrich --submit   --budget-usd <cap> --run-id <base>
  *   npx tsx scripts/retelling-study/s4/align-v4.ts --pilot --step enrich --resume                     --run-id <base>
  *   ... the same three for --step lookup, code, contra ...
- *   npx tsx scripts/retelling-study/s4/align-v4.ts --pilot --step compose --estimate --run-id <base>   (code only, $0: writes the
- *       supplementary details and records the run)
- *   npx tsx scripts/retelling-study/s4/align-v4.ts --pilot --step compose --resume   --run-id <base>   (writes the rows, completes)
+ *   npx tsx scripts/retelling-study/s4/align-v4.ts --pilot --step compose --estimate --run-id <base>   (code only, $0: records the run,
+ *       nothing else)
+ *   npx tsx scripts/retelling-study/s4/align-v4.ts --pilot --step compose --resume   --run-id <base>   (writes the supplementary details,
+ *       then the rows; completes)
  *
  * Arm E (information only): --step lookup --arm e runs the look-up again at effort high ('<base>-lookupe'); --step compose --arm e
  * composes it as '<base>-e1' with the primary's code and contra answers for identical requests only.
@@ -113,11 +114,11 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
 
   if (step === 'compose') {
     const dry = action === 'estimate' && v['dry-run'] === true;
-    const c = await planComposeV4(ctx, { mode, base, env, composeVersion, arm, write: action === 'estimate' && !dry });
+    const c = await planComposeV4(ctx, { mode, base, env, composeVersion, arm });
     log(`S4 align-v4 compose ${action} (${mode}${arm === 'e' ? ', arm E' : ''}), run ${c.runId}: ${c.rows.length} rows from ${c.st.vps.length} pairs; supplementary details ${c.supp.total} (code only, no API call, $0)`);
     if (action === 'estimate') {
-      if (dry) { log('DRY RUN: nothing was written to the database and no API call was made (supplementary details carry placeholder ids).'); return; }
-      log(`  supplementary detail rows: ${c.supp.written} written now, ${c.supp.present} already there`);
+      if (dry) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
+      log(`  supplementary detail rows (rt_details of the look-up run, written at --resume): ${c.supp.present} already there (checked), ${c.supp.total - c.supp.present} to write`);
       const r = await recordComposeV4(ctx, c, { script: SCRIPT, gitSha: gitSha() });
       log(r === 'inserted' ? `recorded rt_runs ${c.runId} (status 'estimated', cost $0)` : `rt_runs ${c.runId} already records exactly these rows; nothing written`);
       log(`To write the rows: ${SCRIPT} ${flags} --resume`);
@@ -142,13 +143,15 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
       logNext(log, mode, base, recall, s, arm);
       return;
     }
+    const dry = v['dry-run'] === true;
+    // the cap is checked before any token count (a count is an API call)
+    if (!dry && budgetUsd === undefined) throw new CliError('--estimate needs --budget-usd (the cap of this step run) to record it');
     priceFor(planned.def.model);
     for (const n of planned.notes) log(`  ${n}`);
-    const dry = v['dry-run'] === true;
     const outcome = await estimateRun(ctx, planned.def, { client: dry ? null : ctx.makeClient(), dryRun: dry, budgetUsd });
     for (const l of estimateLines(planned.def, outcome)) log(l);
     if (dry) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
-    if (budgetUsd === undefined) throw new CliError('--estimate needs --budget-usd (the cap of this step run) to record it');
+    if (budgetUsd === undefined) throw new Error('unreachable: the cap was checked above');
     const res = await recordEstimate(ctx, { def: planned.def, scope: planned.scope, snapshotRunId: planned.snapshotRunId, params: planned.params, outcome, budgetUsd, script: SCRIPT, gitSha: gitSha() });
     log(res === 'inserted' ? `recorded rt_runs ${runId} (status 'estimated')` : `rt_runs ${runId} already records exactly these requests and this cap; nothing written`);
     log(`To submit: ${SCRIPT} ${flags} --submit --budget-usd ${budgetUsd}`);

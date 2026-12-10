@@ -1,5 +1,6 @@
 /**
- * align-v3 for the readers (s6 pilot marking, s8b audit, s7 load and assemble, the recall comparison). Pure: no database, no API.
+ * align-v3 for the readers (s6 pilot marking, s8b audit, s7 load and assemble, the recall comparison). Pure (no database, no API), except
+ * resolveV4Run, which reads the ids of an align-v4 run's supplementary details (SELECT only).
  *
  * Step 4 recodes the step-2 / step-3 CONTRADICTORY (§13 row, owner's decision): keep stays CONTRADICTORY, similar -> SIMILAR, consistent
  * -> CONSISTENT, not_same -> both details unpaired. Every one of them still goes to the owner's review with step 4's answer and result, and
@@ -11,6 +12,7 @@
  * recall check has no step 4, so the primary's step-2 / step-3 view is compared), and in S7 the ones the owner CONFIRMED, which count as
  * CONTRADICTORY whatever step 4 made of them.
  */
+import { selectAllKeyset, type Db } from '../lib/supabase';
 import type { StoredReviewItem, V3Flags } from './v3-logic';
 
 /** rt_marks.target_id of the owner's ruling on an align-v3 review item: the stored detail ids, earlier telling first (no person code). */
@@ -49,7 +51,35 @@ export function v3ReviewOf(run: RunLike): StoredReviewItem[] | null {
   assertComposedIfV3(run, 'align-v3 review');
   const items = ns.review as StoredReviewItem[] | undefined;
   if (!Array.isArray(items)) throw new Error(`align-v3 composed run ${run.id} records no review items (params.${isV4Run(run) ? 'v4' : 'v3'}.review)`);
+  if (isV4Run(run) && items.some((x) => x.detail_id_a < 0 || x.detail_id_b < 0)) throw new Error(`align-v4 composed run ${run.id}: its review items name supplementary details by placeholder; read the run through resolveV4Run first`);
   return items;
+}
+
+/**
+ * An align-v4 composed run as the readers take it: the placeholder ids its parameters give its supplementary details (params.v4.review,
+ * params.v4.supplementary) replaced by their rt_details ids, read by video and seq from its look-up run (written at its --resume; the
+ * rows were checked for an exact match then, and rows are append-only). Any other run is returned as it is. SELECT only.
+ */
+export async function resolveV4Run<T extends RunLike>(db: Db, run: T): Promise<T> {
+  if (!isV4Run(run) || run.params.v4.step !== 'compose') return run;
+  const xs = run.params.v4.supplementary as Array<{ video_id: string; seq: number; placeholder_id: number }> | undefined;
+  if (!Array.isArray(xs)) throw new Error(`align-v4 composed run ${run.id} records no supplementary details (params.v4.supplementary)`);
+  const lookup = String(run.params.v4.step_runs?.lookup ?? '');
+  const byPh = new Map<number, number>();
+  if (xs.length) {
+    if (!lookup) throw new Error(`align-v4 composed run ${run.id} names supplementary details but records no look-up run`);
+    const have = await selectAllKeyset<{ id: number; video_id: string; seq: number } & Record<string, unknown>>(db, 'rt_details', 'id, video_id, seq', 'id', (q) => q.eq('run_id', lookup));
+    const idOf = new Map(have.map((r) => [`${r.video_id}:${r.seq}`, Number(r.id)]));
+    for (const x of xs) {
+      const id = idOf.get(`${x.video_id}:${x.seq}`);
+      if (id === undefined) throw new Error(`align-v4 composed run ${run.id}: supplementary detail ${x.video_id}:${x.seq} has no rt_details row in ${lookup} (the composed run's --resume writes it)`);
+      byPh.set(Number(x.placeholder_id), id);
+    }
+  }
+  const real = (id: number) => { if (id >= 0) return id; const r = byPh.get(id); if (r === undefined) throw new Error(`align-v4 composed run ${run.id}: placeholder ${id} is not one of its supplementary details`); return r; };
+  const review = ((run.params.v4.review ?? []) as StoredReviewItem[]).map((x) => ({ ...x, detail_id_a: real(x.detail_id_a), detail_id_b: real(x.detail_id_b) }));
+  const supplementary = xs.map((x) => ({ ...x, detail_id: byPh.get(Number(x.placeholder_id))! }));
+  return { ...run, params: { ...run.params, v4: { ...run.params.v4, review, supplementary } } };
 }
 
 /** align-v4 composed run: repeat detail id -> its head's detail id (one owner ruling on a head applies to its repeats). Null: not align-v4. */
@@ -64,8 +94,9 @@ export function v4RepeatsOf(run: RunLike): Map<number, number> | null {
 /** align-v4 composed run: the ids of the supplementary details its rows name (rt_details rows of its look-up run). Null: not align-v4. */
 export function v4SupplementaryOf(run: RunLike): number[] | null {
   if (!isV4Run(run)) return null;
-  const xs = run.params.v4.supplementary as Array<{ detail_id: number }> | undefined;
+  const xs = run.params.v4.supplementary as Array<{ detail_id?: number }> | undefined;
   if (!Array.isArray(xs)) throw new Error(`align-v4 composed run ${run.id} records no supplementary details (params.v4.supplementary)`);
+  if (xs.some((x) => typeof x.detail_id !== 'number')) throw new Error(`align-v4 composed run ${run.id}: its supplementary details carry placeholder ids; read the run through resolveV4Run first`);
   return xs.map((x) => Number(x.detail_id));
 }
 

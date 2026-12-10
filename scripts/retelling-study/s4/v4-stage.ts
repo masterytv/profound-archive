@@ -12,9 +12,12 @@
  * plan, coin (order_seed), snapshot, span rule and S3 upstream. Every step run records the chain in params.v4.chain; later steps are planned
  * from it and checked against it.
  *
- * Supplementary details (facts S3 never extracted, found by the look-up): rt_details rows of the look-up run that found them, written at
- * compose --estimate (before the composed run is recorded, so its rows and review items carry their ids), idempotently: rows already there
- * must be exactly these. No migration (checked against supabase/migrations/20261207_001_retelling_study.sql).
+ * Supplementary details (facts S3 never extracted, found by the look-up): rt_details rows of the look-up run that found them, keyed by
+ * (video, seq). compose --estimate records only the rt_runs row: the rows, review items and fingerprint name each supplementary detail by
+ * a placeholder id (negative, from its seq and telling) and the fingerprint covers its content. compose --resume writes the missing ones
+ * (a row already there must be exactly the one needed; rows of other compose versions are left alone), then the rows with the placeholders
+ * replaced by the rt_details ids; every refusal comes before the first insert. The readers resolve the placeholders of params.v4 by
+ * (video, seq) (s4/v3-review.ts resolveV4Run). No migration (checked against supabase/migrations/20261207_001_retelling_study.sql).
  */
 import { RECALL_PAIRS, RECALL_SEED, S4V4, SPAN_RULE_TILED, type S4V4Step, type SpanRule, type StudyMode } from '../lib/config';
 import { fetchRun, EngineError, type EngineCtx, type RunRow, type StageDef } from '../lib/engine';
@@ -375,33 +378,37 @@ export async function v4StepFromRun(ctx: EngineCtx, run: RunRow): Promise<StageD
 const SUPP_COLS = 'id, run_id, video_id, seq, attempt, row_kind, segment_id, segment_type, origin, detail_text, quote, quote_verified, quote_norm_offset, model, prompt_hash, raw_response_id, valid';
 const suppCheck = (r: Record<string, unknown>) => canonicalJson(['run_id', 'video_id', 'seq', 'attempt', 'row_kind', 'segment_id', 'segment_type', 'origin', 'detail_text', 'quote', 'quote_verified', 'quote_norm_offset', 'model', 'prompt_hash', 'raw_response_id', 'valid'].map((k) => (k === 'segment_id' || k === 'raw_response_id' ? (r[k] === null || r[k] === undefined ? null : Number(r[k])) : r[k] ?? null)));
 
+/** The rt_details rows of the supplementary details a composed run names (rows of the look-up run that found them), by video:seq. */
+export function suppWant(st: V4State, lookupRunId: string): Array<{ supp: SuppDetail; row: Record<string, unknown> }> {
+  return st.vps.flatMap(usedSupp).map((supp) => ({ supp, row: suppDetailRow(supp, { runId: lookupRunId, snapshotRunId: st.chain.snapshot_run_id }) }));
+}
+
 /**
- * The supplementary details the composed rows name, as rt_details rows of the look-up run that found them. `write` false (dry run): no
- * database write; placeholder (negative) ids. Written idempotently: rows already there must be exactly these, or it refuses.
+ * The supplementary detail rows a compose needs, against those its look-up run holds (looked up by video and seq; rows of other compose
+ * versions are legitimate and left alone). A row already there must be exactly the one this compose needs, or it refuses before
+ * anything is written. `insert` false: read only (the missing ones are only counted); true: the missing ones are inserted and every id
+ * is returned.
  */
-export async function materializeSupp(ctx: EngineCtx, st: V4State, lookupRunId: string, o: { write: boolean }): Promise<{ ids: Map<string, number>; written: number; present: number; supp: SuppDetail[] }> {
-  const supp = st.vps.flatMap(usedSupp);
+export async function materializeSupp(ctx: EngineCtx, lookupRunId: string, want: ReadonlyArray<{ supp: SuppDetail; row: Record<string, unknown> }>, o: { insert: boolean }): Promise<{ ids: Map<string, number>; written: number; present: number; missing: number }> {
   const ids = new Map<string, number>();
-  if (!o.write) { for (const s of supp) ids.set(suppKey(s), s.placeholderId); return { ids, written: 0, present: 0, supp }; }
-  const want = supp.map((s) => suppDetailRow(s, { runId: lookupRunId, snapshotRunId: st.chain.snapshot_run_id }));
+  if (want.length === 0) return { ids, written: 0, present: 0, missing: 0 };
   const have = await selectAllKeyset<Record<string, unknown> & { id: number }>(ctx.db, 'rt_details', SUPP_COLS, 'id', (q) => q.eq('run_id', lookupRunId));
   const byKey = new Map(have.map((r) => [`${r.video_id}:${r.seq}`, r]));
   const missing: Array<Record<string, unknown>> = [];
   for (const w of want) {
-    const h = byKey.get(`${w.video_id}:${w.seq}`);
-    if (!h) { missing.push(w); continue; }
-    if (suppCheck(h) !== suppCheck(w)) throw new EngineError(`rt_details ${h.id} (supplementary detail of ${lookupRunId}) is not the row this compose needs there; stop and tell a human (rows are append-only)`);
+    const h = byKey.get(suppKey(w.supp));
+    if (!h) { missing.push(w.row); continue; }
+    if (suppCheck(h) !== suppCheck(w.row)) throw new EngineError(`rt_details ${h.id} (supplementary detail ${suppKey(w.supp)} of ${lookupRunId}) is not the row this compose needs there; nothing was written; stop and tell a human (rows are append-only)`);
+    ids.set(suppKey(w.supp), Number(h.id));
   }
-  if (have.length > want.length) {
-    const wanted = new Set(want.map((w) => `${w.video_id}:${w.seq}`));
-    const extra = have.filter((h) => !wanted.has(`${h.video_id}:${h.seq}`));
-    if (extra.length) throw new EngineError(`run ${lookupRunId} holds ${extra.length} supplementary detail row(s) this compose does not name (another compose of the same look-up wrote them?); refusing`);
-  }
+  if (!o.insert) return { ids, written: 0, present: want.length - missing.length, missing: missing.length };
   for (const part of chunk(missing, 200)) await rtInsert(ctx.db, 'rt_details', part, { validateRefs: false });
-  const now = await selectAllKeyset<Record<string, unknown> & { id: number }>(ctx.db, 'rt_details', 'id, video_id, seq', 'id', (q) => q.eq('run_id', lookupRunId));
-  const idOf = new Map(now.map((r) => [`${r.video_id}:${r.seq}`, Number(r.id)]));
-  for (const s of supp) { const id = idOf.get(suppKey(s)); if (id === undefined) throw new Error(`supplementary detail ${suppKey(s)} was not written`); ids.set(suppKey(s), id); }
-  return { ids, written: missing.length, present: want.length - missing.length, supp };
+  if (missing.length) {
+    const now = await selectAllKeyset<Record<string, unknown> & { id: number }>(ctx.db, 'rt_details', 'id, video_id, seq', 'id', (q) => q.eq('run_id', lookupRunId));
+    const idOf = new Map(now.map((r) => [`${r.video_id}:${r.seq}`, Number(r.id)]));
+    for (const w of want) { const id = idOf.get(suppKey(w.supp)); if (id === undefined) throw new Error(`supplementary detail ${suppKey(w.supp)} was not written`); ids.set(suppKey(w.supp), id); }
+  }
+  return { ids, written: missing.length, present: want.length - missing.length, missing: 0 };
 }
 
 // ---- the composed run ----------------------------------------------------------------------------------------------------------
@@ -418,10 +425,17 @@ export interface ComposePlanV4 {
   st: V4State;
   composed: ComposedRow[];
   review: StoredReviewItem[];
+  /** the supplementary detail rows the rows name (written at --resume; the rows and review items carry their placeholder ids until then) */
+  suppRows: Array<{ supp: SuppDetail; row: Record<string, unknown> }>;
   supp: { written: number; present: number; total: number };
 }
 
-export async function planComposeV4(ctx: EngineCtx, o: { mode: StudyMode; base: string; env: Env; composeVersion?: string; arm?: Arm; write: boolean }): Promise<ComposePlanV4> {
+/**
+ * The composed run as code computes it from the completed step runs, with every supplementary detail as its placeholder id: the rows, the
+ * review items and the fingerprint never depend on rt_details ids (the fingerprint covers each supplementary detail's video, seq and row
+ * content). Writes nothing; the supplementary rows already there are checked (read only).
+ */
+export async function planComposeV4(ctx: EngineCtx, o: { mode: StudyMode; base: string; env: Env; composeVersion?: string; arm?: Arm }): Promise<ComposePlanV4> {
   assertBaseV4(o.base);
   const arm = o.arm ?? 'primary';
   const runId = composedRunIdV4(o.base, o.composeVersion, arm);
@@ -431,13 +445,15 @@ export async function planComposeV4(ctx: EngineCtx, o: { mode: StudyMode; base: 
   const model = stepModelV4(chain, 'lookup', o.env);
   const st = await chainStateV4(ctx, chain, 'compose', arm);
   const lookupRunId = stepRunIdV4(o.base, 'lookup', arm);
-  const m = await materializeSupp(ctx, st, lookupRunId, { write: o.write });
+  const suppRows = suppWant(st, lookupRunId);
+  const m = await materializeSupp(ctx, lookupRunId, suppRows, { insert: false });
+  const ph = new Map(suppRows.map((w) => [suppKey(w.supp), w.supp.placeholderId]));
   const composed: ComposedRow[] = [];
   const rows: Array<Record<string, unknown>> = [];
-  for (const vp of st.vps) for (const r of composeRowsV4(vp, m.ids)) { composed.push(r); rows.push(dbRow(chain, runId, vp, r)); }
-  const review = st.vps.flatMap((vp) => (vp.cp.verdict === 'yes' ? reviewItemsStoredV4(vp, m.ids) : []));
+  for (const vp of st.vps) for (const r of composeRowsV4(vp, ph)) { composed.push(r); rows.push(dbRow(chain, runId, vp, r)); }
+  const review = st.vps.flatMap((vp) => (vp.cp.verdict === 'yes' ? reviewItemsStoredV4(vp, ph) : []));
   const repeats = st.vps.flatMap((vp) => repeatLinks(vp).map(([r, h]) => [vp.cp.data.pair.pair_id, r, h] as [string, number, number]));
-  const supplementary = m.supp.map((s) => ({ video_id: s.video, seq: s.seq, detail_id: m.ids.get(suppKey(s))! }));
+  const supplementary = suppRows.map((w) => ({ video_id: w.supp.video, seq: w.supp.seq, placeholder_id: w.supp.placeholderId, row_sha256: sha256Hex(suppCheck(w.row)) }));
   const stepRuns: Record<string, string | null> = { same_event: chain.same_event_run, enrich: chain.enrich_run };
   for (const s of ['lookup', 'code', 'contra'] as const) { const id = stepRunIdV4(o.base, s, s === 'lookup' ? arm : 'primary'); stepRuns[s] = (await fetchRun(ctx.db, id)) ? id : null; }
   const prompt = promptOfStep('lookup');
@@ -450,8 +466,8 @@ export async function planComposeV4(ctx: EngineCtx, o: { mode: StudyMode; base: 
     },
   });
   return {
-    runId, composeVersion: version, arm, chain, model, params, rows, fingerprint: sha256Hex(canonicalJson({ rows, review, repeats })), st, composed, review,
-    supp: { written: m.written, present: m.present, total: m.supp.length },
+    runId, composeVersion: version, arm, chain, model, params, rows, fingerprint: sha256Hex(canonicalJson({ rows, review, repeats, supplementary })), st, composed, review, suppRows,
+    supp: { written: 0, present: m.present, total: suppRows.length },
   };
 }
 
@@ -465,7 +481,7 @@ function dbRow(chain: V4Chain, runId: string, vp: V4Pair, r: ComposedRow): Recor
   };
 }
 
-/** Records the composed run (status 'estimated', $0). The same rows again write nothing; other rows under the id are refused. */
+/** Records the composed run (status 'estimated', $0): its only write (the supplementary details are written at --resume). The same rows again write nothing; other rows under the id are refused. */
 export async function recordComposeV4(ctx: EngineCtx, c: ComposePlanV4, o: { script: string; gitSha: string | null }): Promise<'inserted' | 'same'> {
   const prev = await fetchRun(ctx.db, c.runId);
   if (prev) {
@@ -506,23 +522,43 @@ export async function composeReportV4(ctx: EngineCtx, c: ComposePlanV4): Promise
 const COMPOSE_CHECK_COLS = 'id, pair_id, detail_id_a, detail_id_b, change_code, similar_subtype, story_part, valid, error, raw_response_id';
 const checkOf = (r: Record<string, unknown>) => canonicalJson(['pair_id', 'detail_id_a', 'detail_id_b', 'change_code', 'similar_subtype', 'story_part', 'valid', 'error', 'raw_response_id'].map((k) => r[k] ?? null));
 
-/** --resume of the composed run: as align-v3's writeCompose (chunks of S4V4.composeChunkRows, checked row for row after an interruption). */
+/** A composed row with its supplementary placeholder ids replaced by the written rt_details ids. */
+function resolveRow(r: Record<string, unknown>, byPh: ReadonlyMap<number, number>): Record<string, unknown> {
+  const id = (v: unknown) => { const n = v === null || v === undefined ? null : Number(v); if (n === null || n >= 0) return v ?? null; const real = byPh.get(n); if (real === undefined) throw new Error(`placeholder ${n} has no supplementary detail row`); return real; };
+  return { ...r, detail_id_a: id(r.detail_id_a), detail_id_b: id(r.detail_id_b) };
+}
+
+/**
+ * --resume of the composed run: writes the supplementary detail rows it needs (rt_details of its look-up run; only the missing ones, each
+ * row already there checked for an exact match), then its rows as align-v3's writeCompose (chunks of S4V4.composeChunkRows, checked row for
+ * row after an interruption), the placeholders replaced by the rt_details ids. Every refusal comes before the first insert.
+ */
 export async function writeComposeV4(ctx: EngineCtx, c: ComposePlanV4, o: { chunkRows?: number } = {}): Promise<{ status: string; rowsWritten: number; notes: string[] }> {
   const run = await fetchRun(ctx.db, c.runId);
   if (!run) throw new EngineError(`no rt_runs row ${c.runId}; run --step compose --estimate first`);
   if (run.status === 'completed') return { status: 'completed', rowsWritten: 0, notes: ['already completed; nothing written'] };
   if (run.status !== 'estimated' && run.status !== 'collecting') throw new EngineError(`run ${c.runId} has status "${run.status}"`);
   if (run.estimate?.fingerprint !== c.fingerprint) throw new EngineError(`run ${c.runId}: the step runs no longer give the rows recorded at --estimate; refusing`);
-  if (run.status === 'estimated') await rtUpdateRun(ctx.db, c.runId, { status: 'collecting' }, { ifStatus: 'estimated' });
   const size = o.chunkRows ?? S4V4.composeChunkRows;
   const have = await selectAllKeyset<Record<string, unknown> & { id: number }>(ctx.db, 'rt_alignments', COMPOSE_CHECK_COLS, 'id', (q) => q.eq('run_id', c.runId));
   if (have.length > c.rows.length || (have.length % size !== 0 && have.length !== c.rows.length)) {
     throw new EngineError(`run ${c.runId} already holds ${have.length} rows, which is not a whole number of ${size}-row chunks of the ${c.rows.length} it should; stop and tell a human (rows are append-only)`);
   }
-  have.forEach((r, i) => { if (checkOf(r) !== checkOf(c.rows[i])) throw new EngineError(`run ${c.runId}: stored row ${i + 1} (id ${r.id}) is not the row this compose writes there; stop and tell a human (rows are append-only)`); });
+  const lookupRunId = stepRunIdV4(c.chain.base, 'lookup', c.arm);
+  // read-only first: a supplementary row that is not exactly this compose's refuses here, before anything is written
+  const pre = await materializeSupp(ctx, lookupRunId, c.suppRows, { insert: false });
+  if (have.length && pre.missing) throw new EngineError(`run ${c.runId} already holds ${have.length} rows but ${pre.missing} of its supplementary detail rows are missing; stop and tell a human (rows are append-only)`);
+  if (have.length) {
+    const byPh = new Map(c.suppRows.map((w) => [w.supp.placeholderId, pre.ids.get(suppKey(w.supp))!]));
+    have.forEach((r, i) => { if (checkOf(r) !== checkOf(resolveRow(c.rows[i], byPh))) throw new EngineError(`run ${c.runId}: stored row ${i + 1} (id ${r.id}) is not the row this compose writes there; stop and tell a human (rows are append-only)`); });
+  }
+  if (run.status === 'estimated') await rtUpdateRun(ctx.db, c.runId, { status: 'collecting' }, { ifStatus: 'estimated' });
+  const m = await materializeSupp(ctx, lookupRunId, c.suppRows, { insert: true });
+  c.supp.written = m.written; c.supp.present = m.present;
+  const byPh = new Map(c.suppRows.map((w) => [w.supp.placeholderId, m.ids.get(suppKey(w.supp))!]));
   let written = 0;
   for (let i = have.length; i < c.rows.length; i += size) {
-    const part = c.rows.slice(i, i + size);
+    const part = c.rows.slice(i, i + size).map((r) => resolveRow(r, byPh));
     await rtInsert(ctx.db, 'rt_alignments', part, { validateRefs: false, chunkSize: size });
     written += part.length;
   }
