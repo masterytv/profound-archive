@@ -1,0 +1,408 @@
+{
+  "type": "object",
+  "properties": {
+    "experiencers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "speaker_idx": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "own",
+              "reading",
+              "retelling",
+              "mention",
+              "unsure"
+            ]
+          },
+          "is_main": {
+            "type": "boolean"
+          },
+          "who": {
+            "type": "string"
+          },
+          "stated_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name_source": {
+            "type": "string",
+            "enum": [
+              "self",
+              "host",
+              "title",
+              "description",
+              "none"
+            ]
+          },
+          "name_quote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_quote": {
+            "type": "string"
+          },
+          "other_ndes_mentioned": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "count",
+              "description"
+            ],
+            "additionalProperties": false
+          },
+          "fingerprints": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nde_label": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "facts": {
+                  "type": "object",
+                  "properties": {
+                    "gender": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "enum": [
+                            "female",
+                            "male",
+                            "not_stated"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "age_at_nde": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "when": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "place": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "cause_category": {
+                      "type": "string",
+                      "enum": [
+                        "illness",
+                        "surgery_medical_procedure",
+                        "cardiac_arrest",
+                        "accident",
+                        "drowning",
+                        "childbirth_pregnancy",
+                        "violence",
+                        "suicide_attempt",
+                        "overdose_addiction",
+                        "other",
+                        "not_stated"
+                      ]
+                    },
+                    "cause_specific": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "setting": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "time_gone": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "quote": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "quote"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "gender",
+                    "age_at_nde",
+                    "when",
+                    "place",
+                    "cause_category",
+                    "cause_specific",
+                    "setting",
+                    "time_gone"
+                  ],
+                  "additionalProperties": false
+                },
+                "met": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "enum": [
+                          "deceased_loved_one",
+                          "pet_animal",
+                          "jesus",
+                          "god",
+                          "angel",
+                          "other_religious_figure",
+                          "unnamed_light_being",
+                          "unknown_guide",
+                          "presence_unseen"
+                        ]
+                      },
+                      "relation": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "quote": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "category",
+                      "relation",
+                      "name",
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "distinctive": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "quote": {
+                        "type": "string"
+                      },
+                      "rarity": {
+                        "type": "string",
+                        "enum": [
+                          "common",
+                          "uncommon",
+                          "rare"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "detail",
+                      "quote",
+                      "rarity"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "identity_clues": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "profession",
+                          "book",
+                          "organisation",
+                          "family_member",
+                          "media",
+                          "residence",
+                          "other"
+                        ]
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "quote": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "detail",
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "nde_label",
+                "summary",
+                "facts",
+                "met",
+                "distinctive",
+                "identity_clues"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "speaker_idx",
+          "label",
+          "is_main",
+          "who",
+          "stated_name",
+          "name_source",
+          "name_quote",
+          "start_quote",
+          "other_ndes_mentioned",
+          "fingerprints"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "experiencers"
+  ],
+  "additionalProperties": false
+}
