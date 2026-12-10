@@ -1,6 +1,59 @@
 # G4: fingerprint pilot results (2026-12-10)
 
-**Status: both arms ran; neither passes every gate as written. Waiting for your decision.**
+**Status: v3 re-run (your option 1) passes every automatic gate in both arms; the blind check of 50 fingerprints is
+still to be marked.** The v3 results are in the next section. The v2 results below it are kept for the record.
+
+## v3 results (start quote = the person's first words)
+
+Runs `il-fp-pilot-low-v3` and `il-fp-pilot-med-v3`: the same 150 videos, the same settings, the same schema.
+Only the start-quote definition changed.
+
+| Gate | Low (v3) | Medium (v3) |
+|---|---|---|
+| No answer cut off at 64k | **pass**: 0. Output per response: mean 1,793, p95 3,626, max 9,893 | **pass**: 0. Mean 4,309, p95 11,312, max 15,033 |
+| At least 95% of quotes exact or tolerant | **pass**: 95.7% (2,113 exact, 46 tolerant, 16 outside span, 80 failed) | **pass**: 97.7% (2,331 / 35 / 20 / 36) |
+| Main experiencer agrees with S2 on the 98 | 95 of 98 (median coverage 100%) | 95 of 98 (median coverage 100%) |
+| Narrated readings agree with S2 | 0 disagree | 0 disagree |
+| Blind marker, 50 fingerprints | not yet marked | not yet marked |
+
+**Quote pass share by kind:**
+
+| Kind | Low (v3) | Medium (v3) |
+|---|---|---|
+| start | 99.0% | 98.9% |
+| evidence | 95.9% | 97.6% |
+| name | 89.0% (12 failed, 2 outside span) | 98.1% |
+
+In v2, low reached 75.2% on names and medium 78.2%.
+
+**Cost:**
+
+| | Low | Medium |
+|---|---|---|
+| Requests (incl. retries) | 159 (150 + 7 + 2) | 157 (150 + 5 + 2) |
+| Cost | $0.1557 | $0.2540 |
+
+- G4 total so far: $0.8987 ($0 for v1, $0.4890 for v2, $0.4097 for v3).
+- **Project spend: $0.9220 of $40.**
+
+**Other results:**
+- Invalid readings: 0 in low; 2 in medium (1 start not placed, 1 with too many failed quotes after 3 attempts).
+- Experiencers per video:
+  - low: 1 in 115 videos, 2 in 26, more than 2 in 7;
+  - medium: 1 in 125, 2 in 18, more than 2 in 5.
+- A stated name for the main experiencer: 10 of 20 unnamed videos and 14 of 15 first-name videos, in both arms.
+  These names are not yet checked.
+- **Projected full run (G5)**, from the pilot's actual cost per video including retries:
+  - low: about $6.2;
+  - medium: about $10.1.
+
+  The pilot videos are longer than the average video, so these are upper-side figures.
+
+**Arm choice under PLAN.md §10:** effort low if it passes every gate. Low passes every automatic gate. The
+blind check decides the rest.
+
+# v2 results (kept for the record)
+
 
 - Prompt `fingerprint-v2`, Haiku 5.5 through the Batches API.
 - 150 videos per arm; max_tokens 64,000; at most 3 attempts per video.
