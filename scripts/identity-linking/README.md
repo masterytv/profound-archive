@@ -25,6 +25,24 @@ python3 -m unittest discover -s scripts/identity-linking/audit -p "*_test.py"
 Everything here reads the database through PostgREST GETs only (`audit/common.py`).
 Needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
+## Free candidate search (PLAN.md §4, gate G3)
+
+```bash
+python3 scripts/identity-linking/candidates/fetch.py --transcripts   # read-only GETs into out/g3/cache/
+python3 scripts/identity-linking/candidates/build.py                 # free, local; about 5 minutes
+python3 scripts/identity-linking/candidates/embed_estimate.py        # free token count (tiktoken)
+python3 -m unittest discover -s scripts/identity-linking/candidates -p "*_test.py"
+```
+
+- `names.py` ports `book-tally/lib/names.ts` (checked identical on real names) and adds the cross-family
+  nickname rule and first-name matching.
+- `build.py` writes the candidate pairs, neighbour lists, re-upload pairs and `report.json` to the
+  gitignored `out/g3/`. Re-uploads use the Retelling Study's duplicate rule (500-word skip, 27% coverage by
+  5-word blocks, one 50-word run); its synthetic fixtures are in `candidates/fixtures/`.
+- `embed.py` is **paid** (OpenAI embeddings): it needs `--yes` and `--cap`, reads the model id from
+  `IL_EMBED_MODEL` and the key from `OPENAI_API_KEY`, and stops before the cap. Run only after the owner's
+  yes at the gate.
+
 ## Migration (you run it; it is a production change)
 
 `supabase/migrations/20261210_001_identity_linking.sql` adds the `il_*` tables and views (PLAN.md §2) and
