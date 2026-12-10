@@ -44,6 +44,24 @@ python3 -m unittest discover -s scripts/identity-linking/candidates -p "*_test.p
   `IL_EMBED_MODEL` and the key from `OPENAI_API_KEY`, and stops before the cap. Run only after the owner's
   yes at the gate.
 
+## Fingerprint pilot (PLAN.md §5.1, §10, gate G4)
+
+```bash
+python3 scripts/identity-linking/fingerprint/sample.py      # free: draws the 150-video pilot sample into out/g4/
+R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/identity-linking/fingerprint/run.ts"
+IL_MODEL_FINGERPRINT=claude-haiku-5-5 $R estimate            # free: count_tokens; no database writes
+IL_MODEL_FINGERPRINT=claude-haiku-5-5 $R submit --yes --cap <usd>   # PAID, only after the owner's yes
+IL_MODEL_FINGERPRINT=claude-haiku-5-5 $R collect             # polls, stores, checks quotes, retries within the cap
+npm run test:identity-linking
+```
+
+- Prompt and schema: `prompts/fingerprint-v1.md`, `prompts/fingerprint-v1.schema.json`.
+- `fingerprint/lib/quotes.ts` is the quote checker (PLAN.md §5.4): exact via `book-tally/lib/quote.ts`, the
+  tolerant rule ported from the Retelling Study (`v3-logic.ts` at `2a7678c`), spans tiled from start quotes.
+- `fingerprint/lib/il-db.ts` is the write guard: select-only outside `il_` tables; inserts into `il_` tables;
+  `il_runs` bookkeeping only as a compare-and-set on status.
+- Transcripts go from the database to the API only; nothing under `out/g4/` holds transcript text.
+
 ## Migration (you run it; it is a production change)
 
 `supabase/migrations/20261210_001_identity_linking.sql` adds the `il_*` tables and views (PLAN.md §2) and
