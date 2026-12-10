@@ -25,6 +25,7 @@ DROP TABLE IF EXISTS public.il_raw_responses;
 DROP TABLE IF EXISTS public.il_prompts;
 DROP TABLE IF EXISTS public.il_runs;
 
+DROP FUNCTION IF EXISTS public.il_lock_version_for_event();
 DROP FUNCTION IF EXISTS public.il_refuse_frozen_version();
 DROP FUNCTION IF EXISTS public.il_runs_guard_update();
 DROP FUNCTION IF EXISTS public.il_block_mutation();

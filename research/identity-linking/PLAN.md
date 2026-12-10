@@ -566,7 +566,9 @@ transcripts). **Anthropic has no embedding model.**
 
 For a frozen version:
 
-- **Point count:** persons with at least one `own` telling.
+- **Point count:** persons with at least one `own` or `reading` telling (§1); also given with `own`
+  only. Tellings that could not be read keep their version-0 link under the label `not_read` and are
+  reported apart, never counted silently as `own`.
 - **Bounds from unresolved review items:** the lower bound merges every unsure same-person pair still
   open; the upper bound merges none.
 - **Error-adjusted 95% interval** (bootstrap over each audit sample, all sources together):

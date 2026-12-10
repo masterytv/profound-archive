@@ -10,9 +10,8 @@
 -- that block the live app's deletes); ids are checked in code. FKs among il_*
 -- tables are kept. Tom runs it deliberately.
 --
--- DEPENDENCY WARNING: the view public.il_version_counts reads public.nde_analysis
--- (columns video_id, experience_type; read only). A future DROP TABLE or ALTER COLUMN ... TYPE
--- on those columns will fail while that view exists: DROP or recreate il_version_counts first.
+-- No view or trigger reads a live table: a version stores each telling's experience_type when it is
+-- built, so a frozen version's counts never move when nde_analysis changes.
 -- Rollback: supabase/rollbacks/20261210_001_identity_linking_rollback.sql
 --
 -- Access model (same as bt_*):
@@ -21,8 +20,13 @@
 --   * Append-only. A trigger blocks UPDATE, DELETE and TRUNCATE on every il_ table; the one exception
 --     is the bookkeeping columns of il_runs (status, actual_usage, actual_cost_usd, batch_ids,
 --     finished_at). Corrections are APPENDED; il_latest_decision resolves to the newest row.
---   * A link version is frozen by APPENDING an il_version_events row ('frozen'); after that, a trigger
---     refuses new member rows for that version.
+--   * A link version is frozen (or withdrawn) by APPENDING an il_version_events row; after either, a
+--     trigger refuses new member rows for that version. The version row is locked while members are
+--     inserted and while an event is added, so a freeze cannot interleave with a build.
+--   * Version 0 (imported from bt_effective_person_map) and videos the fingerprint pass could not read
+--     carry the label 'not_read': counted separately, never silently as own.
+--   * The table owner can still DROP, ALTER or DISABLE TRIGGER (as for bt_*): append-only protects
+--     against the service role, not the owner.
 --   * Transcript text is never stored. Quotes (a sentence or two) and model outputs are; raw request
 --     bodies are not (only their sha256).
 -- ============================================================
@@ -109,9 +113,11 @@ CREATE TABLE public.il_readings (
     valid                    boolean NOT NULL DEFAULT true,
     error                    text,
     created_at               timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT il_readings_run_video_speaker_key UNIQUE (run_id, video_id, speaker_idx),
     CONSTRAINT il_readings_span_order CHECK (span_end_norm IS NULL OR span_start_norm IS NULL OR span_end_norm >= span_start_norm)
 );
+-- One VALID reading per run/video/speaker; failed attempts stay as valid = false rows. Retries happen
+-- inside the same run, so a version pins exactly one reading run.
+CREATE UNIQUE INDEX il_readings_run_video_speaker_valid_key ON public.il_readings (run_id, video_id, speaker_idx) WHERE valid;
 CREATE INDEX il_readings_video_idx ON public.il_readings (video_id, run_id);
 
 -- Matches a reading in one run to the same experiencer in a later run (span overlap).
@@ -170,15 +176,16 @@ CREATE TABLE public.il_judgments (
     created_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT il_judgments_pair_needs_candidate CHECK (kind = 'persons' OR candidate_id IS NOT NULL)
 );
+CREATE UNIQUE INDEX il_judgments_raw_response_key ON public.il_judgments (raw_response_id) WHERE raw_response_id IS NOT NULL;
 CREATE INDEX il_judgments_candidate_idx ON public.il_judgments (candidate_id, id DESC);
 CREATE INDEX il_judgments_run_idx ON public.il_judgments (run_id);
 
 -- ── Quotes, each checked on its own (exact, then the tolerant rule; PLAN.md §5.4) ──
 CREATE TABLE public.il_quotes (
     id            bigserial PRIMARY KEY,
-    owner_table   text NOT NULL CHECK (owner_table IN ('il_readings','il_judgments')),
+    owner_table   text NOT NULL CHECK (owner_table IN ('il_readings','il_judgments','il_cluster_checks')),
     owner_id      bigint NOT NULL,
-    field         text NOT NULL,
+    field         text NOT NULL,                 -- path of the quote in the answer, e.g. distinctive[2].quote
     quote         text NOT NULL,
     match         text NOT NULL CHECK (match IN ('exact','tolerant','outside_span','failed')),
     word_edits    smallint CHECK (word_edits IS NULL OR word_edits >= 0),
@@ -186,7 +193,9 @@ CREATE TABLE public.il_quotes (
     rule_version  text NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX il_quotes_owner_idx ON public.il_quotes (owner_table, owner_id);
+-- One check per quote and rule version, so a resumed run cannot double-count tolerant matches.
+-- owner_id is checked in code (it points into one of three tables).
+CREATE UNIQUE INDEX il_quotes_owner_field_rule_key ON public.il_quotes (owner_table, owner_id, field, rule_version);
 
 -- ── Cluster checks on proposed components ──
 CREATE TABLE public.il_cluster_checks (
@@ -202,12 +211,14 @@ CREATE TABLE public.il_cluster_checks (
     error            text,
     created_at       timestamptz NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX il_cluster_checks_raw_response_key ON public.il_cluster_checks (raw_response_id) WHERE raw_response_id IS NOT NULL;
 
 -- ── Decisions (latest per target wins; reversible by appending) ──
--- target_key: 'pair:<reading_a>:<reading_b>' | 'reading:<id>' | 'cluster:<id>' | 'v0link:<video_id>'
+-- target_key: 'pair:<reading_a>:<reading_b>' (a < b, checked in code) | 'persons:<person_a>|<person_b>'
+--             | 'reading:<id>' | 'cluster:<id>' | 'v0link:<video_id>'
 CREATE TABLE public.il_decisions (
     id                bigserial PRIMARY KEY,
-    target_key        text NOT NULL CHECK (target_key ~ '^(pair|reading|cluster|v0link):.+'),
+    target_key        text NOT NULL CHECK (target_key ~ '^(pair|persons|reading|cluster|v0link):.+'),
     decision          text NOT NULL CHECK (decision IN ('same_person','different_person','same_story',
                                                         'different_story','unsure','relabel','revert')),
     new_label         text CHECK (new_label IS NULL OR new_label IN ('own','reading','retelling','mention','unsure')),
@@ -217,7 +228,8 @@ CREATE TABLE public.il_decisions (
     decided_by        text NOT NULL,             -- 'auto:rule-v1', 'human', 'ai-marker'
     note              text,
     created_at        timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT il_decisions_relabel_needs_label CHECK ((decision = 'relabel') = (new_label IS NOT NULL))
+    CONSTRAINT il_decisions_relabel_needs_label CHECK ((decision = 'relabel') = (new_label IS NOT NULL)),
+    CONSTRAINT il_decisions_relabel_on_reading CHECK (decision <> 'relabel' OR target_key LIKE 'reading:%')
 );
 CREATE INDEX il_decisions_target_idx ON public.il_decisions (target_key, id DESC);
 
@@ -244,7 +256,8 @@ CREATE TABLE public.il_link_versions (
     reading_run_id  text REFERENCES public.il_runs(id),     -- the one fingerprint run it uses (NULL for v0)
     inputs          jsonb NOT NULL DEFAULT '{}'::jsonb,     -- run ids, max decision id
     note            text,
-    created_at      timestamptz NOT NULL DEFAULT now()
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT il_link_versions_reading_run CHECK (reading_run_id IS NOT NULL OR id = 'v0')
 );
 
 CREATE TABLE public.il_version_events (
@@ -259,12 +272,13 @@ CREATE TABLE public.il_version_events (
 
 CREATE TABLE public.il_version_persons (
     version_id          text NOT NULL REFERENCES public.il_link_versions(id),
-    person_id           text NOT NULL CHECK (person_id ~ '^(profile|named|anon|il):.+'),
+    person_id           text NOT NULL CHECK (person_id ~ '^(profile:[0-9]+|(named|anon|il):.+)$'),
     display_name        text,
     name_status         text NOT NULL CHECK (name_status IN ('full','first_only','unnamed')),
     source_keys         text[] NOT NULL DEFAULT '{}',   -- bt keys merged into this person
     n_own_tellings      integer NOT NULL DEFAULT 0 CHECK (n_own_tellings >= 0),
     n_reading_tellings  integer NOT NULL DEFAULT 0 CHECK (n_reading_tellings >= 0),
+    n_not_read_tellings integer NOT NULL DEFAULT 0 CHECK (n_not_read_tellings >= 0),
     n_stories           integer NOT NULL DEFAULT 0 CHECK (n_stories >= 0),
     created_at          timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (version_id, person_id)
@@ -279,8 +293,9 @@ CREATE TABLE public.il_version_stories (
     representative_reading  bigint REFERENCES public.il_readings(id),
     created_at              timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (version_id, story_id),
+    CONSTRAINT il_version_stories_person_key UNIQUE (version_id, story_id, person_id),
     FOREIGN KEY (version_id, person_id) REFERENCES public.il_version_persons(version_id, person_id),
-    CONSTRAINT il_version_stories_id_shape CHECK (story_id LIKE person_id || '/s%')
+    CONSTRAINT il_version_stories_id_shape CHECK (starts_with(story_id, person_id || '/s'))
 );
 
 CREATE TABLE public.il_version_tellings (
@@ -291,12 +306,14 @@ CREATE TABLE public.il_version_tellings (
     reading_id   bigint REFERENCES public.il_readings(id),   -- NULL for version 0 (no readings yet)
     person_id    text NOT NULL,
     story_id     text,
-    label        text NOT NULL CHECK (label IN ('own','reading','retelling','mention','unsure')),
+    label        text NOT NULL CHECK (label IN ('own','reading','retelling','mention','unsure','not_read')),
+    experience_type text,                        -- copied from nde_analysis when the version is built
     evidence     jsonb NOT NULL DEFAULT '{}'::jsonb,         -- decision and judgment ids
     created_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (version_id, telling_key),
     FOREIGN KEY (version_id, person_id) REFERENCES public.il_version_persons(version_id, person_id),
-    FOREIGN KEY (version_id, story_id) REFERENCES public.il_version_stories(version_id, story_id),
+    -- the story must belong to the telling's own person (not enforced when story_id is NULL)
+    FOREIGN KEY (version_id, story_id, person_id) REFERENCES public.il_version_stories(version_id, story_id, person_id),
     CONSTRAINT il_version_tellings_key_shape CHECK (telling_key = video_id || '#' || speaker_idx::text)
 );
 CREATE INDEX il_version_tellings_person_idx ON public.il_version_tellings (version_id, person_id);
@@ -323,6 +340,12 @@ BEGIN
         RAISE EXCEPTION 'il_runs: only status, actual_usage, actual_cost_usd, batch_ids and finished_at may be updated'
             USING ERRCODE = 'restrict_violation';
     END IF;
+    IF NOT (NEW.batch_ids @> OLD.batch_ids) THEN
+        RAISE EXCEPTION 'il_runs: batch_ids may only grow' USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF OLD.status IN ('completed','failed','canceled') AND NEW.status IS DISTINCT FROM OLD.status THEN
+        RAISE EXCEPTION 'il_runs: a % run cannot change status', OLD.status USING ERRCODE = 'restrict_violation';
+    END IF;
     RETURN NEW;
 END;
 $fn$;
@@ -330,11 +353,22 @@ $fn$;
 CREATE FUNCTION public.il_refuse_frozen_version() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $fn$
 BEGIN
-    IF EXISTS (SELECT 1 FROM public.il_version_events e
-               WHERE e.version_id = NEW.version_id AND e.event = 'frozen') THEN
-        RAISE EXCEPTION 'link version % is frozen: % takes no new rows', NEW.version_id, TG_TABLE_NAME
+    -- Waits while a freeze or withdrawal of this version is in progress (FOR UPDATE below), then
+    -- checks with a fresh snapshot, so a member row can never land after a committed freeze.
+    PERFORM 1 FROM public.il_link_versions v WHERE v.id = NEW.version_id FOR KEY SHARE;
+    IF EXISTS (SELECT 1 FROM public.il_version_events e WHERE e.version_id = NEW.version_id) THEN
+        RAISE EXCEPTION 'link version % is frozen or withdrawn: % takes no new rows', NEW.version_id, TG_TABLE_NAME
             USING ERRCODE = 'restrict_violation';
     END IF;
+    RETURN NEW;
+END;
+$fn$;
+
+CREATE FUNCTION public.il_lock_version_for_event() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $fn$
+BEGIN
+    -- Waits for any open build of this version to commit before the event is recorded.
+    PERFORM 1 FROM public.il_link_versions v WHERE v.id = NEW.version_id FOR UPDATE;
     RETURN NEW;
 END;
 $fn$;
@@ -382,6 +416,10 @@ BEGIN
 END
 $do$;
 
+CREATE TRIGGER il_version_events_lock_version
+    BEFORE INSERT ON public.il_version_events
+    FOR EACH ROW EXECUTE FUNCTION public.il_lock_version_for_event();
+
 CREATE TRIGGER il_runs_bookkeeping_only
     BEFORE UPDATE ON public.il_runs
     FOR EACH ROW EXECUTE FUNCTION public.il_runs_guard_update();
@@ -394,21 +432,31 @@ SELECT DISTINCT ON (d.target_key) d.*
 FROM public.il_decisions d
 ORDER BY d.target_key, d.id DESC;
 
--- Witness count per version: persons with an own or reading telling (and own only), by NDE flag.
+-- Witness count per version (PLAN.md §1, §8): persons with an own or reading telling; also own only,
+-- typed 'nde' (stored on the telling), by name status, and the not-read tellings kept apart.
+-- Quote only a version whose `frozen` is true and `withdrawn` false.
 CREATE VIEW public.il_version_counts WITH (security_invoker = true) AS
-SELECT t.version_id,
-       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading'))                            AS witnesses,
-       count(DISTINCT t.person_id) FILTER (WHERE t.label = 'own')                                         AS witnesses_own_only,
-       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND a.experience_type = 'nde') AS witnesses_typed_nde,
-       count(DISTINCT t.story_id)  FILTER (WHERE t.label IN ('own','reading'))                            AS stories,
-       count(*)                                                                                           AS tellings,
-       count(*) FILTER (WHERE t.label = 'own')                                                            AS own_tellings,
-       count(*) FILTER (WHERE t.label = 'reading')                                                        AS reading_tellings,
-       count(*) FILTER (WHERE t.label IN ('retelling','mention','unsure'))                                AS other_tellings,
-       count(DISTINCT t.video_id)                                                                         AS videos
-FROM public.il_version_tellings t
-LEFT JOIN public.nde_analysis a ON a.video_id = t.video_id
-GROUP BY t.version_id;
+SELECT v.id AS version_id,
+       EXISTS (SELECT 1 FROM public.il_version_events e WHERE e.version_id = v.id AND e.event = 'frozen')    AS frozen,
+       EXISTS (SELECT 1 FROM public.il_version_events e WHERE e.version_id = v.id AND e.event = 'withdrawn') AS withdrawn,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading'))                                AS witnesses,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label = 'own')                                             AS witnesses_own_only,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND t.experience_type = 'nde')  AS witnesses_typed_nde,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND p.name_status = 'full')       AS witnesses_full_name,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND p.name_status = 'first_only') AS witnesses_first_name_only,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND p.name_status = 'unnamed')    AS witnesses_unnamed,
+       count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading','not_read'))                     AS persons_incl_not_read,
+       count(DISTINCT t.story_id)  FILTER (WHERE t.label IN ('own','reading'))                                AS stories,
+       count(t.telling_key)                                                                                   AS tellings,
+       count(t.telling_key) FILTER (WHERE t.label = 'own')                                                    AS own_tellings,
+       count(t.telling_key) FILTER (WHERE t.label = 'reading')                                                AS reading_tellings,
+       count(t.telling_key) FILTER (WHERE t.label = 'not_read')                                               AS not_read_tellings,
+       count(t.telling_key) FILTER (WHERE t.label IN ('retelling','mention','unsure'))                        AS other_tellings,
+       count(DISTINCT t.video_id)                                                                             AS videos
+FROM public.il_link_versions v
+LEFT JOIN public.il_version_tellings t ON t.version_id = v.id
+LEFT JOIN public.il_version_persons p ON p.version_id = t.version_id AND p.person_id = t.person_id
+GROUP BY v.id;
 
 -- Page data per person (read by nothing in production until Tom says so).
 CREATE VIEW public.il_page_feed WITH (security_invoker = true) AS
@@ -419,6 +467,7 @@ SELECT p.version_id,
        p.name_status,
        p.n_own_tellings,
        p.n_reading_tellings,
+       p.n_not_read_tellings,
        p.n_stories,
        COALESCE((
            SELECT jsonb_agg(jsonb_build_object(

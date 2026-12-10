@@ -20,8 +20,7 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
 END $$;
-CREATE TABLE public.nde_analysis(video_id text PRIMARY KEY, experience_type text);
-INSERT INTO nde_analysis VALUES ('v1','nde'),('v2','nde'),('v3','obe'),('v4','ste');
+-- No live table is created: the migration must not depend on any.
 -- A pre-existing table the migration must not touch.
 CREATE TABLE public.bt_runs(id text PRIMARY KEY);
 INSERT INTO bt_runs VALUES ('keep');
