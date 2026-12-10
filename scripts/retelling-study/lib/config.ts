@@ -424,7 +424,20 @@ export const S4V3 = Object.freeze({
     propose: { promptName: 'match', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 3_000, passTag: 's4q', modelEnv: 'RT_MODEL_ALIGN', suffix: 'propose' },
     code: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 1_500, passTag: 's4k', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code' },
     contra2: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4d', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra2' },
+    // propose rule v2 only (build note 26): the proposals v2 keeps and v1 did not are decided (code2) and their CONTRADICTORY checked
+    // (contra3) in runs of their own, so the code and contra-2 runs keep serving exactly the v1 proposals. Their model is the one of the
+    // step they repeat: code2 that of code, contra3 that of contra-2.
+    code2: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 1_500, passTag: 's4r', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code2' },
+    contra3: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4e', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra3' },
   }),
+  /**
+   * The rule that turns step 3's proposals into the proposals step 3 decides, per compose version (build note 26). v1 (c1): a detail with
+   * more than one proposed partner loses every proposal. v2 (c2 and later): the v1 proposals, plus, among the rest, a pair proposed by BOTH
+   * requests that could see it (the A-side and the B-side request) when neither detail has another such pair, plus a proposal whose two ids
+   * the answer swapped (read back) when it then has no conflict; never a pair that touches a v1 proposal's detail.
+   */
+  proposeRules: Object.freeze({ c1: 'v1' } as Record<string, 'v1' | 'v2'>),
+  proposeRuleDefault: 'v2' as 'v1' | 'v2',
   /**
    * Start quotes of the map step (map-v2 rules; a map-v1 run keeps the exact rule, build note 25). A start quote that is not an exact
    * match may still be placed by a recorded TOLERANT match: the quote has at least `minQuoteWords` words; after `fillers` (single words)

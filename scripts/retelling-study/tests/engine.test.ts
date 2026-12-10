@@ -665,5 +665,7 @@ describe('repair record of a long run id', () => {
   it('a run id too long for a "-repair" record has no repair record (no throw)', async () => {
     const f = fakeDb({ rt_runs: [] });
     await expect(fetchRepairRecord(f.db, 'rt-s4v3-pilot-1210-contra1')).resolves.toBeNull();
+    await expect(fetchRepairRecord(f.db, 'rt-s4v3-pilot-1210-contra3')).resolves.toBeNull();   // build note 26: 26 characters, "-repair" would make 33
+    await expect(fetchRepairRecord(f.db, 'rt-s4v3-pilot-1210-code2')).resolves.toBeNull();     // 31 with "-repair": looked up, none recorded
   });
 });

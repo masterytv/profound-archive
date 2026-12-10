@@ -291,3 +291,41 @@ whole answer. Answers used after the retry allowance turned each such slip into 
       start quotes in the 60 same-event answers, 35 placed by the tolerant rule (22 pairs) and 19 unknown (14 pairs,
       16 of 1,028 units). The 12 still bad: 7 event-evidence quotes not found, 2 labels naming the order or a year,
       2 with too many parts, 1 with no parts.
+
+### After the first propose run (2026-12-10)
+
+A read-only replay of `rt-s4v3-pilot-1210-propose` found the one conflict rule of note 20 too blunt: 2,600 proposals
+dropped as conflicts against 786 kept, many of them pairs that both requests able to see the pair had proposed. 76
+proposals named an unknown id, 73 of them with `id` and `candidate_id` the wrong way round.
+
+26. **Propose rule v2** (owner decision 2026-12-10; supersedes note 20 for rule v2 only). The propose rule is versioned and
+    chosen per compose version (`S4V3.proposeRules`: `c1` uses v1; any other version uses `S4V3.proposeRuleDefault`, v2).
+    The composed run records it in `params.v3.propose_rule`.
+    - **v1** is note 20 unchanged: a detail proposed with more than one partner has every proposal dropped. `c1` rebuilds
+      byte-identically under v1 (checked read-only on the real base: same 18,763 rows and fingerprint).
+    - **v2 is v1 plus additions**. v1's proposals stay as they are and are decided by the existing `code` run, so its chunk
+      keys do not move. v2 then adds pairs v1 dropped:
+      - A pair proposed by **both** requests that can see it (the A-side and B-side requests) is added when neither detail
+        has another pair proposed by both requests (`both_requests`). A detail with two such partners has both dropped
+        (`both_requests_but_another`). A pair from one request only, in a conflict, stays dropped
+        (`one_request_in_conflict`).
+      - **Swapped ids** are read back: `id` is a candidate-list detail and `candidate_id` a first-list detail of the same
+        request. Such a pair is added when it has no rival (`swapped_read_back`). It is still counted as
+        `proposal_unknown_id` in v1's counts.
+      - An addition never touches a detail of a v1 proposal (`touches_v1_proposal`), so every detail keeps at most one
+        partner.
+      - `not_same` from contra-1 still removes a pair under both rules.
+    - **Two extra step runs**, own run ids and chunk keys, same engine, estimate / cap / retry rules:
+      - `<base>-code2` is step 3 (code; prompt align-v3, `RT_MODEL_ALIGN`, pass tag `s4r`) on v2's additions only, in
+        chunks of 10 as the code step does (keys `p<n>-q<k>` in the code2 run).
+      - `<base>-contra3` is step 4 (prompt contra-v1, `RT_MODEL_CONTRA`, pass tag `s4e`) on code2's CONTRADICTORY.
+      - A step with nothing to send records no run, as note 24 says. A recall chain (no contra steps) has code2 but not
+        contra3.
+    - **Compose `c2`** composes the c1 step answers plus code2 / contra3 under v2. Every CONTRADICTORY, code2's included,
+      goes to the owner's review in `params.v3.review` with step 4's answer. A failed code2 request flags the pair, as a
+      failed code request does. s6, s7 and s8b read c2 like any composed run. The flow adds lines for the v2 rule, code2
+      and contra3.
+    - Simulation on the stored answers (read-only, the built code, no API call): v2 adds 432 pairs across 69 pairs of
+      tellings (420 `both_requests`, 12 `swapped_read_back`). It drops 2,156 `one_request_in_conflict`, 30
+      `both_requests_but_another` and 18 `touches_v1_proposal`. That is 80 code2 requests against 113 in the code run.
+      The contra3 count depends on code2's answers.

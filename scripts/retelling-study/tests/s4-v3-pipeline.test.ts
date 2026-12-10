@@ -277,6 +277,106 @@ describe('S4 align-v3 chain', () => {
   }, 60_000);
 });
 
+describe('propose rule v2: code2, contra3 and compose c2 (build note 26)', () => {
+  // step 2 pairs A1-B1 in every pair and nothing in the NDE part; step 3 then proposes in the NDE part:
+  //  p1: A2-B2 and A3-B3 from both sides (v1 keeps both: the code run decides them)
+  //  p2: as p1, plus A3-B2 from the A side: v1 drops all three; v2 adds A2-B2 and A3-B3 (both requests, no rival of that kind)
+  //  p0: the A side swaps the ids of A3-B3 (v1: unknown id; v2: read back, alone)
+  const proposals: Record<string, { a: Array<{ id: string; candidate_id: string }>; b: Array<{ id: string; candidate_id: string }> }> = {
+    p0: { a: [{ id: 'B3', candidate_id: 'A3' }], b: [] },
+    p1: { a: [{ id: 'A2', candidate_id: 'B2' }, { id: 'A3', candidate_id: 'B3' }], b: [{ id: 'B2', candidate_id: 'A2' }, { id: 'B3', candidate_id: 'A3' }] },
+    p2: { a: [{ id: 'A2', candidate_id: 'B2' }, { id: 'A3', candidate_id: 'B3' }, { id: 'A3', candidate_id: 'B2' }], b: [{ id: 'B2', candidate_id: 'A2' }, { id: 'B3', candidate_id: 'A3' }] },
+  };
+  const v2answers: Answerer = (pass, key, _attempt, user) => {
+    const p = key.split('-')[0];
+    switch (pass) {
+      case 's4m': return mapYes;
+      case 's4a': return alignAnswer(user, key.endsWith('-u0') ? [pair('A1', 'B1', 'CONSISTENT')] : []);
+      case 's4q': { const x = proposals[p] ?? { a: [], b: [] }; return JSON.stringify({ proposals: key.includes('-a') ? x.a : x.b }); }
+      case 's4k': return alignAnswer(user, [pair('A2', 'B2', 'CONSISTENT'), pair('A3', 'B3', 'CONSISTENT')]);
+      case 's4r': return p === 'p0' ? alignAnswer(user, [pair('A3', 'B3', 'SIMILAR', 'MORE_SPECIFIC')]) : alignAnswer(user, [pair('A2', 'B2', 'CONTRADICTORY'), pair('A3', 'B3', 'CONSISTENT')]);
+      case 's4e': return contraDoc('keep');
+      default: throw new Error(`pass ${pass} (${key})`);
+    }
+  };
+  it('code2 decides only the proposals v2 adds, contra3 checks their CONTRADICTORY, c2 composes both rounds and c1 stays as it was', async () => {
+    const w = await worldUpToS3(v2answers);
+    const B = 'rt-v3v2-t';
+    const { c: c1, skipped } = await runChain(w, B, ['map', 'parts', 'contra1', 'propose', 'code', 'contra2'], { upstream: w.s3RunId });
+    expect(skipped).toEqual(['contra1', 'contra2']);
+    const sent = (step: StepName) => w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.startsWith(`${stepRunId(B, step)}_`));
+    const keyOf = (id: string, step: StepName) => id.slice(stepRunId(B, step).length + 1).replace(/_[a-z0-9]+_\d+$/, '');
+    // the code run decides v1's proposals only: p1
+    expect(sent('code').map((q) => keyOf(q.custom_id, 'code'))).toEqual(['p1-q0']);
+    // code2 and contra3 are their own step runs, planned under rule v2, with the code / contra-2 prompt and model variable
+    for (const step of ['code2', 'contra3'] as const) {
+      const p = await planV3Step(w.ctx, { step, mode: 'pilot', base: B, recall: false, env: ENV });
+      expect(p.def.runId).toBe(stepRunId(B, step));
+      expect((p.params as any).v3).toMatchObject({ step, propose_rule: 'v2' });
+      expect((p.params as any).model_env).toBe(step === 'code2' ? 'RT_MODEL_ALIGN' : 'RT_MODEL_CONTRA');
+      expect((p.params as any).prompt.name).toBe(step === 'code2' ? 'align' : 'contra');
+      expect(await w.cycle(p.def, p.params)).toBe('completed');
+    }
+    const code2 = sent('code2');
+    expect(code2.map((q) => keyOf(q.custom_id, 'code2')).sort()).toEqual(['p0-q0', 'p2-q0']);
+    const user = (k: string) => String(code2.find((q) => keyOf(q.custom_id, 'code2') === k)!.params.messages[0].content);
+    expect(user('p2-q0')).toMatch(/Decide each of these pairs on its own:\n- A2 and B2\n- A3 and B3\n/);
+    expect(user('p0-q0')).toMatch(/Decide each of these pairs on its own:\n- A3 and B3\n/);
+    expect(sent('contra3').map((q) => keyOf(q.custom_id, 'contra3'))).toEqual(['p2-c0']);
+    expect(sent('code2').every((q) => q.custom_id.length <= 64 && q.params.max_tokens === S4V3.steps.code2.maxTokens)).toBe(true);
+    // a code2 run is rebuilt from the runs before it (as --submit / --resume do)
+    expect((await v3StepFromRun(w.ctx, (await fetchRun(w.f.db, stepRunId(B, 'code2')))!)).keys.sort()).toEqual(['p0-q0', 'p2-q0']);
+
+    // c1 (rule v1) is unchanged by the new runs: the same rows again
+    const c1again = await planCompose(w.ctx, { mode: 'pilot', base: B, recall: false, env: ENV });
+    expect(c1again.fingerprint).toBe(c1.fingerprint);
+    expect(await recordCompose(w.ctx, c1again, { script: 't', gitSha: null })).toBe('same');
+    // c2 (rule v2) composes both rounds
+    const before = w.client.created.length;
+    const c2 = await planCompose(w.ctx, { mode: 'pilot', base: B, recall: false, env: ENV, composeVersion: 'c2' });
+    expect(await recordCompose(w.ctx, c2, { script: 't', gitSha: null })).toBe('inserted');
+    const r2 = await writeCompose(w.ctx, c2);
+    expect(w.client.created.length).toBe(before);
+    const C2 = composedRunId(B, 'c2');
+    const run2 = (await fetchRun(w.f.db, C2))!;
+    expect((run2.params as any).v3).toMatchObject({ compose_version: 'c2', propose_rule: 'v2', step_runs: { code2: stepRunId(B, 'code2'), contra3: stepRunId(B, 'contra3'), contra1: null, contra2: null } });
+    expect(((await fetchRun(w.f.db, composedRunId(B, 'c1')))!.params as any).v3.propose_rule).toBe('v1');
+    const codes = (run: string, idx: number) => w.f.tables.rt_alignments.filter((x) => x.run_id === run && x.pair_id === c2.chain.plan.pairs[idx].pair_id && x.valid === true).map((x) => x.change_code).sort();
+    const C1 = composedRunId(B, 'c1');
+    expect(codes(C1, 1)).toEqual(['CONSISTENT', 'CONSISTENT', 'CONSISTENT']);
+    expect(codes(C2, 1)).toEqual(codes(C1, 1));
+    expect(codes(C1, 2)).toEqual(['CONSISTENT', 'NEW', 'NEW', 'OMITTED', 'OMITTED']);
+    expect(codes(C2, 2)).toEqual(['CONSISTENT', 'CONSISTENT', 'CONTRADICTORY']);
+    expect(codes(C2, 0)).toEqual(['CONSISTENT', 'NEW', 'OMITTED', 'SIMILAR']);
+    const raw = new Map(w.f.tables.rt_raw_responses.map((x) => [x.id, x.run_id]));
+    const sim = w.f.tables.rt_alignments.find((x) => x.run_id === C2 && x.change_code === 'SIMILAR')!;
+    expect(raw.get(sim.raw_response_id)).toBe(stepRunId(B, 'code2'));
+    // every CONTRADICTORY, code2's included, goes to review with step 4's answer (contra3)
+    const review = await readV3Review(w.ctx, run2, { recheck: true });
+    expect(review.map((x) => `${x.source}:${x.contra}:${x.result}`)).toEqual(['code:keep:CONTRADICTORY']);
+    const notes = r2.notes.join('\n');
+    expect(notes).toMatch(/propose rule v2 \(build note 26\): proposals added to v1's 3 \(both_requests 2, swapped_read_back 1\); swapped ids read back 1/);
+    expect(notes).toMatch(/code2 \(step 3 on the proposals only v2 keeps\): 2 requests; failed after retries: none; pairs CONSISTENT 1, SIMILAR 1, CONTRADICTORY 1/);
+    expect(notes).toMatch(/contra3 \(step 4 on code2's CONTRADICTORY\) answers by segment: keep\.NDE 1/);
+    expect(notes).toMatch(/CONTRADICTORY for the owner's review \(§8b\): 1 \(step 2 0, step 3 1\)/);
+    // the readers take c2 like any composed run
+    const { raw: s7raw } = await loadS7(w.f.db, C2);
+    expect(s7raw).toBeDefined();
+    for (const r of w.f.tables.rt_runs as Array<Record<string, any>>) if (r.stage === 'S3' || r.stage === 'S4') r.scope = 'full';
+    const audit = await buildAudit(w.f.db, { s3RunId: w.s3RunId, s4RunId: C2, sizes: { details: 2, changes: 2 } });
+    expect(Object.values(audit.key.items as Record<string, any>).filter((x) => x.kind === 's4_contradiction_review').map((x) => x.target_id)).toEqual(review.map((x) => reviewTargetId(x.detail_id_a, x.detail_id_b)));
+    for (const r of w.f.tables.rt_runs as Array<Record<string, any>>) if (r.stage === 'S3' || r.stage === 'S4') r.scope = 'pilot';
+    // code2 exists only after the chain's code step, and a c2 compose needs code2 completed when it has requests
+    await expect(planV3Step(w.ctx, { step: 'code2', mode: 'pilot', base: 'rt-v3none', recall: false, env: ENV })).rejects.toThrow(/no map run/);
+  });
+  it('a c2 compose refuses while code2 has requests but no completed run', async () => {
+    const w = await worldUpToS3(v2answers);
+    const B = 'rt-v3v2-u';
+    await runChain(w, B, ['map', 'parts', 'contra1', 'propose', 'code', 'contra2'], { upstream: w.s3RunId });
+    await expect(planCompose(w.ctx, { mode: 'pilot', base: B, recall: false, env: ENV, composeVersion: 'c2' })).rejects.toThrow(/step run rt-v3v2-u-code2 is not recorded; run --step code2 first/);
+  });
+});
+
 describe('align-v3 command line', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'rt-v3-root-'));
   mkdirSync(path.dirname(path.join(root, PILOT_SHA_RELATIVE_PATH)), { recursive: true });

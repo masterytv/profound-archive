@@ -37,8 +37,8 @@ import { assignmentSwapped, experiencerText, mergeSpans, type CheckRole } from '
 import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
 import { alignableOf, experiencerSpans, planS4, readS3DetailsFor, type PlannedPair, type S4Plan } from './stage';
 import {
-  PRIMARY_STEPS, RECALL_STEPS, applyCode, applyContra, applyMap, applyParts, applyPropose, buildSide, codeRequests, composeRows, contraRequests, flagsOf, mapRequests, mapRulesOf, newChainPair,
-  partsRequests, proposeRequests, reviewItemsStored, v3FlowLines, type ChainPair, type ComposedRow, type Outcome, type StepName, type StepRequest, type StoredReviewItem, type V3PairData,
+  PRIMARY_STEPS, RECALL_STEPS, V2_STEPS, V2_STEP_OF, applyCode, applyContra, applyMap, applyParts, applyPropose, buildSide, codeRequests, composeRows, contraRequests, flagsOf, mapRequests, mapRulesOf, newChainPair,
+  partsRequests, proposeRequests, reviewItemsStored, v3FlowLines, type ChainPair, type ComposedRow, type Outcome, type ProposeRule, type StepName, type StepRequest, type StoredReviewItem, type V3PairData,
 } from './v3-logic';
 import { v3ReviewOf } from './v3-review';
 
@@ -63,6 +63,30 @@ export interface V3Chain {
 }
 
 export const STEP_ORDER: readonly StepName[] = PRIMARY_STEPS;
+
+/** The order the chain applies its steps in under a propose rule: v2 adds code2 and contra3 after the chain's own steps (build note 26). */
+export function stepOrder(rule: ProposeRule): readonly StepName[] {
+  return rule === 'v2' ? [...PRIMARY_STEPS, ...V2_STEPS] : PRIMARY_STEPS;
+}
+
+/** Whether a chain has a step: its own steps, and under rule v2 code2 / contra3 where it has the step they repeat (code / contra2). */
+export function chainHasStep(chain: Pick<V3Chain, 'steps'>, step: StepName): boolean {
+  const of = V2_STEP_OF[step];
+  return of ? chain.steps.includes(of) : chain.steps.includes(step);
+}
+
+/** The variable a step's model comes from: code2 and contra3 take that of the step they repeat. */
+export function modelEnvOf(chain: Pick<V3Chain, 'model_env'>, step: StepName): string | undefined {
+  return chain.model_env[V2_STEP_OF[step] ?? step];
+}
+
+/** The propose rule of a compose version (lib/config.ts S4V3.proposeRules): c1 v1, later versions v2 unless listed. */
+export function proposeRuleOf(composeVersion: string): ProposeRule {
+  return S4V3.proposeRules[composeVersion] ?? S4V3.proposeRuleDefault;
+}
+
+/** The propose rule a step is planned and rebuilt under: code2 and contra3 exist only under v2; every other step does not depend on it. */
+export const ruleOfStep = (step: StepName): ProposeRule => (V2_STEPS.includes(step) ? 'v2' : 'v1');
 
 export function stepRunId(base: string, step: StepName): string {
   const id = `${base}-${S4V3.steps[step as S4V3Step].suffix}`;
@@ -185,6 +209,8 @@ export function requestsFor(step: StepName, cp: ChainPair, mapPrompt?: StageProm
     case 'propose': return proposeRequests(cp, schema);
     case 'code': return codeRequests(cp, schema);
     case 'contra2': return contraRequests(cp, 'code', schema);
+    case 'code2': return codeRequests(cp, schema, 2);
+    case 'contra3': return contraRequests(cp, 'code', schema, 2);
   }
 }
 
@@ -202,14 +228,17 @@ async function completedStepRun(ctx: EngineCtx, chain: V3Chain, step: StepName):
  * The chain state with every step BEFORE `upTo` applied ('compose': all of them), from the completed step runs. A step the chain does not
  * have (the recall check's contra steps) lists its CONTRADICTORY for review without an answer.
  */
-export async function chainState(ctx: EngineCtx, chain: V3Chain, upTo: StepName | 'compose', snapshotRows?: ReadonlyArray<SnapshotRow>): Promise<ChainPair[]> {
+export async function chainState(ctx: EngineCtx, chain: V3Chain, upTo: StepName | 'compose', snapshotRows?: ReadonlyArray<SnapshotRow>, rule: ProposeRule = 'v1'): Promise<ChainPair[]> {
+  const order = stepOrder(rule);
+  if (upTo !== 'compose' && !order.includes(upTo)) throw new Error(`step ${upTo} exists only under propose rule v2`);
   const cps = await loadChainPairs(ctx.db, chain, snapshotRows ?? await readSnapshot(ctx.db, chain.snapshot_run_id));
-  for (const step of STEP_ORDER) {
+  for (const step of order) {
     if (step === upTo) break;
-    const has = chain.steps.includes(step);
+    const has = chainHasStep(chain, step);
     if (!has) {
       if (step === 'contra1') for (const cp of cps) applyContra(cp, 'parts', null, promptOf(step).schema);
       if (step === 'contra2') for (const cp of cps) applyContra(cp, 'code', null, promptOf(step).schema);
+      if (step === 'contra3') for (const cp of cps) applyContra(cp, 'code', null, promptOf(step).schema, 2);
       continue;
     }
     // a step with no request at all (no CONTRADICTORY to check, nothing left to propose) has no run: it is applied with no answers
@@ -224,9 +253,11 @@ export async function chainState(ctx: EngineCtx, chain: V3Chain, upTo: StepName 
         case 'map': applyMap(cp, outs.get(`p${cp.data.pair.idx}`), schema, mapRulesOf(mapPrompt!.version)); break;
         case 'parts': applyParts(cp, outs, schema); break;
         case 'contra1': applyContra(cp, 'parts', outs, schema); break;
-        case 'propose': applyPropose(cp, outs, schema); break;
+        case 'propose': applyPropose(cp, outs, schema, rule); break;
         case 'code': applyCode(cp, outs, schema); break;
         case 'contra2': applyContra(cp, 'code', outs, schema); break;
+        case 'code2': applyCode(cp, outs, schema, 2); break;
+        case 'contra3': applyContra(cp, 'code', outs, schema, 2); break;
       }
     }
   }
@@ -386,19 +417,19 @@ function stepParams(chain: V3Chain, step: StepName, prompt: StagePrompt, work: R
   return stageParams({
     stage: 'S4', mode: chain.mode, prompt, maxTokens: s.maxTokens, effort: STAGE_SETTINGS.S4.effort, snapshotRunId: chain.snapshot_run_id, s1RunId: chain.s1_run_id, plan: chain.plan,
     extra: {
-      model_env: chain.model_env[step],
+      model_env: modelEnvOf(chain, step),
       output_model: { id: 's4v3-flat-v1', expected_output_tokens: s.expectedOutput, fixed_max_tokens: s.maxTokens },
       span_rule: chain.span_rule, order_seed: chain.order_seed, upstream_run_id: chain.upstream_run_id, upstream_plan_sha256: chain.upstream_plan_sha256,
       ...(chain.pilot_sample_sha256 ? { pilot_sample_sha256: chain.pilot_sample_sha256 } : {}),
-      v3: { step, chain, requests: work.length, keys_sha256: keysSha(work) },
+      v3: { step, chain, requests: work.length, keys_sha256: keysSha(work), ...(ruleOfStep(step) === 'v2' ? { propose_rule: 'v2' } : {}) },
     },
   });
 }
 
 /** The model of a step, from its variable only (RT_MODEL_ALIGN, RT_MODEL_CONTRA or, in the recall check, RT_MODEL_RECALL). */
 export function stepModel(chain: V3Chain, step: StepName, env: Env): string {
-  const name = chain.model_env[step];
-  if (!name) throw new Error(`step ${step} is not part of chain ${chain.base}`);
+  const name = modelEnvOf(chain, step);
+  if (!name || !chainHasStep(chain, step)) throw new Error(`step ${step} is not part of chain ${chain.base}`);
   return requireEnv(name, env);
 }
 
@@ -423,12 +454,12 @@ export async function planV3Step(ctx: EngineCtx, o: PlanV3Options): Promise<V3Pl
   }
   if ((chain.role === 'recall_check') !== o.recall) throw new Error(`chain ${o.base} is ${chain.role === 'recall_check' ? 'a recall check: add --recall-check' : 'not a recall check'}`);
   if (chain.mode !== o.mode) throw new Error(`chain ${o.base} is mode ${chain.mode}, not ${o.mode}`);
-  if (!chain.steps.includes(o.step)) throw new Error(`chain ${o.base} has no ${o.step} step (the recall check runs ${RECALL_STEPS.join(', ')})`);
+  if (!chainHasStep(chain, o.step)) throw new Error(`chain ${o.base} has no ${o.step} step (the recall check runs ${RECALL_STEPS.join(', ')}${chain.steps.includes('code') ? ' and, under propose rule v2, code2' : ''})`);
   const model = stepModel(chain, o.step, o.env);
   if (chain.recall && model === chain.recall.primary_model) throw new RecallCheckError('the recall model is the model the primary run used; the recall check needs a different one');
   const prompt = promptOf(o.step);
   const snapshotRows = await readSnapshot(ctx.db, chain.snapshot_run_id);
-  const cps = await chainState(ctx, chain, o.step, snapshotRows);
+  const cps = await chainState(ctx, chain, o.step, snapshotRows, ruleOfStep(o.step));
   const work = cps.flatMap((cp) => requestsFor(o.step, cp).map((req) => ({ pair: cp.data.pair, req })));
   if (work.length === 0) throw new V3NoRequests(o.step, o.base);
   const runId = stepRunId(o.base, o.step);
@@ -436,7 +467,7 @@ export async function planV3Step(ctx: EngineCtx, o: PlanV3Options): Promise<V3Pl
   return {
     def, scope: chain.mode === 'pilot' ? 'pilot' : chain.mode === 'full' ? 'full' : null, snapshotRunId: chain.snapshot_run_id,
     params: stepParams(chain, o.step, prompt, work),
-    notes: [...notes, `align-v3 ${o.step} (${prompt.name}-${prompt.version}, ${chain.model_env[o.step]}): ${work.length} requests over ${new Set(work.map((w) => w.pair.idx)).size} of ${cps.length} pairs; max_tokens ${S4V3.steps[o.step].maxTokens.toLocaleString('en-US')} each`],
+    notes: [...notes, `align-v3 ${o.step} (${prompt.name}-${prompt.version}, ${modelEnvOf(chain, o.step)}${ruleOfStep(o.step) === 'v2' ? ', propose rule v2' : ''}): ${work.length} requests over ${new Set(work.map((w) => w.pair.idx)).size} of ${cps.length} pairs; max_tokens ${S4V3.steps[o.step].maxTokens.toLocaleString('en-US')} each`],
   };
 }
 
@@ -448,7 +479,7 @@ export async function v3StepFromRun(ctx: EngineCtx, run: RunRow): Promise<StageD
   const step = v3.step;
   const prompt = promptOfRun(run, S4V3.steps[step].promptName);
   if (!run.model) throw new Error(`run ${run.id} has no model recorded`);
-  const cps = await chainState(ctx, v3.chain, step);
+  const cps = await chainState(ctx, v3.chain, step, undefined, ruleOfStep(step));
   const work = cps.flatMap((cp) => requestsFor(step, cp, step === 'map' ? prompt : undefined).map((req) => ({ pair: cp.data.pair, req })));
   if (keysSha(work) !== v3.keys_sha256) throw new Error(`run ${run.id}: the runs before it no longer give the recorded requests; refusing`);
   return makeStepStage({ db: ctx.db, runId: run.id, step, model: run.model, prompt, snapshotRunId: v3.chain.snapshot_run_id, role: v3.chain.role, work });
@@ -486,20 +517,21 @@ export async function planCompose(ctx: EngineCtx, o: { mode: StudyMode; base: st
   if ((chain.role === 'recall_check') !== o.recall) throw new Error(`chain ${o.base} is ${chain.role === 'recall_check' ? 'a recall check: add --recall-check' : 'not a recall check'}`);
   if (chain.mode !== o.mode) throw new Error(`chain ${o.base} is mode ${chain.mode}, not ${o.mode}`);
   const model = stepModel(chain, 'map', o.env);
-  const cps = await chainState(ctx, chain, 'compose');
+  const rule = proposeRuleOf(version);
+  const cps = await chainState(ctx, chain, 'compose', undefined, rule);
   const composed: ComposedRow[] = [];
   const rows: Array<Record<string, unknown>> = [];
   for (const cp of cps) for (const r of composeRows(cp)) { composed.push(r); rows.push(dbRow(chain, runId, cp.data.pair, r)); }
   const review = cps.flatMap(reviewItemsStored);
   const prompt = promptOf('parts');
   const stepRuns: Record<string, string | null> = {};
-  for (const s of chain.steps) stepRuns[s] = (await fetchRun(ctx.db, stepRunId(o.base, s))) ? stepRunId(o.base, s) : null;       // null: the step had no request
+  for (const s of stepOrder(rule).filter((x) => chainHasStep(chain, x))) stepRuns[s] = (await fetchRun(ctx.db, stepRunId(o.base, s))) ? stepRunId(o.base, s) : null;       // null: the step had no request
   const params = stageParams({
     stage: 'S4', mode: chain.mode, prompt, maxTokens: S4V3.steps.parts.maxTokens, effort: STAGE_SETTINGS.S4.effort, snapshotRunId: chain.snapshot_run_id, s1RunId: chain.s1_run_id, plan: chain.plan,
     extra: {
       model_env: chain.model_env.map, span_rule: chain.span_rule, order_seed: chain.order_seed, upstream_run_id: chain.upstream_run_id, upstream_plan_sha256: chain.upstream_plan_sha256,
       ...(chain.pilot_sample_sha256 ? { pilot_sample_sha256: chain.pilot_sample_sha256 } : {}),
-      v3: { step: 'compose', compose_version: version, chain, step_runs: stepRuns, rows: rows.length, review, flags: flagsOf(cps) },
+      v3: { step: 'compose', compose_version: version, propose_rule: rule, chain, step_runs: stepRuns, rows: rows.length, review, flags: flagsOf(cps) },
       ...(chain.recall ? {
         recall_check: recallParams({ primaryRunId: chain.recall.primary_run_id, primaryModel: chain.recall.primary_model, modelEnv: String(chain.model_env.map), seed: chain.recall.seed, sampleSize: chain.recall.sample_size, poolSize: chain.recall.pool_pairs, pairIds: chain.recall.pair_ids }),
       } : {}),
@@ -591,7 +623,8 @@ export async function readV3Review(ctx: EngineCtx, composedRun: RunRow, o: { rec
   const items = v3ReviewOf(composedRun);
   if (items === null) throw new Error(`run ${composedRun.id} is not an align-v3 composed run`);
   if (o.recheck) {
-    const again = (await chainState(ctx, composedRun.params.v3.chain as V3Chain, 'compose')).flatMap(reviewItemsStored);
+    const rule = (composedRun.params.v3.propose_rule as ProposeRule | undefined) ?? 'v1';
+    const again = (await chainState(ctx, composedRun.params.v3.chain as V3Chain, 'compose', undefined, rule)).flatMap(reviewItemsStored);
     if (canonicalJson(again) !== canonicalJson(items)) throw new Error(`run ${composedRun.id}: its step runs no longer give the review items it recorded; refusing`);
   }
   return items;

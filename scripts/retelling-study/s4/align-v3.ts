@@ -16,6 +16,13 @@
  * Compose is code only: when its rules change, compose the same step runs again with --compose-version c2 (a new composed run id); no step
  * is paid for again. The readers (s6, s7, s8b) take the composed run id.
  *
+ * Propose rule v2 (build note 26; compose c2 and later, lib/config.ts S4V3.proposeRules): after contra2, two more paid steps decide only the
+ * proposals v2 keeps and v1 did not, then compose c2 reads every step:
+ *
+ *   ... --step code2   --estimate --budget-usd <cap> / --submit / --resume      (RT_MODEL_ALIGN, the code step's model)
+ *   ... --step contra3 --estimate --budget-usd <cap> / --submit / --resume      (RT_MODEL_CONTRA; often nothing to send)
+ *   ... --step compose --compose-version c2 --estimate / --resume
+ *
  * --estimate counts input tokens with the free countTokens endpoint (an API call, no spend) and records an 'estimated' rt_runs row; with
  * --dry-run it makes no API call and writes nothing (characters / 3.5). Models come from RT_MODEL_ALIGN (map, parts, propose, code),
  * RT_MODEL_CONTRA (contra1, contra2) and RT_MODEL_RECALL (recall check): no model id is written in code.
@@ -28,11 +35,21 @@ import { collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submi
 import { formatUsd, priceFor } from '../lib/model';
 import { createRtServiceClient, rtTablesExist } from '../lib/supabase';
 import { modeOf, type CliDeps } from '../lib/stage-cli';
-import { V3NoRequests, planCompose, planV3Step, recordCompose, stepModel, stepRunId, v3StepFromRun, writeCompose, type V3Chain } from './v3-stage';
+import { V3NoRequests, chainHasStep, modelEnvOf, planCompose, planV3Step, recordCompose, stepModel, stepOrder, stepRunId, v3StepFromRun, writeCompose, type V3Chain } from './v3-stage';
 import type { StepName } from './v3-logic';
 
 const SCRIPT = 's4/align-v3.ts';
-const STEPS = ['map', 'parts', 'contra1', 'propose', 'code', 'contra2', 'compose'] as const;
+const STEPS = ['map', 'parts', 'contra1', 'propose', 'code', 'contra2', 'code2', 'contra3', 'compose'] as const;
+
+/** The step after `step` in a chain (v2's code2 / contra3 after its own steps), or compose; and the compose version to give then. */
+function nextStep(chain: Pick<V3Chain, 'steps'> | undefined, step: StepName): { next: StepName | 'compose'; composeVersion: string | null } {
+  const order = stepOrder('v2').filter((s) => (chain ? chainHasStep(chain, s) : true));
+  const i = order.indexOf(step);
+  const next = i >= 0 ? order[i + 1] : undefined;
+  if (next === undefined) return { next: 'compose', composeVersion: 'c2' };
+  // after the chain's own steps: compose c1 (rule v1), or go on with code2 for rule v2
+  return { next, composeVersion: null };
+}
 
 export const OPTIONS: Record<string, OptDef> = {
   pilot: { type: 'boolean', help: 'the pilot cohort' },
@@ -116,11 +133,9 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
       planned = await planV3Step(ctx, { step: step as StepName, mode, base, upstream: str(v['upstream-run']), recall, pilotShaFile: path.join(deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..'), PILOT_SHA_RELATIVE_PATH), env });
     } catch (e) {
       if (!(e instanceof V3NoRequests)) throw e;
-      const chain = await fetchRun(db, stepRunId(base, 'map'));
-      const steps = ((chain?.params.v3?.chain as V3Chain | undefined)?.steps ?? []) as StepName[];
-      const next = steps[steps.indexOf(step as StepName) + 1];
+      const mapRun = await fetchRun(db, stepRunId(base, 'map'));
       log(`  ${e.message}. Nothing was written and no API call was made ($0).`);
-      log(`  next: ${SCRIPT} --${mode === 'long_run' ? 'long-run' : mode} --step ${next ?? 'compose'} --run-id ${base}${recall ? ' --recall-check' : ''} --estimate${next ? ' --budget-usd <cap>' : ''}`);
+      logNext(log, mode, base, recall, mapRun?.params.v3?.chain as V3Chain | undefined, step as StepName);
       return;
     }
     priceFor(planned.def.model);
@@ -140,7 +155,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   const chain = run.params.v3?.chain as V3Chain | undefined;
   if (run.stage !== 'S4' || run.params.v3?.step !== step || !chain) throw new CliError(`run ${runId} is not the align-v3 ${step} step run`);
   if ((chain.role === 'recall_check') !== recall) throw new CliError(`run ${runId} ${chain.role === 'recall_check' ? 'is a recall check; add --recall-check' : 'is not a recall check'}`);
-  if (run.model !== stepModel(chain, step as StepName, env)) throw new CliError(`the model in ${chain.model_env[step as StepName]} differs from the one run ${runId} was estimated with; refusing (a model change needs a new estimate)`);
+  if (run.model !== stepModel(chain, step as StepName, env)) throw new CliError(`the model in ${modelEnvOf(chain, step as StepName)} differs from the one run ${runId} was estimated with; refusing (a model change needs a new estimate)`);
   const def = await v3StepFromRun(ctx, run);
   if (action === 'submit') {
     const r = await submitRun(ctx, def, run, { budgetUsd, adoptBatch: str(v['adopt-batch']) });
@@ -153,10 +168,16 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
   if (res.allowanceExhausted.length) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (${'retry_allowance_exhausted'}): they follow the align-v3 failure rules and are counted in the compose flow`);
   if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${SCRIPT} ${flags} --submit --budget-usd ${run.budget_usd} (retries stay within the cap)`);
-  if (res.status === 'completed') {
-    const next = chain.steps[chain.steps.indexOf(step as StepName) + 1];
-    log(`  next: ${SCRIPT} --${mode === 'long_run' ? 'long-run' : mode} --step ${next ?? 'compose'} --run-id ${base}${recall ? ' --recall-check' : ''} --estimate${next ? ' --budget-usd <cap>' : ''}`);
-  }
+  if (res.status === 'completed') logNext(log, mode, base, recall, chain, step as StepName);
+}
+
+function logNext(log: (l: string) => void, mode: string, base: string, recall: boolean, chain: V3Chain | undefined, step: StepName): void {
+  const head = `${SCRIPT} --${mode === 'long_run' ? 'long-run' : mode}`;
+  const tail = `--run-id ${base}${recall ? ' --recall-check' : ''} --estimate`;
+  const { next, composeVersion } = nextStep(chain, step);
+  if (next === 'compose') { log(`  next: ${head} --step compose ${tail} --compose-version ${composeVersion}`); return; }
+  if (chain && chain.steps.includes(step) && !chain.steps.includes(next)) log(`  next: ${head} --step compose ${tail} (c1, propose rule v1), or for propose rule v2: ${head} --step ${next} ${tail} --budget-usd <cap>`);
+  else log(`  next: ${head} --step ${next} ${tail} --budget-usd <cap>`);
 }
 
 if (isDirectRun('s4/align-v3') || isDirectRun('s4\\align-v3')) runCli(main);

@@ -114,7 +114,7 @@ export async function worldUpToS3(v3: Answerer) {
   const client = new FakeAnthropic((id, user) => {
     if (id.includes('_s2_')) return s2Answer(/_([abc]\d)_s2_\d+$/.exec(id)![1]);
     if (id.includes('_s3_')) return s3Answer;
-    const m = /^.+?-(?:map|parts|contra1|propose|code|contra2)_(.+)_([a-z0-9]+)_(\d+)$/.exec(id);
+    const m = /^.+?-(?:map|parts|contra1|propose|code|contra2|code2|contra3)_(.+)_([a-z0-9]+)_(\d+)$/.exec(id);
     if (!m) throw new Error(`unexpected custom_id ${id}`);
     return v3(m[2], m[1], Number(m[3]), user);
   });

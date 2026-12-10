@@ -727,6 +727,14 @@ chunks already written), under the run id `<base>-c1`; `--compose-version c2, ..
 rules without paying for any step. s6, s7, s8b, the flow report and the recall comparison read the composed run like any S4
 run and refuse a step run. `s4/align.ts` refuses align-v3 runs.
 
+Propose rule (build note 26): the rule that turns step-3 proposals into pairs is chosen per compose version
+(`S4V3.proposeRules`). `c1` uses v1: a detail with more than one partner has every proposal dropped. `c2` uses v2, which
+keeps v1's proposals and adds two kinds of pair. The first is a pair both requests able to see it proposed, when neither
+detail has another such pair. The second is a pair whose `id` / `candidate_id` came back swapped, when it has no rival.
+v2's additions are decided by two extra step runs, `<base>-code2` (step 3 on the additions only; the code step's model: `RT_MODEL_ALIGN`, or `RT_MODEL_RECALL` in a recall check) and
+`<base>-contra3` (step 4 on code2's CONTRADICTORY; `RT_MODEL_CONTRA`). Existing step runs are not touched, and c1 still
+rebuilds the same rows. `params.v3.propose_rule` records the rule of a composed run.
+
 Map start quotes (map-v2, build note 25 of the design): exact first, else a recorded tolerant match (`S4V3.startTolerance`: at
 least 8 words, fillers dropped, at most max(1, 10%) words different, one place only, closer than in the other telling). An
 answer is retried only when more than 20% of its starts stay unplaced; a start that stays unplaced makes that part's coverage
@@ -740,8 +748,8 @@ review with step 4's answer: the composed run records them in `params.v3.review`
 S7 counts an owner-confirmed one as CONTRADICTORY whatever step 4 made of it.
 
 Step runs store one receipt row per response (story_part `v3:<key>`, valid false); their answers are re-parsed from the
-raw responses. Models: `RT_MODEL_ALIGN` (map, parts, propose, code), `RT_MODEL_CONTRA` (contra1, contra2), `RT_MODEL_RECALL`
-for the recall check (steps map, parts, propose, code; no contra steps).
+raw responses. Models: `RT_MODEL_ALIGN` (map, parts, propose, code, code2), `RT_MODEL_CONTRA` (contra1, contra2, contra3), `RT_MODEL_RECALL`
+for the recall check (steps map, parts, propose, code, and code2 for a c2; no contra steps).
 
 ```bash
 R="npx ts-node --transpile-only --project scripts/tsconfig.json scripts/retelling-study"
@@ -753,8 +761,12 @@ $R/s4/align-v3.ts --pilot --run-id $B --step map --resume
 # ... the same three commands for parts, contra1, propose, code, contra2 (no --upstream-run)
 $R/s4/align-v3.ts --pilot --run-id $B --step compose --estimate   # records the $0 run
 $R/s4/align-v3.ts --pilot --run-id $B --step compose --resume     # writes the rows, prints the flow
+# propose rule v2 (build note 26): two extra paid steps on the same base, then compose c2
+$R/s4/align-v3.ts --pilot --run-id $B --step code2 --estimate --budget-usd <CAP>     # then --submit --budget-usd <CAP>, then --resume
+$R/s4/align-v3.ts --pilot --run-id $B --step contra3 --estimate --budget-usd <CAP>   # then --submit --budget-usd <CAP>, then --resume
+$R/s4/align-v3.ts --pilot --run-id $B --step compose --compose-version c2 --estimate
+$R/s4/align-v3.ts --pilot --run-id $B --step compose --compose-version c2 --resume
 # recall check (own base): steps map, parts, propose, code, compose; map reads the primary composed run
-$R/s4/align-v3.ts --pilot --run-id $B --step compose --compose-version c2 --estimate   # only if the compose rules change
 $R/s4/align-v3.ts --pilot --recall-check --run-id <recall base> --step map --upstream-run $B-c1 --estimate --budget-usd <CAP>
 ```
 

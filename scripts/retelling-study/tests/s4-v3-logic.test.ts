@@ -85,8 +85,13 @@ describe('align-v3 prompts and schemas', () => {
   });
   it('max_tokens per step are the §13 values, and no align-v3 code file names a model id', () => {
     // first-attempt values (review of 2026-12-09); a retry after a truncation doubles them (the engine's raisedMaxTokens)
-    expect(Object.fromEntries(Object.entries(S4V3.steps).map(([k, v]) => [k, v.maxTokens]))).toEqual({ map: 32000, parts: 16000, contra1: 8000, propose: 16000, code: 16000, contra2: 8000 });
-    expect(new Set(Object.values(S4V3.steps).map((x) => x.passTag)).size).toBe(6);
+    expect(Object.fromEntries(Object.entries(S4V3.steps).map(([k, v]) => [k, v.maxTokens]))).toEqual({ map: 32000, parts: 16000, contra1: 8000, propose: 16000, code: 16000, contra2: 8000, code2: 16000, contra3: 8000 });
+    expect(new Set(Object.values(S4V3.steps).map((x) => x.passTag)).size).toBe(8);
+    // code2 and contra3 repeat code and contra-2: the same prompt, model variable and max_tokens
+    for (const [x, of] of [['code2', 'code'], ['contra3', 'contra2']] as const) {
+      const a = S4V3.steps[x], b = S4V3.steps[of];
+      expect([a.promptName, a.promptVersion, a.modelEnv, a.maxTokens]).toEqual([b.promptName, b.promptVersion, b.modelEnv, b.maxTokens]);
+    }
     expect(S4V3.steps.contra1.modelEnv).toBe('RT_MODEL_CONTRA');
     const dir = path.join(__dirname, '..', 's4');
     for (const f of readdirSync(dir).filter((x) => x.startsWith('v3-') || x === 'align-v3.ts')) expect(readFileSync(path.join(dir, f), 'utf8')).not.toMatch(/claude-(haiku|sonnet|opus|fable)/);
@@ -563,5 +568,119 @@ describe('map-v2 (build note 25): tolerant start quotes, unknown coverage, the 2
       const row = { ...rest, run_id: 'x', snapshot_run_id: 's', check_role: 'primary', pair_id: 'P0001:va:vb', person_code: 'P0001', pair_kind: 'consecutive', video_id_a: 'va', video_id_b: 'vb', attempt: 1, model: p.model, prompt_hash: 'h' };
       expect(checkRow('rt_alignments', row, tables)).toBeNull();
     }
+  });
+});
+
+describe('propose rule v2 (build note 26): two-request winners and swapped ids, on top of v1', () => {
+  const ans = (pairs: Array<Record<string, unknown>>, unmatched: string[]) => JSON.stringify({ pairs, others: [], unmatched });
+  /** unit "one" (A1-A3, B1-B3) with nothing paired by step 2; unit "two" holds A4 only */
+  const ready = () => {
+    const A = side('A', 200, [[10, 1], [20, 2], [30, 3], [150, 4]]), B = side('B', 200, [[10, 11], [20, 12], [30, 13]]);
+    const cp = newChainPair(pairData(A, B));
+    applyMap(cp, ok(mapDoc([{ label: 'one', a: 0, b: 0 }, { label: 'two', a: 120, b: null }]), 1, 'map'), map.schema);
+    applyParts(cp, new Map([['p0-u0', ok(ans([], ['A1', 'A2', 'A3', 'B1', 'B2', 'B3']), 2)]]), align.schema);
+    applyContra(cp, 'parts', new Map(), contra.schema);
+    return cp;
+  };
+  /** the propose answers by request: 'a0' (A1-A3 against B1-B3), 'a1' (A4 against B1-B3), 'b0' (B1-B3 against A1-A4) */
+  const propose = (cp: ReturnType<typeof ready>, by: Record<string, Array<{ id: string; candidate_id: string }>>, rule: 'v1' | 'v2') => {
+    const reqs = proposeRequests(cp, match.schema);
+    expect(reqs.map((r) => r.key)).toEqual(['p0-a0-0', 'p0-a1-0', 'p0-b0-0']);
+    applyPropose(cp, new Map(reqs.map((r) => [r.key, ok(JSON.stringify({ proposals: by[r.key.slice(3, 5)] ?? [] }), 3)])), match.schema, rule);
+  };
+  const labels = (xs: Array<{ a: { label: string }; b: { label: string } }>) => xs.map((p) => `${p.a.label}-${p.b.label}`);
+  // A1-B1 by both requests and alone (v1 keeps it); A2-B2 by both requests, but A4-B2 by one: v1 drops both, v2 keeps A2-B2;
+  // a0 swaps the ids of A3-B3 (v1: unknown id; v2: read back, and alone)
+  const by = {
+    a0: [{ id: 'A1', candidate_id: 'B1' }, { id: 'A2', candidate_id: 'B2' }, { id: 'B3', candidate_id: 'A3' }],
+    a1: [{ id: 'A4', candidate_id: 'B2' }],
+    b0: [{ id: 'B1', candidate_id: 'A1' }, { id: 'B2', candidate_id: 'A2' }],
+  };
+  it('v1 is unchanged: any conflict drops every proposal of the detail, swapped ids are unknown, and there is no second list', () => {
+    const cp = ready();
+    propose(cp, by, 'v1');
+    expect(labels(cp.proposals)).toEqual(['A1-B1']);
+    expect(cp.proposals2).toEqual([]);
+    expect(cp.counts).toMatchObject({ 'propose.dropped.conflict': 2, 'propose.dropped.proposal_unknown_id': 1, 'propose.duplicate': 2, 'propose.kept': 1 });
+    expect(Object.keys(cp.counts).some((k) => k.startsWith('propose.v2.'))).toBe(false);
+  });
+  it('v2 keeps v1\'s proposals and adds the two-request winner and the swapped pair read back; a one-request rival stays dropped', () => {
+    const cp = ready();
+    propose(cp, by, 'v2');
+    expect(labels(cp.proposals)).toEqual(['A1-B1']);
+    expect(labels(cp.proposals2)).toEqual(['A2-B2', 'A3-B3']);
+    expect(cp.counts).toMatchObject({
+      'propose.kept': 1, 'propose.v2.added': 2, 'propose.v2.added.both_requests': 1, 'propose.v2.added.swapped_read_back': 1,
+      'propose.v2.dropped.one_request_in_conflict': 1, 'propose.v2.swapped_read_back': 1,
+    });
+    // the code run decides v1's proposals, the code2 run only v2's additions: each chunks its own list, so the keys never shift
+    expect(codeRequests(cp, align.schema).map((r) => r.key)).toEqual(['p0-q0']);
+    expect(codeRequests(cp, align.schema)[0].user).toMatch(/- A1 and B1\n/);
+    const c2 = codeRequests(cp, align.schema, 2);
+    expect(c2.map((r) => r.key)).toEqual(['p0-q0']);
+    expect(c2[0].user).toMatch(/- A2 and B2\n- A3 and B3\n/);
+    expect(c2[0].user).not.toMatch(/A1 and B1/);
+  });
+  it('v2 drops a detail with two two-request partners, a split detail, a pair step 4 called not_same, and a read-back pair touching a v1 proposal', () => {
+    // A1 proposed with B1 and with B2, each by both requests
+    const two = ready();
+    propose(two, { a0: [{ id: 'A1', candidate_id: 'B1' }, { id: 'A1', candidate_id: 'B2' }], b0: [{ id: 'B1', candidate_id: 'A1' }, { id: 'B2', candidate_id: 'A1' }] }, 'v2');
+    expect(two.proposals).toEqual([]);
+    expect(two.proposals2).toEqual([]);
+    expect(two.counts['propose.v2.dropped.both_requests_but_another']).toBe(2);
+    // split: A2 with B2 by one request, with B3 by the other
+    const split = ready();
+    propose(split, { a0: [{ id: 'A2', candidate_id: 'B2' }], b0: [{ id: 'B3', candidate_id: 'A2' }] }, 'v2');
+    expect(split.proposals2).toEqual([]);
+    expect(split.counts['propose.v2.dropped.one_request_in_conflict']).toBe(2);
+    // a pair step 4 called not_same is never proposed again, whoever proposed it
+    const no = ready();
+    no.rejected.add('A1|B1');
+    propose(no, { a0: [{ id: 'A1', candidate_id: 'B1' }, { id: 'A1', candidate_id: 'B2' }], b0: [{ id: 'B1', candidate_id: 'A1' }] }, 'v2');
+    // A1-B1 (both requests) is rejected; A1-B2 is then A1's only partner: v1 keeps it, and v2 adds nothing
+    expect(labels(no.proposals)).toEqual(['A1-B2']);
+    expect(no.proposals2).toEqual([]);
+    expect(no.counts['propose.dropped.rejected_by_contra']).toBe(1);
+    // touching: v1 keeps A1-B1; b0 also gives A1-B2 with swapped ids
+    const touch = ready();
+    propose(touch, { a0: [{ id: 'A1', candidate_id: 'B1' }], b0: [{ id: 'B1', candidate_id: 'A1' }, { id: 'A1', candidate_id: 'B2' }] }, 'v2');
+    expect(labels(touch.proposals)).toEqual(['A1-B1']);
+    expect(touch.proposals2).toEqual([]);
+    expect(touch.counts['propose.v2.dropped.touches_v1_proposal']).toBe(1);
+  });
+  it('code2 pairs only its own proposals (round 2), contra3 checks only their CONTRADICTORY, and the composed rows and review take both rounds', () => {
+    const cp = ready();
+    propose(cp, by, 'v2');
+    applyCode(cp, new Map([['p0-q0', ok(ans([{ a_id: 'A1', b_id: 'B1', change_code: 'CONTRADICTORY', similar_subtype: null }], []), 5)]]), align.schema);
+    expect(contraRequests(cp, 'code', contra.schema).map((r) => r.key)).toEqual(['p0-c0']);
+    applyContra(cp, 'code', new Map([['p0-c0', ok(JSON.stringify({ answer: 'keep', similar_subtype: null, reason: 'x' }), 6)]]), contra.schema);
+    expect(contraRequests(cp, 'code', contra.schema, 2)).toEqual([]);
+    applyCode(cp, new Map([['p0-q0', ok(ans([{ a_id: 'A2', b_id: 'B2', change_code: 'CONTRADICTORY', similar_subtype: null }], ['A3', 'B3']), 7)]]), align.schema, 2);
+    // contra3 sees code2's CONTRADICTORY only (A1-B1 of round 1 was checked by contra-2)
+    const c3 = contraRequests(cp, 'code', contra.schema, 2);
+    expect(c3.map((r) => r.key)).toEqual(['p0-c0']);
+    expect(c3[0].user).toContain('A2');
+    applyContra(cp, 'code', new Map([['p0-c0', ok(JSON.stringify({ answer: 'similar', similar_subtype: 'MORE_SPECIFIC', reason: 'x' }), 8)]]), contra.schema, 2);
+    expect(cp.counts).toMatchObject({ 'code.pair.CONTRADICTORY': 1, 'code2.pair.CONTRADICTORY': 1, 'code2.requests': 1, 'contra2.answer.keep.BACKSTORY': 1, 'contra3.answer.similar.BACKSTORY': 1 });
+    const rows = composeRows(cp);
+    expect(rows.find((r) => r.detail_id_a === 1)).toMatchObject({ change_code: 'CONTRADICTORY', valid: true });
+    expect(rows.find((r) => r.detail_id_a === 2)).toMatchObject({ change_code: 'SIMILAR', similar_subtype: 'MORE_SPECIFIC', valid: true, prov: { rawId: 8 } });
+    expect(rows.filter((r) => r.detail_id_a === 3 || r.detail_id_b === 13).every((r) => r.valid && r.change_code !== 'CONSISTENT')).toBe(true);
+    expect(reviewItemsStored(cp).map((x) => `${x.detail_id_a}:${x.source}:${x.contra}:${x.result}`)).toEqual(['1:code:keep:CONTRADICTORY', '2:code:similar:SIMILAR']);
+    // every composed row of both rounds passes the migration's CHECK constraints
+    const tables = { rt_prompts: [{ sha256: 'h' }], rt_snapshot: [{ run_id: 's', video_id: 'va' }, { run_id: 's', video_id: 'vb' }], rt_details: [1, 2, 3, 4].map((id) => ({ id, video_id: 'va' })).concat([11, 12, 13].map((id) => ({ id, video_id: 'vb' }))) };
+    for (const r of rows) {
+      const { prov: p, ...rest } = r;
+      const row = { ...rest, run_id: 'x', snapshot_run_id: 's', check_role: 'primary', pair_id: 'P0001:va:vb', person_code: 'P0001', pair_kind: 'consecutive', video_id_a: 'va', video_id_b: 'vb', attempt: 1, model: p.model, prompt_hash: 'h' };
+      expect(checkRow('rt_alignments', row, tables)).toBeNull();
+    }
+    // a failed code2 request flags the pair, and its proposals stay unpaired
+    const f = ready();
+    propose(f, by, 'v2');
+    applyCode(f, new Map([['p0-q0', ok(ans([], ['A1', 'B1']), 5)]]), align.schema);
+    applyCode(f, new Map([['p0-q0', { ok: false, error: 'retry_allowance_exhausted', prov: prov(9) } as Outcome]]), align.schema, 2);
+    expect(f.step3Failed).toBe(true);
+    expect(f.counts['code2.failed.retry_allowance_exhausted']).toBe(1);
+    expect(flagsOf([f]).step3_failed).toEqual(['P0001:va:vb']);
   });
 });

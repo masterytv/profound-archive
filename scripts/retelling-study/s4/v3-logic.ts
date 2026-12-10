@@ -494,7 +494,11 @@ export function checkAlignV3(r: AlignV3Parse): { ok: true } | { ok: false; error
   return r.unaccounted.length > 0 ? { ok: false, error: DETAIL_UNACCOUNTED } : { ok: true };
 }
 
-export type ProposeParse = { kind: 'bad'; error: string } | { kind: 'ok'; proposals: Array<{ x: V3Detail; y: V3Detail }>; dropped: Dropped };
+/**
+ * `swapped`: proposals whose id names a detail of the candidate list and whose candidate_id one of the first list (the two ids swapped),
+ * read back as x / y. They are counted in dropped.proposal_unknown_id as well, as every rule before v2 does: only propose rule v2 uses them.
+ */
+export type ProposeParse = { kind: 'bad'; error: string } | { kind: 'ok'; proposals: Array<{ x: V3Detail; y: V3Detail }>; swapped: Array<{ x: V3Detail; y: V3Detail }>; dropped: Dropped };
 
 /** Proposals with known ids. Conflicts (a detail proposed with two partners) are left to applyPropose's one rule. */
 export function parsePropose(text: string, schema: JsonSchema, xs: ReadonlyArray<V3Detail>, ys: ReadonlyArray<V3Detail>): ProposeParse {
@@ -506,12 +510,18 @@ export function parsePropose(text: string, schema: JsonSchema, xs: ReadonlyArray
   const mx = new Map(xs.map((x) => [x.label, x])), my = new Map(ys.map((y) => [y.label, y]));
   const dropped: Dropped = {};
   const proposals: Array<{ x: V3Detail; y: V3Detail }> = [];
+  const swapped: Array<{ x: V3Detail; y: V3Detail }> = [];
   for (const p of d.proposals) {
     const x = mx.get(p.id), y = my.get(p.candidate_id);
-    if (!x || !y) { bump(dropped, 'proposal_unknown_id'); continue; }
+    if (!x || !y) {
+      bump(dropped, 'proposal_unknown_id');
+      const sx = mx.get(p.candidate_id), sy = my.get(p.id);
+      if (sx && sy) swapped.push({ x: sx, y: sy });
+      continue;
+    }
     proposals.push({ x, y });
   }
-  return { kind: 'ok', proposals, dropped };
+  return { kind: 'ok', proposals, swapped, dropped };
 }
 
 export type ContraAnswer = 'keep' | 'similar' | 'consistent' | 'not_same';
@@ -545,13 +555,26 @@ export function lastAnswer(out: Outcome, cause: string): { text: string; prov: P
   return (out.cause ?? out.error) === cause ? { text: out.text, prov: out.prov } : null;
 }
 
-export type StepName = 'map' | 'parts' | 'contra1' | 'propose' | 'code' | 'contra2';
+export type StepName = 'map' | 'parts' | 'contra1' | 'propose' | 'code' | 'contra2' | 'code2' | 'contra3';
 export const PRIMARY_STEPS: readonly StepName[] = ['map', 'parts', 'contra1', 'propose', 'code', 'contra2'];
+/**
+ * Propose rule v2 only (build note 26): the extra step runs after a chain's own steps. code2 decides the proposals v2 keeps and v1 did not;
+ * contra3 checks the CONTRADICTORY code2 finds. Each repeats a step of the chain (`V2_STEP_OF`), with that step's prompt and model.
+ */
+export const V2_STEPS: readonly StepName[] = ['code2', 'contra3'];
+export const V2_STEP_OF: Readonly<Partial<Record<StepName, StepName>>> = { code2: 'code', contra3: 'contra2' };
+
+/** v1: a detail with more than one proposed partner loses every proposal (c1). v2: v1's proposals plus two-request winners and swapped ids read back. */
+export type ProposeRule = 'v1' | 'v2';
+/** The round of step 3 a pair comes from: 1 = the code run (v1's proposals), 2 = the code2 run (the proposals only v2 keeps). */
+export type CodeRound = 1 | 2;
 /** The recall check (§8a) runs steps 1 to 3 only, so it stays independent of step 4's model. */
 export const RECALL_STEPS: readonly StepName[] = ['map', 'parts', 'propose', 'code'];
 
 export interface FinalPair extends CodedPair {
   source: 'parts' | 'code';
+  /** source 'code': the round of step 3 it comes from (parts: 1) */
+  round: CodeRound;
   /** stored as story_part */
   storyPart: string;
   prov: Prov;
@@ -589,6 +612,8 @@ export interface ChainPair {
   rejected: Set<string>;
   review: ReviewItem[];
   proposals: Array<{ a: V3Detail; b: V3Detail }>;
+  /** propose rule v2 only: the proposals v2 keeps and v1 did not (decided by code2, never by the code run) */
+  proposals2: Array<{ a: V3Detail; b: V3Detail }>;
   /** a propose or code request of this pair failed: it keeps its step-2 rows and is flagged */
   step3Failed: boolean;
   /** the map answer used had start quotes that could not be placed (map-v2: those starts are unknown; map-v1: those parts count as not covered) */
@@ -606,7 +631,7 @@ export function newChainPair(data: V3PairData): ChainPair {
   if (unlocated) bump(counts, 'context.unlocated', unlocated);
   return {
     data, verdict: null, mapError: null, mapProv: null, evidence: null, units: [], unitOf: new Map(), unplaced: [], failedUnits: new Map(),
-    pairs: new Map(), others: new Map(), unaccounted: new Map(), rejected: new Set(), review: [], proposals: [], step3Failed: false,
+    pairs: new Map(), others: new Map(), unaccounted: new Map(), rejected: new Set(), review: [], proposals: [], proposals2: [], step3Failed: false,
     startUnverified: false, startTolerant: 0, contextUnlocated: unlocated, counts,
   };
 }
@@ -697,7 +722,7 @@ export function applyParts(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, sc
     for (const d of r.unaccounted) cp.unaccounted.set(d.label, got.prov);
     bump(cp.counts, 'parts.unaccounted_details', r.unaccounted.length);
     for (const p of r.pairs) {
-      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'parts', storyPart: u.label, prov: got.prov, contra: null, contraSubtype: null });
+      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'parts', round: 1, storyPart: u.label, prov: got.prov, contra: null, contraSubtype: null });
       bump(cp.counts, `parts.pair.${p.code}`);
     }
     for (const o of r.others) {
@@ -708,13 +733,14 @@ export function applyParts(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, sc
 }
 
 // step 4 (contra-1 after parts, contra-2 after code)
-function contraTargets(cp: ChainPair, source: 'parts' | 'code'): FinalPair[] {
-  return [...cp.pairs.values()].filter((p) => p.source === source && p.code === 'CONTRADICTORY')
+function contraTargets(cp: ChainPair, source: 'parts' | 'code', round: CodeRound): FinalPair[] {
+  return [...cp.pairs.values()].filter((p) => p.source === source && (source === 'parts' || p.round === round) && p.code === 'CONTRADICTORY')
     .sort((x, y) => labelNo(x.a.label) - labelNo(y.a.label) || labelNo(x.b.label) - labelNo(y.b.label));
 }
 
-export function contraRequests(cp: ChainPair, source: 'parts' | 'code', schema: JsonSchema): StepRequest[] {
-  return contraTargets(cp, source).map((p, n) => {
+/** `round`: step 3's round whose CONTRADICTORY are checked (source 'code': 1 = contra-2, 2 = contra3). */
+export function contraRequests(cp: ChainPair, source: 'parts' | 'code', schema: JsonSchema, round: CodeRound = 1): StepRequest[] {
+  return contraTargets(cp, source, round).map((p, n) => {
     const user = contraUserMessage(p.a, p.b);
     return { key: `${K(cp)}-c${n}`, user, words: words(user), check: (t: string) => { const r = parseContra(t, schema); return r.kind === 'ok' ? { ok: true as const } : { ok: false as const, error: r.error }; } };
   });
@@ -729,9 +755,9 @@ const segOf = (p: { a: V3Detail; b: V3Detail }) => (p.a.part === p.b.part ? p.a.
  * A failed request keeps CONTRADICTORY. EVERY CONTRADICTORY of step 2 or 3 goes to the owner's review with step 4's answer and result.
  * `outs` null: the chain has no step 4 (the recall check); the CONTRADICTORY are listed for review without an answer.
  */
-export function applyContra(cp: ChainPair, source: 'parts' | 'code', outs: ReadonlyMap<string, Outcome> | null, schema: JsonSchema): void {
-  const step = source === 'parts' ? 'contra1' : 'contra2';
-  for (const [n, p] of contraTargets(cp, source).entries()) {
+export function applyContra(cp: ChainPair, source: 'parts' | 'code', outs: ReadonlyMap<string, Outcome> | null, schema: JsonSchema, round: CodeRound = 1): void {
+  const step = source === 'parts' ? 'contra1' : round === 1 ? 'contra2' : 'contra3';
+  for (const [n, p] of contraTargets(cp, source, round).entries()) {
     const item = (result: ReviewResult, resultSubtype: SimilarSubtype | null): ReviewItem => ({ a: p.a, b: p.b, source, contra: p.contra, contraSubtype: p.contraSubtype, storyPart: p.storyPart, result, resultSubtype });
     if (outs === null) { cp.review.push(item('CONTRADICTORY', null)); continue; }
     const out = outs.get(`${K(cp)}-c${n}`);
@@ -812,11 +838,19 @@ function proposeLists(cp: ChainPair, key: string): { xs: V3Detail[]; ys: V3Detai
 }
 
 /**
- * Step 3's proposals, with ONE conflict rule: a detail proposed with more than one partner (in one answer or across answers) has every
- * proposal of it dropped, counted. The same pair proposed twice (from both sides) is one proposal; a pair step 4 called not_same is dropped.
+ * Step 3's proposals. Rule v1 (c1), ONE conflict rule: a detail proposed with more than one partner (in one answer or across answers) has
+ * every proposal of it dropped, counted. The same pair proposed twice (from both sides) is one proposal; a pair step 4 called not_same is
+ * dropped. Its result is cp.proposals, decided by the code run, under every rule.
+ *
+ * Rule v2 (c2 and later; build note 26) adds cp.proposals2, decided by the code2 run. Exactly two requests can see a pair: the A-side request
+ * of its A detail and the B-side request of its B detail (neighbouring units, both ways). Among the open pairs (proposed, swapped ids read
+ * back, not rejected by step 4), v2 adds a pair that v1 did not keep when neither detail is in a v1 proposal and EITHER neither detail has
+ * another partner (only a pair read back from swapped ids can be such) OR both requests proposed it and neither detail has another pair
+ * both requests proposed. Everything else stays dropped. So v2's proposals are v1's plus additions, all one-to-one.
  */
-export function applyPropose(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema): void {
-  const raw: Array<{ a: V3Detail; b: V3Detail }> = [];
+export function applyPropose(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema, rule: ProposeRule = 'v1'): void {
+  const raw: Array<{ a: V3Detail; b: V3Detail; key: string; swapped: boolean }> = [];
+  const asPair = (p: { x: V3Detail; y: V3Detail }) => (sideOf(p.x.label) === 'A' ? { a: p.x, b: p.y } : { a: p.y, b: p.x });
   for (const req of proposeRequests(cp, schema)) {
     const out = outs.get(req.key);
     if (!out) throw new Error(`propose step has no answer for ${req.key}`);
@@ -826,13 +860,16 @@ export function applyPropose(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, 
     const r = parsePropose(out.text, schema, xs, ys);
     if (r.kind !== 'ok') throw new Error(`propose answer ${req.key} was stored as usable but does not parse now (${r.error}); refusing`);
     for (const [k, n] of Object.entries(r.dropped)) bump(cp.counts, `propose.dropped.${k}`, n);
-    for (const p of r.proposals) raw.push(sideOf(p.x.label) === 'A' ? { a: p.x, b: p.y } : { a: p.y, b: p.x });
+    for (const p of r.proposals) raw.push({ ...asPair(p), key: req.key, swapped: false });
+    for (const p of r.swapped) raw.push({ ...asPair(p), key: req.key, swapped: true });
   }
+  // rule v1, on the proposals as given (swapped ids are not read back)
   const uniq = new Map<string, { a: V3Detail; b: V3Detail }>();
   for (const p of raw) {
+    if (p.swapped) continue;
     const k = pairLabel(p.a.label, p.b.label);
     if (uniq.has(k)) bump(cp.counts, 'propose.duplicate');
-    else uniq.set(k, p);
+    else uniq.set(k, { a: p.a, b: p.b });
   }
   const open = [...uniq].filter(([k]) => { const no = cp.rejected.has(k); if (no) bump(cp.counts, 'propose.dropped.rejected_by_contra'); return !no; }).map(([, p]) => p);
   const partners = new Map<string, number>();
@@ -842,15 +879,52 @@ export function applyPropose(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, 
     if ((partners.get(p.a.label) ?? 0) > 1 || (partners.get(p.b.label) ?? 0) > 1) bump(cp.counts, 'propose.dropped.conflict');
     else kept.push(p);
   }
-  kept.sort((x, y) => labelNo(x.a.label) - labelNo(y.a.label) || labelNo(x.b.label) - labelNo(y.b.label));
+  const byLabels = (x: { a: V3Detail; b: V3Detail }, y: { a: V3Detail; b: V3Detail }) => labelNo(x.a.label) - labelNo(y.a.label) || labelNo(x.b.label) - labelNo(y.b.label);
+  kept.sort(byLabels);
   cp.proposals = kept;
   bump(cp.counts, 'propose.kept', kept.length);
+  cp.proposals2 = [];
+  if (rule === 'v1') return;
+
+  // rule v2: votes are the requests that proposed a pair (swapped ids read back)
+  bump(cp.counts, 'propose.v2.pairs');
+  const votes = new Map<string, { a: V3Detail; b: V3Detail; keys: Set<string>; swappedOnly: boolean }>();
+  for (const p of raw) {
+    const k = pairLabel(p.a.label, p.b.label);
+    const v = votes.get(k) ?? votes.set(k, { a: p.a, b: p.b, keys: new Set(), swappedOnly: true }).get(k)!;
+    v.keys.add(p.key);
+    if (!p.swapped) v.swappedOnly = false;
+  }
+  bump(cp.counts, 'propose.v2.swapped_read_back', raw.filter((p) => p.swapped).length);
+  const open2 = [...votes].filter(([k]) => !cp.rejected.has(k)).map(([, v]) => v);
+  const all2 = new Map<string, number>(), two = new Map<string, number>();
+  for (const v of open2) for (const l of [v.a.label, v.b.label]) {
+    all2.set(l, (all2.get(l) ?? 0) + 1);
+    if (v.keys.size >= 2) two.set(l, (two.get(l) ?? 0) + 1);
+  }
+  const used = new Set(kept.flatMap((p) => [p.a.label, p.b.label]));
+  const keptKeys = new Set(kept.map((p) => pairLabel(p.a.label, p.b.label)));
+  const added: Array<{ a: V3Detail; b: V3Detail }> = [];
+  for (const v of open2) {
+    if (keptKeys.has(pairLabel(v.a.label, v.b.label))) continue;
+    if (used.has(v.a.label) || used.has(v.b.label)) { bump(cp.counts, 'propose.v2.dropped.touches_v1_proposal'); continue; }
+    const alone = all2.get(v.a.label) === 1 && all2.get(v.b.label) === 1;
+    const winner = v.keys.size >= 2 && two.get(v.a.label) === 1 && two.get(v.b.label) === 1;
+    if (alone) { added.push({ a: v.a, b: v.b }); bump(cp.counts, v.swappedOnly ? 'propose.v2.added.swapped_read_back' : 'propose.v2.added.alone'); }
+    else if (winner) { added.push({ a: v.a, b: v.b }); bump(cp.counts, 'propose.v2.added.both_requests'); }
+    else bump(cp.counts, v.keys.size >= 2 ? 'propose.v2.dropped.both_requests_but_another' : 'propose.v2.dropped.one_request_in_conflict');
+  }
+  added.sort(byLabels);
+  cp.proposals2 = added;
+  bump(cp.counts, 'propose.v2.added', added.length);
 }
 
 // step 3: code
-function codeChunks(cp: ChainPair): Array<Array<{ a: V3Detail; b: V3Detail }>> {
+/** Round 1 (the code run) decides v1's proposals, round 2 (the code2 run, rule v2 only) the proposals only v2 keeps: each run chunks its own list. */
+function codeChunks(cp: ChainPair, round: CodeRound): Array<Array<{ a: V3Detail; b: V3Detail }>> {
+  const list = round === 1 ? cp.proposals : cp.proposals2;
   const out: Array<Array<{ a: V3Detail; b: V3Detail }>> = [];
-  for (let i = 0; i < cp.proposals.length; i += S4V3.codeChunk) out.push(cp.proposals.slice(i, i + S4V3.codeChunk));
+  for (let i = 0; i < list.length; i += S4V3.codeChunk) out.push(list.slice(i, i + S4V3.codeChunk));
   return out;
 }
 const codeLists = (chunk: ReadonlyArray<{ a: V3Detail; b: V3Detail }>) => ({
@@ -859,36 +933,41 @@ const codeLists = (chunk: ReadonlyArray<{ a: V3Detail; b: V3Detail }>) => ({
   allowed: new Set(chunk.map((p) => pairLabel(p.a.label, p.b.label))),
 });
 
-export function codeRequests(cp: ChainPair, schema: JsonSchema): StepRequest[] {
-  return codeChunks(cp).map((chunk, n) => {
+export function codeRequests(cp: ChainPair, schema: JsonSchema, round: CodeRound = 1): StepRequest[] {
+  return codeChunks(cp, round).map((chunk, n) => {
     const l = codeLists(chunk);
     const user = codeUserMessage(l.a, l.b, chunk);
     return { key: `${K(cp)}-q${n}`, user, words: words(user), check: (t: string) => checkAlignV3(parseAlignV3(t, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false })) };
   });
 }
 
-export function applyCode(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema): void {
-  for (const [n, chunk] of codeChunks(cp).entries()) {
+/** `round` 1: the code run (counts 'code.'); 2: the code2 run (rule v2; counts 'code2.'). A failed request of either flags the pair. */
+export function applyCode(cp: ChainPair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema, round: CodeRound = 1): void {
+  const step = round === 1 ? 'code' : 'code2';
+  const wasFlagged = cp.step3Failed;
+  for (const [n, chunk] of codeChunks(cp, round).entries()) {
     const out = outs.get(`${K(cp)}-q${n}`);
-    if (!out) throw new Error(`code step has no answer for ${K(cp)}-q${n}`);
-    bump(cp.counts, 'code.requests');
+    if (!out) throw new Error(`${step} step has no answer for ${K(cp)}-q${n}`);
+    bump(cp.counts, `${step}.requests`);
     const got = alignText(out);
-    if (got === null) { cp.step3Failed = true; bump(cp.counts, `code.failed.${out.ok ? 'none' : out.error}`); continue; }
+    if (got === null) { cp.step3Failed = true; bump(cp.counts, `${step}.failed.${out.ok ? 'none' : out.error}`); continue; }
     const l = codeLists(chunk);
     const r = parseAlignV3(got.text, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false });
-    if (r.kind !== 'ok') throw new Error(`code answer ${K(cp)}-q${n} was stored as usable but does not parse now (${r.error}); refusing`);
-    for (const [k, c] of Object.entries(r.dropped)) bump(cp.counts, `code.dropped.${k}`, c);
-    if (got.last) bump(cp.counts, 'code.last_answer_with_unaccounted');
+    if (r.kind !== 'ok') throw new Error(`${step} answer ${K(cp)}-q${n} was stored as usable but does not parse now (${r.error}); refusing`);
+    for (const [k, c] of Object.entries(r.dropped)) bump(cp.counts, `${step}.dropped.${k}`, c);
+    if (got.last) bump(cp.counts, `${step}.last_answer_with_unaccounted`);
     for (const d of r.unaccounted) cp.unaccounted.set(d.label, got.prov);
-    bump(cp.counts, 'code.unaccounted_details', r.unaccounted.length);
+    bump(cp.counts, `${step}.unaccounted_details`, r.unaccounted.length);
     for (const p of r.pairs) {
       // a pair found by step 3 takes the story part of the earlier telling's detail
       const storyPart = cp.unitOf.get(sideOfEarlier(cp, p).label)!.label;
-      cp.pairs.set(pairLabel(p.a.label, p.b.label), { ...p, source: 'code', storyPart, prov: got.prov, contra: null, contraSubtype: null });
-      bump(cp.counts, `code.pair.${p.code}`);
+      const k = pairLabel(p.a.label, p.b.label);
+      if (cp.pairs.has(k)) throw new Error(`${step} answer ${K(cp)}-q${n} pairs ${k}, which is already paired; refusing`);
+      cp.pairs.set(k, { ...p, source: 'code', round, storyPart, prov: got.prov, contra: null, contraSubtype: null });
+      bump(cp.counts, `${step}.pair.${p.code}`);
     }
   }
-  if (cp.step3Failed) bump(cp.counts, 'step3.flagged_pairs');
+  if (round === 1 ? cp.step3Failed : cp.step3Failed && !wasFlagged) bump(cp.counts, 'step3.flagged_pairs');
 }
 
 // ---- compose ------------------------------------------------------------------------------------------------------------
@@ -1029,6 +1108,13 @@ export function v3FlowLines(cps: ReadonlyArray<ChainPair>, rows: ReadonlyArray<P
     `  pairs flagged because step 3 failed (they keep their step-2 rows): ${n('step3.flagged_pairs')}`,
   );
   if (withContra) L.push(`  contra-2 (step 4 on step-3 CONTRADICTORY) answers by segment: ${show('contra2.answer.')}; failed after retries (kept CONTRADICTORY): ${show('contra2.failed.')}`);
+  if (n('propose.v2.pairs') > 0) {
+    L.push(
+      `  propose rule v2 (build note 26): proposals added to v1's ${n('propose.v2.added')} (${show('propose.v2.added.')}); swapped ids read back ${n('propose.v2.swapped_read_back')} (also in v1's proposal_unknown_id); still dropped: ${show('propose.v2.dropped.')}`,
+      `  code2 (step 3 on the proposals only v2 keeps): ${n('code2.requests')} requests; failed after retries: ${show('code2.failed.')}; pairs CONSISTENT ${n('code2.pair.CONSISTENT')}, SIMILAR ${n('code2.pair.SIMILAR')}, CONTRADICTORY ${n('code2.pair.CONTRADICTORY')}; dropped: ${show('code2.dropped.')}; last answers that left proposals undecided: ${n('code2.last_answer_with_unaccounted')} -> ${n('code2.unaccounted_details')} details stored as invalid 'detail_not_accounted'`,
+    );
+    if (withContra) L.push(`  contra3 (step 4 on code2's CONTRADICTORY) answers by segment: ${show('contra3.answer.')}; failed after retries (kept CONTRADICTORY): ${show('contra3.failed.')}`);
+  }
   const ans = (x: ReviewItem['contra']) => review.filter((r) => r.contra === x).length;
   const res = (x: ReviewResult) => review.filter((r) => r.result === x).length;
   L.push(`  CONTRADICTORY for the owner's review (§8b): ${review.length} (step 2 ${review.filter((r) => r.source === 'parts').length}, step 3 ${review.filter((r) => r.source === 'code').length})` +
