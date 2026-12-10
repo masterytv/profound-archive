@@ -17,8 +17,11 @@
  *                        overlap makes a SUPPLEMENTARY detail candidate (a passage outside NDE / BACKSTORY: 'lookup_passage_outside_parts').
  *   step 4  reconcile    code: a mutual link with the same answer and subtype, touched by no other link, is final. Everything else with a
  *                        link (disagreements, one-direction links, supplementary candidates, one-to-one conflicts) goes to the align-v3
- *                        code prompt, one component per request group (keys 'p<idx>-q<n>'); a conflicted head also gets its own
- *                        supplementary alternative in the same request. A head left unpaired is coded by its own answer.
+ *                        code prompt, one component per request group (keys 'p<idx>-q<n>'), a conflict with only its conflicting
+ *                        proposals. A conflicted head's own passage is a supplementary pair of its own, in a separate request of the same
+ *                        step (keys 'p<idx>-s<n>'), used only when the conflict was decided and left the head unpaired. A head left
+ *                        unpaired is coded by its own answer; an unconfirmed same / changed / contradicts whose code request failed is
+ *                        invalid 'code_failed'.
  *   step 5  contra       contra-v1 on every CONTRADICTORY (keys 'p<idx>-c<n>'), recoding as align-v3 does; every one goes to review.
  *   compose              one row per detail of a same-event pair (story_part 'v4'); repeats take their head's code ('repeat_of:<id>').
  *
@@ -50,6 +53,8 @@ export const LOOKUP_PASSAGE_AMBIGUOUS = 'lookup_passage_ambiguous';
 /** The passage lies (mostly) on a detail of the searched telling that cannot be linked: its enrich failed, or it is a correction / aside. */
 export const LOOKUP_PASSAGE_UNUSABLE = 'lookup_passage_on_unusable_detail';
 export const ARM_E_UNDECIDED = 'arm_e_undecided';
+/** A head with a verified same / changed / contradicts whose code request failed after retries (or left it unaccounted for). */
+export const CODE_FAILED = 'code_failed';
 export const DETAIL_NOT_PLACED = 'detail_not_placed';
 /** The look-up answer is bad (retried) when more than S4V4.chunkRetryShare of its heads fail. */
 export const LOOKUP_FAILED_SHARE = 'lookup_failed_share';
@@ -310,9 +315,16 @@ export interface SuppDetail {
   segmentType: 'NDE' | 'BACKSTORY';
   /** the look-up response that found it */
   prov: Prov;
-  /** a placeholder id (negative) until the row is written */
+  /** its placeholder id (negative; see suppPlaceholder), replaced by the rt_details id when the composed run's rows are written */
   placeholderId: number;
 }
+
+/**
+ * The placeholder id of a supplementary detail: negative, unique in a run (seq holds the pair index and the head's D number; the side
+ * tells the two tellings of a pair apart) and independent of the database, so the composed run's fingerprint and parameters never
+ * depend on rt_details ids.
+ */
+export const suppPlaceholder = (seq: number, side: 'A' | 'B'): number => -(2 * seq + (side === 'A' ? 1 : 2));
 
 /** The final look-up result of one head (subtype already "B relative to A"). */
 export type HeadResult =
@@ -345,7 +357,13 @@ export interface V4Pair {
   enrich: { A: TellingEnrich; B: TellingEnrich } | null;
   look: { A: Map<number, HeadResult>; B: Map<number, HeadResult> } | null;
   codeGroups: CodeGroup[];
-  /** heads whose code request failed or left them unaccounted for (one-sided by their own answers) */
+  /** conflicted heads' own supplementary pairs (design §2 step 3), each decided in a code request of its own (keys '-s<n>') */
+  altGroups: CodeGroup[];
+  /** a conflicted head's own supplementary detail (its verified passage), by the head's item key */
+  altSupp: Map<string, SuppDetail>;
+  /** conflicted heads whose own passage is outside NDE / BACKSTORY (invalid 'lookup_passage_outside_parts' when the conflict leaves them unpaired) */
+  altOutside: Set<string>;
+  /** heads whose code request failed or left them unaccounted for (an unconfirmed same / changed / contradicts: invalid 'code_failed') */
   codeFailedHeads: Set<string>;
   /** arm E: heads of a code / contra request that the primary did not decide */
   undecided: Set<string>;
@@ -357,7 +375,7 @@ export interface V4Pair {
 
 export function newV4Pair(cp: ChainPair, A: V4Side, B: V4Side): V4Pair {
   return {
-    cp, A, B, enrich: null, look: null, codeGroups: [], codeFailedHeads: new Set(), undecided: new Set(), pairs: [], review: [], counts: {},
+    cp, A, B, enrich: null, look: null, codeGroups: [], altGroups: [], altSupp: new Map(), altOutside: new Set(), codeFailedHeads: new Set(), undecided: new Set(), pairs: [], review: [], counts: {},
     flags: { enrichFailed: false, lookupFailed: false, ambiguous: false, outside: false, unusable: false, codeFailed: false, notReachedHigh: false, undecided: false },
   };
 }
@@ -470,7 +488,7 @@ export function applyLookup(vp: V4Pair, outs: ReadonlyMap<string, Outcome>, sche
           if (link.kind === 'supp') {
             const g = segAt(searched, h.passage.at)!;
             const seq = vp.cp.data.pair.idx * S4V4.suppSeqStride + n;
-            supp = { side: otherSide(side), of: n, seq, video: searched.s.video, passage: h.passage, bLine: h.bLine!, segmentId: g.id, segmentType: g.segment_type as 'NDE' | 'BACKSTORY', prov: got.prov, placeholderId: -(seq + 1) };
+            supp = { side: otherSide(side), of: n, seq, video: searched.s.video, passage: h.passage, bLine: h.bLine!, segmentId: g.id, segmentType: g.segment_type as 'NDE' | 'BACKSTORY', prov: got.prov, placeholderId: suppPlaceholder(seq, otherSide(side)) };
           }
           bump(vp.counts, `lookup.link.${link.kind}`);
         }
@@ -509,11 +527,13 @@ const orient = (x: V4Item, y: V4Item): { a: V4Item; b: V4Item } => (x.side === '
 
 /**
  * Reconcile by code (no request). Final: a mutual link with the same answer and subtype that no other link touches. Code groups: every
- * other component of links, with each head's supplementary candidate and, for a conflicted head (its linked head is also linked with
- * another head), its own supplementary alternative.
+ * other component of links, with each head's supplementary candidate. A conflicted head (the head it links to is also linked with another
+ * head; design §2 step 3) goes to the code prompt with only the conflicting proposals; its own verified passage is a supplementary pair of
+ * its own, sent in a separate code request ('-s<n>') and used only when the conflict leaves the head unpaired (a passage outside NDE /
+ * BACKSTORY: the head is invalid 'lookup_passage_outside_parts' instead).
  */
 export function reconcile(vp: V4Pair): void {
-  vp.pairs = []; vp.codeGroups = [];
+  vp.pairs = []; vp.codeGroups = []; vp.altGroups = []; vp.altSupp = new Map(); vp.altOutside = new Set();
   if (vp.cp.verdict !== 'yes' || !vp.look) return;
   const edges = edgesOf(vp);
   const parent = new Map<string, string>();
@@ -529,6 +549,7 @@ export function reconcile(vp: V4Pair): void {
   for (const e of edges) for (const [x, y] of [[e.from, e.to], [e.to, e.from]] as const) (neighbours.get(itemKey(x)) ?? neighbours.set(itemKey(x), new Set()).get(itemKey(x))!).add(itemKey(y));
   const order = (k: string) => { const x = nodes.get(k)!; return (x.side === 'A' ? 0 : 1e6) + x.n; };
   const groups: CodeGroup[] = [];
+  const alts: CodeGroup[] = [];
   for (const keys of [...comps.values()].sort((x, y) => Math.min(...x.map(order)) - Math.min(...y.map(order)))) {
     keys.sort((x, y) => order(x) - order(y));
     const es = edges.filter((e) => keys.includes(itemKey(e.from)));
@@ -554,32 +575,48 @@ export function reconcile(vp: V4Pair): void {
       const h = lookOf(vp, x.side).get(x.n);
       if (!h || !h.ok) continue;
       if (h.supp) { propose(x, { side: otherSide(x.side), kind: 'supp', of: x.n }); bump(vp.counts, 'reconcile.to_code.supplementary'); continue; }
-      // conflicted: the head it links to is also linked with another head; its own passage is offered as the alternative
+      // conflicted: the head it links to is also linked with another head; its own passage is its fallback, decided on its own
       if (h.link.kind === 'head' && h.passage && (neighbours.get(itemKey({ side: otherSide(x.side), kind: 'head', n: h.link.n }))?.size ?? 0) > 1) {
-        const g = segAt(sideData(vp, otherSide(x.side)), h.passage.at);
+        const searched = sideData(vp, otherSide(x.side));
+        const g = segAt(searched, h.passage.at);
         if (g && (g.segment_type === 'NDE' || g.segment_type === 'BACKSTORY')) {
           const seq = vp.cp.data.pair.idx * S4V4.suppSeqStride + x.n;
-          lookOf(vp, x.side).set(x.n, { ...h, supp: { side: otherSide(x.side), of: x.n, seq, video: sideData(vp, otherSide(x.side)).s.video, passage: h.passage, bLine: h.bLine!, segmentId: g.id, segmentType: g.segment_type as 'NDE' | 'BACKSTORY', prov: h.prov, placeholderId: -(seq + 1) } });
-          propose(x, { side: otherSide(x.side), kind: 'supp', of: x.n });
-          bump(vp.counts, 'reconcile.conflict_alternatives');
+          vp.altSupp.set(k, { side: otherSide(x.side), of: x.n, seq, video: searched.s.video, passage: h.passage, bLine: h.bLine!, segmentId: g.id, segmentType: g.segment_type as 'NDE' | 'BACKSTORY', prov: h.prov, placeholderId: suppPlaceholder(seq, otherSide(x.side)) });
+          alts.push({ proposals: [orient(x, { side: otherSide(x.side), kind: 'supp', of: x.n })], heads: [x] });
+          bump(vp.counts, 'reconcile.conflict_supplementary');
+        } else {
+          vp.altOutside.add(k);
+          bump(vp.counts, 'reconcile.conflict_passage_outside');
         }
       }
     }
     groups.push({ proposals, heads: keys.map((k) => nodes.get(k)!) });
   }
   vp.codeGroups = groups;
+  vp.altGroups = alts;
 }
 
-/** The code requests of a pair: groups packed into requests of at most S4V4.codeChunk proposals (a larger group is a request of its own). */
-export function codeChunksOf(vp: V4Pair): CodeGroup[][] {
+/** Groups packed into requests of at most S4V4.codeChunk proposals (a larger group is a request of its own). */
+function packGroups(gs: ReadonlyArray<CodeGroup>): CodeGroup[][] {
   const out: CodeGroup[][] = [];
   let cur: CodeGroup[] = [], n = 0;
-  for (const g of vp.codeGroups) {
+  for (const g of gs) {
     if (cur.length && n + g.proposals.length > S4V4.codeChunk) { out.push(cur); cur = []; n = 0; }
     cur.push(g); n += g.proposals.length;
   }
   if (cur.length) out.push(cur);
   return out;
+}
+
+/**
+ * The code requests of a pair with their keys: the code groups ('<pair>-q<n>'), then the conflicted heads' own supplementary pairs
+ * ('<pair>-s<n>'; one proposal per head, never in a request with that head's conflict, so each is decided independently).
+ */
+export function codeChunksOf(vp: V4Pair): Array<{ key: string; groups: CodeGroup[]; alt: boolean }> {
+  return [
+    ...packGroups(vp.codeGroups).map((groups, n) => ({ key: `${K(vp)}-q${n}`, groups, alt: false })),
+    ...packGroups(vp.altGroups).map((groups, n) => ({ key: `${K(vp)}-s${n}`, groups, alt: true })),
+  ];
 }
 
 /** The V3Detail the code / contra prompt sees for an item (heads: the enrich line; supplementary: b_line and the passage with its context). */
@@ -592,6 +629,8 @@ export function itemDetail(vp: V4Pair, x: V4Item): V3Detail {
 
 export function suppOf(vp: V4Pair, x: V4Item & { kind: 'supp' }): SuppDetail {
   const h = lookOf(vp, otherSide(x.side)).get(x.of);
+  const alt = vp.altSupp.get(`${otherSide(x.side)}${x.of}`);
+  if (alt) return alt;
   if (!h || !h.ok || !h.supp) throw new Error(`pair ${vp.cp.data.pair.idx}: no supplementary detail for ${itemKey(x)}`);
   return h.supp;
 }
@@ -613,35 +652,44 @@ function codeLists(vp: V4Pair, groups: ReadonlyArray<CodeGroup>) {
 }
 
 export function codeRequests(vp: V4Pair, schema: JsonSchema): StepRequest[] {
-  return codeChunksOf(vp).map((groups, n) => {
+  return codeChunksOf(vp).map(({ key, groups }) => {
     const l = codeLists(vp, groups);
     const user = codeUserMessage(l.a, l.b, l.pairs);
-    return { key: `${K(vp)}-q${n}`, user, words: words(user), check: (t: string) => checkAlignV3(parseAlignV3(t, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false })) };
+    return { key, user, words: words(user), check: (t: string) => checkAlignV3(parseAlignV3(t, schema, l.a, l.b, { allowed: l.allowed, allowOthers: false })) };
   });
 }
 
 /**
- * Applies the code prompt's answers. A failed request (or the ids a last answer left unaccounted for): those heads stay one-sided by
- * their own answers and the pair is flagged. `missing` 'undecided' (arm E): a request with no answer leaves its heads 'arm_e_undecided'.
+ * Applies the code prompt's answers. A failed request (or the ids a last answer left unaccounted for): those heads are 'code failed' (an
+ * unconfirmed same / changed / contradicts becomes invalid 'code_failed' in compose; not_said / not_reached keep their own codes) and the
+ * pair is flagged. `missing` 'undecided' (arm E): a request with no answer leaves its heads 'arm_e_undecided'.
+ *
+ * A conflicted head's own supplementary pair ('-s' requests) is used only when its conflict request was answered and left the head
+ * unpaired: then the supplementary pair's own answer decides (paired; not paired: one-sided, overruled; failed: 'code_failed'; arm E with
+ * no answer: undecided). A conflict request that failed, or left the head unaccounted for, makes the head 'code_failed' whatever its
+ * supplementary pair's answer (the conflict was not decided).
  */
 export function applyCode(vp: V4Pair, outs: ReadonlyMap<string, Outcome>, schema: JsonSchema, o: { missing?: 'throw' | 'undecided' } = {}): void {
-  for (const [n, groups] of codeChunksOf(vp).entries()) {
-    const key = `${K(vp)}-q${n}`;
+  type Alt = { state: 'paired'; pair: V4FinalPair } | { state: 'rejected' | 'failed' | 'missing' };
+  const alt = new Map<string, Alt>();
+  for (const { key, groups, alt: isAlt } of codeChunksOf(vp)) {
     const out = outs.get(key);
     const heads = groups.flatMap((g) => g.heads);
     if (!out) {
       if (o.missing !== 'undecided') throw new Error(`code step has no answer for ${key}`);
+      bump(vp.counts, 'code.undecided_requests');
+      if (isAlt) { for (const x of heads) alt.set(itemKey(x), { state: 'missing' }); continue; }
       for (const x of heads) vp.undecided.add(itemKey(x));
       vp.flags.undecided = true;
-      bump(vp.counts, 'code.undecided_requests');
       continue;
     }
-    bump(vp.counts, 'code.requests');
+    bump(vp.counts, isAlt ? 'code.requests_conflict_supplementary' : 'code.requests');
     const got = out.ok ? { text: out.text, prov: out.prov, last: false } : (() => { const l = lastAnswer(out, DETAIL_UNACCOUNTED); return l ? { ...l, last: true } : null; })();
     if (got === null) {
+      bump(vp.counts, `code.failed.${out.ok ? 'none' : out.error}`);
+      if (isAlt) { for (const x of heads) alt.set(itemKey(x), { state: 'failed' }); continue; }
       for (const x of heads) vp.codeFailedHeads.add(itemKey(x));
       vp.flags.codeFailed = true;
-      bump(vp.counts, `code.failed.${out.ok ? 'none' : out.error}`);
       continue;
     }
     const l = codeLists(vp, groups);
@@ -649,15 +697,41 @@ export function applyCode(vp: V4Pair, outs: ReadonlyMap<string, Outcome>, schema
     if (r.kind !== 'ok') throw new Error(`code answer ${key} was stored as usable but does not parse now (${r.error}); refusing`);
     for (const [k, c] of Object.entries(r.dropped)) bump(vp.counts, `code.dropped.${k}`, c);
     if (got.last) bump(vp.counts, 'code.last_answer_with_unaccounted');
+    bump(vp.counts, 'code.unaccounted_items', r.unaccounted.length);
+    if (isAlt) {
+      for (const x of heads) alt.set(itemKey(x), { state: 'rejected' });
+      for (const d of r.unaccounted) { const x = l.back.get(d.label)!; if (x.kind === 'head') alt.set(itemKey(x), { state: 'failed' }); }
+      for (const p of r.pairs) {
+        const a = l.back.get(p.a.label)!, b = l.back.get(p.b.label)!;
+        const head = a.kind === 'head' ? a : b;
+        alt.set(itemKey(head), { state: 'paired', pair: { a, b, code: p.code, subtype: p.subtype, source: 'code', prov: got.prov, contra: null, contraSubtype: null } });
+      }
+      continue;
+    }
     for (const d of r.unaccounted) { const x = l.back.get(d.label)!; if (x.kind === 'head') vp.codeFailedHeads.add(itemKey(x)); }
     if (r.unaccounted.length) vp.flags.codeFailed = true;
-    bump(vp.counts, 'code.unaccounted_items', r.unaccounted.length);
     for (const p of r.pairs) {
       const a = l.back.get(p.a.label)!, b = l.back.get(p.b.label)!;
       vp.pairs.push({ a, b, code: p.code, subtype: p.subtype, source: 'code', prov: got.prov, contra: null, contraSubtype: null });
       bump(vp.counts, `code.pair.${p.code}${a.kind === 'supp' || b.kind === 'supp' ? '.supplementary' : ''}`);
     }
   }
+  // resolve the conflicted heads: the conflict's answer first, then their own supplementary pair
+  const paired = new Set(vp.pairs.flatMap((p) => [itemKey(p.a), itemKey(p.b)]));
+  for (const g of vp.altGroups) for (const x of g.heads) {
+    const k = itemKey(x);
+    if (paired.has(k)) { bump(vp.counts, 'code.conflict_supplementary.unused_paired_by_conflict'); continue; }
+    if (vp.undecided.has(k)) { bump(vp.counts, 'code.conflict_supplementary.unused_conflict_undecided'); continue; }
+    if (vp.codeFailedHeads.has(k)) { bump(vp.counts, 'code.conflict_supplementary.unused_conflict_failed'); continue; }
+    const a = alt.get(k);
+    if (!a) throw new Error(`pair ${vp.cp.data.pair.idx}: no answer state for the supplementary pair of ${k}`);
+    bump(vp.counts, `code.conflict_supplementary.${a.state}`);
+    if (a.state === 'paired') { vp.pairs.push(a.pair); bump(vp.counts, `code.pair.${a.pair.code}.supplementary`); }
+    else if (a.state === 'failed') { vp.codeFailedHeads.add(k); vp.flags.codeFailed = true; }
+    else if (a.state === 'missing') { vp.undecided.add(k); vp.flags.undecided = true; }
+  }
+  // a conflicted head left unpaired with its own passage outside NDE / BACKSTORY becomes invalid in compose: its pair is flagged
+  for (const k of vp.altOutside) if (!paired.has(k) && !vp.undecided.has(k) && !vp.codeFailedHeads.has(k)) vp.flags.outside = true;
 }
 
 // ---- step 5: contra ---------------------------------------------------------------------------------------------------------
@@ -708,7 +782,7 @@ export function listContraForReview(vp: V4Pair): void {
 
 // ---- compose -----------------------------------------------------------------------------------------------------------------
 
-/** The supplementary details a pair's rows and review items name (written before the composed run is recorded). */
+/** The supplementary details a pair's rows and review items name (written at the composed run's --resume, before its rows). */
 export function usedSupp(vp: V4Pair): SuppDetail[] {
   const out = new Map<string, SuppDetail>();
   for (const x of [...vp.pairs, ...vp.review].flatMap((p) => [p.a, p.b])) if (x.kind === 'supp') out.set(itemKey(x), suppOf(vp, x));
@@ -793,10 +867,16 @@ export function composeRowsV4(vp: V4Pair, ids: SuppIds): ComposedRow[] {
       else if (LINKING.has(h.answer) && (h.link.kind === 'ambiguous' || h.link.kind === 'outside' || h.link.kind === 'unusable')) {
         const tag = h.link.kind === 'ambiguous' ? LOOKUP_PASSAGE_AMBIGUOUS : h.link.kind === 'outside' ? LOOKUP_PASSAGE_OUTSIDE : LOOKUP_PASSAGE_UNUSABLE;
         r = withRef({ ...blankRow(), error: tag }, side, ref); prov = h.prov;
+      } else if (LINKING.has(h.answer) && vp.codeFailedHeads.has(itemKey(x))) {
+        // its link was not decided: a verified same / changed / contradicts is never turned into OMITTED / NEW by a failed request
+        r = withRef({ ...blankRow(), error: CODE_FAILED }, side, ref); prov = h.prov; bump(vp.counts, `compose.invalid.${CODE_FAILED}`);
+      } else if (LINKING.has(h.answer) && vp.altOutside.has(itemKey(x))) {
+        // a conflicted head the conflict left unpaired, whose own passage is outside NDE / BACKSTORY
+        r = withRef({ ...blankRow(), error: LOOKUP_PASSAGE_OUTSIDE }, side, ref); prov = h.prov; bump(vp.counts, 'compose.invalid.conflict_passage_outside');
       } else if (h.answer === 'not_reached') {
         r = withRef({ ...blankRow(), covered: false, change_code: 'NOT_COVERED', valid: true }, side, ref); prov = h.prov;
       } else {
-        if (LINKING.has(h.answer)) bump(vp.counts, vp.codeFailedHeads.has(itemKey(x)) ? 'compose.one_sided.code_failed' : 'compose.one_sided.overruled');
+        if (LINKING.has(h.answer)) bump(vp.counts, 'compose.one_sided.overruled');
         r = withRef({ ...blankRow(), covered: true, change_code: onlyCode(side), valid: true }, side, ref); prov = h.prov;
       }
       headRows.set(itemKey(x), { row: r, prov, partner: null });
@@ -914,9 +994,10 @@ export function v4FlowLines(vps: ReadonlyArray<V4Pair>, tellings: ReadonlyArray<
     `  look-up answers: ${show('lookup.answer.')}; invalid heads: ${show('lookup.invalid.')} (why: ${show('lookup.head_failed.')}); quotes placed by the tolerant rule ${n('lookup.dropped.quote_tolerant')}; other dropped: ${show('lookup.dropped.')}`,
     `  look-up links: ${show('lookup.link.')} (ambiguous: ${f.passage_ambiguous.length} pairs flagged; outside NDE / BACKSTORY: ${f.passage_outside_parts.length} pairs flagged; on a detail that cannot be linked (enrich failed, correction or aside): ${f.passage_unusable.length} pairs flagged)`,
     `  not_reached per pair: median ${median === null ? 'n/a' : `${(median * 100).toFixed(1)}%`}, max ${rates.length ? `${(rates[rates.length - 1] * 100).toFixed(1)}%` : 'n/a'}; pairs above ${Math.round(S4V4.notReachedFlagShare * 100)}% (flagged) ${f.not_reached_high.length}`,
-    `  reconcile: final by code ${show('reconcile.final_by_code.')}; to the code prompt: ${show('reconcile.to_code.')}; conflict alternatives offered ${n('reconcile.conflict_alternatives')}`,
-    `  code: ${n('code.requests')} requests; failed after retries: ${show('code.failed.')}; pairs ${show('code.pair.')}; dropped: ${show('code.dropped.')}; last answers with ids left out ${n('code.last_answer_with_unaccounted')} (${n('code.unaccounted_items')} items); pairs flagged ${f.code_failed.length}`,
-    `  one-sided after a link was not confirmed: overruled ${n('compose.one_sided.overruled')}, code request failed ${n('compose.one_sided.code_failed')}`,
+    `  reconcile: final by code ${show('reconcile.final_by_code.')}; to the code prompt: ${show('reconcile.to_code.')}; conflicted heads with their own supplementary pair ${n('reconcile.conflict_supplementary')}, with their own passage outside NDE / BACKSTORY ${n('reconcile.conflict_passage_outside')}`,
+    `  code: ${n('code.requests')} requests + ${n('code.requests_conflict_supplementary')} for conflicted heads' own supplementary pairs; failed after retries: ${show('code.failed.')}; pairs ${show('code.pair.')}; dropped: ${show('code.dropped.')}; last answers with ids left out ${n('code.last_answer_with_unaccounted')} (${n('code.unaccounted_items')} items); pairs flagged ${f.code_failed.length}`,
+    `  conflicted heads' own supplementary pairs: ${show('code.conflict_supplementary.')}`,
+    `  a link not confirmed: one-sided (overruled) ${n('compose.one_sided.overruled')}; invalid '${CODE_FAILED}' (code request failed) ${n(`compose.invalid.${CODE_FAILED}`)}; invalid '${LOOKUP_PASSAGE_OUTSIDE}' (conflicted, own passage outside) ${n('compose.invalid.conflict_passage_outside')}`,
   ];
   if (o.withContra) L.push(`  contra: answers ${show('contra.answer.')}; failed after retries (kept CONTRADICTORY): ${show('contra.failed.')}`);
   if (o.armE) L.push(`  arm E: code requests the primary did not decide ${n('code.undecided_requests')}, contra requests ${n('contra.undecided')} -> rows '${ARM_E_UNDECIDED}' ${n(`compose.invalid.${ARM_E_UNDECIDED}`)} (unscorable)`);

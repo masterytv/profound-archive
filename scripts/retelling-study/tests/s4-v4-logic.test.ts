@@ -17,8 +17,10 @@ import { loadStagePrompt, validateSchema } from '../lib/rt-prompts';
 import { buildSide, type Outcome, type V3Side } from '../s4/v3-logic';
 import { headPair, withContradictionsV4 } from '../s4/v3-review';
 import type { StoredReviewItem } from '../s4/v3-logic';
+import { newChainPair } from '../s4/v3-logic';
 import {
-  applyEnrich, checkLookup, compareLookup, enrichChunks, enrichKey, headsOf, isHead, LOOKUP_FAILED, LOOKUP_FAILED_SHARE, LOOKUP_QUOTE_UNVERIFIED, parseEnrich, parseLookup, placePassage, type HeadAnswerRow,
+  applyCode, applyEnrich, applyEnrichToPair, applyLookup, checkLookup, CODE_FAILED, codeRequests, compareLookup, composeRowsV4, enrichChunks, enrichKey, headsOf, isHead, LOOKUP_FAILED, LOOKUP_FAILED_SHARE,
+  LOOKUP_PASSAGE_OUTSIDE, LOOKUP_QUOTE_UNVERIFIED, newV4Pair, parseEnrich, parseLookup, placePassage, reconcile, suppKey, usedSupp, v4Side, type HeadAnswerRow, type V4Pair,
 } from '../s4/v4-logic';
 import { mcnemarExact } from '../s6/score-pilot';
 import { repeatsAsOther, tallyPair, type AlignedRow } from '../s7/model';
@@ -210,6 +212,106 @@ describe('align-v4 look-up', () => {
     expect(two.kind === 'ok' && two.failed).toBe(2);
     expect(checkLookup(two, 10)).toEqual({ ok: true });
     expect(checkLookup(parseLookup('{', lookup.schema, [1], t), 1)).toEqual({ ok: false, error: 'json_parse_error' });
+  });
+});
+
+// ---- one-to-one conflicts (design §2 step 3) ------------------------------------------------------------------------------------
+
+const align = loadStagePrompt('align', 'v3');
+const P = { rawId: 1, promptHash: 'h', model: 'm', modelVersion: null };
+/**
+ * Telling A: D1 (w0..w4, id 101), D2 (w10..w14, id 102); telling B: D1 (w10..w14, id 201), D2 (w40..w44, id 202). A's D1 lands on w11..w15
+ * of B and A's D2 on w10..w14 of B (both link to B's D1: a conflict); B's D1 lands on A's D2; B's D2 is not_said. `segB` is the S2 type of B's experiencer text.
+ */
+function conflictPair(segB: 'NDE' | 'OTHER' = 'NDE', bD1: 'same' | 'not_said' | 'not_reached' = 'same'): V4Pair {
+  const side = (s: 'A' | 'B', video: string, quotes: number[], base: number, seg: string) => {
+    const text = Array.from({ length: 60 }, (_, i) => tok(i)).join(' ');
+    const nt = prepareTranscript(text);
+    const spans = [{ start: 0, endExcl: nt.normalized.length }];
+    const v3 = buildSide(s, video, nt, spans, text, quotes.map((w, i) => ({ id: base + i + 1, part: 'NDE' as const, text: `detail ${i}`, quote: words5(w) })));
+    return v4Side(s, { ...v3, details: v3.details.map((d) => ({ ...d, label: `D${Number(d.label.slice(1))}` })) }, text, [{ id: base, segment_type: seg as 'NDE', start: 0, endExcl: nt.normalized.length, speaker: 'EXPERIENCER' }]);
+  };
+  const A = side('A', 'va', [0, 10], 100, 'NDE'), B = side('B', 'vb', [10, 40], 200, segB);
+  const cp = newChainPair({ pair: { idx: 0, pair_id: 'x', person_code: 'P', kind: 'consecutive', a: 'va', b: 'vb' }, swapped: false, A: A.s, B: B.s, shownA: A.shown, shownB: B.shown });
+  cp.verdict = 'yes'; cp.mapProv = P;
+  const vp = newV4Pair(cp, A, B);
+  const te = (v: string, s: string) => applyEnrich(v, 2, new Map([[enrichKey(v, 0), ok(enrichDoc([e('D1', 'fact', null, null, `${s} head one`), e('D2', 'fact', null, null, `${s} head two`)]))]]), enrich.schema);
+  applyEnrichToPair(vp, te('va', 'alpha'), te('vb', 'beta'));
+  applyLookup(vp, new Map([
+    ['p0-a0', ok(JSON.stringify({ answers: [a('D1', 'same', words5(11), null, 'own passage of alpha one'), a('D2', 'same', words5(10), null, 'own passage of alpha two')] }))],
+    ['p0-b0', ok(JSON.stringify({ answers: [bD1 === 'same' ? a('D1', 'same', words5(10)) : a('D1', bD1, bD1 === 'not_said' ? words5(30) : null, null, null), a('D2', 'not_said', words5(50), null, null)] }))],
+  ]), lookup.schema);
+  reconcile(vp);
+  return vp;
+}
+/** The label a code request gives the item described as `desc`. */
+const labelOf = (user: string, desc: string) => new RegExp(`"id":"([AB]\\d+)","description":"${desc}"`).exec(user)?.[1] ?? null;
+const codeAns = (pairs: Array<[string, string]>, unmatched: string[]) => ok(JSON.stringify({ pairs: pairs.map(([a_id, b_id]) => ({ a_id, b_id, change_code: 'CONSISTENT', similar_subtype: null })), others: [], unmatched }));
+const rowOf = (vp: V4Pair, id: number) => composeRowsV4(vp, new Map(usedSupp(vp).map((s) => [suppKey(s), 9000 + s.seq]))).find((r) => r.detail_id_a === id || r.detail_id_b === id)!;
+
+describe('align-v4 one-to-one conflicts', () => {
+  it('the conflict goes to the code prompt with only the conflicting proposals; each conflicted head\'s own passage is a separate request', () => {
+    const vp = conflictPair();
+    const reqs = codeRequests(vp, align.schema);
+    expect(reqs.map((r) => r.key)).toEqual(['p0-q0', 'p0-s0']);
+    const [q, s] = reqs.map((r) => r.user);
+    // the conflict request: A's two heads and B's D2 only, no passage of their own
+    expect([labelOf(q, 'alpha head one'), labelOf(q, 'alpha head two'), labelOf(q, 'beta head one')]).toEqual(['A1', 'A2', 'B1']);
+    expect(q).not.toMatch(/own passage of alpha/);
+    expect(q.match(/^- A\d+ and B\d+$/gm)).toEqual(['- A1 and B1', '- A2 and B1']);
+    // the supplementary request: each conflicted head with its own passage, nothing else
+    expect(labelOf(s, 'own passage of alpha one')).not.toBeNull();
+    expect(labelOf(s, 'beta head one')).toBeNull();
+    expect(s.match(/^- A\d+ and B\d+$/gm)).toHaveLength(2);
+  });
+  const run = (vp: V4Pair, q: ReturnType<typeof codeAns> | 'failed', supp: (user: string) => ReturnType<typeof codeAns> | 'failed') => {
+    const [rq, rs] = codeRequests(vp, align.schema);
+    const fail = { ok: false, error: 'retry_allowance_exhausted', prov: P } as unknown as ReturnType<typeof codeAns>;
+    applyCode(vp, new Map([[rq.key, q === 'failed' ? fail : q], [rs.key, (() => { const x = supp(rs.user); return x === 'failed' ? fail : x; })()]]), align.schema);
+  };
+  it('the conflict pairs one head; the other is decided by its own supplementary pair (paired, not paired: one-sided, failed: code_failed)', () => {
+    const pairSupp = (u: string) => codeAns([[labelOf(u, 'alpha head one')!, labelOf(u, 'own passage of alpha one')!]], [labelOf(u, 'alpha head two')!, labelOf(u, 'own passage of alpha two')!]);
+    const paired = conflictPair();
+    run(paired, codeAns([['A2', 'B1']], ['A1']), pairSupp);
+    expect(rowOf(paired, 101)).toMatchObject({ valid: true, change_code: 'CONSISTENT', detail_id_b: 9001 });
+    expect(rowOf(paired, 102)).toMatchObject({ valid: true, change_code: 'CONSISTENT', detail_id_b: 201 });
+    expect(usedSupp(paired).map((x) => x.seq)).toEqual([1]);
+    const rejected = conflictPair();
+    run(rejected, codeAns([['A2', 'B1']], ['A1']), (u) => codeAns([], [labelOf(u, 'alpha head one')!, labelOf(u, 'own passage of alpha one')!, labelOf(u, 'alpha head two')!, labelOf(u, 'own passage of alpha two')!]));
+    expect(rowOf(rejected, 101)).toMatchObject({ valid: true, change_code: 'OMITTED' });
+    expect(rejected.counts['compose.one_sided.overruled']).toBe(1);
+    const failed = conflictPair();
+    run(failed, codeAns([['A2', 'B1']], ['A1']), () => 'failed');
+    expect(rowOf(failed, 101)).toMatchObject({ valid: false, error: CODE_FAILED });
+    expect(rowOf(failed, 102)).toMatchObject({ valid: true, change_code: 'CONSISTENT' });
+    expect(failed.flags.codeFailed).toBe(true);
+    expect(usedSupp(failed)).toEqual([]);
+  });
+  it('a failed conflict request makes every head with a verified link code_failed (never OMITTED / NEW), whatever the supplementary answers', () => {
+    const vp = conflictPair();
+    run(vp, 'failed', (u) => codeAns([[labelOf(u, 'alpha head one')!, labelOf(u, 'own passage of alpha one')!]], [labelOf(u, 'alpha head two')!, labelOf(u, 'own passage of alpha two')!]));
+    const rows = composeRowsV4(vp, new Map());
+    const at = (id: number) => rows.find((r) => r.detail_id_a === id || r.detail_id_b === id)!;
+    for (const id of [101, 102, 201]) expect(at(id)).toMatchObject({ valid: false, error: CODE_FAILED });
+    expect(at(202)).toMatchObject({ valid: true, change_code: 'NEW' });     // B's D2 said not_said: one-sided by its own answer
+    expect(vp.counts['compose.invalid.code_failed']).toBe(3);
+    expect(vp.counts['code.conflict_supplementary.unused_conflict_failed']).toBe(2);
+    // the linked-to head's own answer was not_said / not_reached: it keeps its one-sided code
+    for (const [own, code] of [['not_said', 'NEW'], ['not_reached', 'NOT_COVERED']] as const) {
+      const v = conflictPair('NDE', own);
+      run(v, 'failed', () => 'failed');
+      const rs = composeRowsV4(v, new Map());
+      expect(rs.find((r) => r.detail_id_b === 201)).toMatchObject({ valid: true, change_code: code });
+      expect(rs.find((r) => r.detail_id_a === 101)).toMatchObject({ valid: false, error: CODE_FAILED });
+    }
+  });
+  it('a conflicted head whose own passage is outside NDE / BACKSTORY: no supplementary request; left unpaired it is lookup_passage_outside_parts', () => {
+    const vp = conflictPair('OTHER');
+    expect(codeRequests(vp, align.schema).map((r) => r.key)).toEqual(['p0-q0']);
+    const [rq] = codeRequests(vp, align.schema);
+    applyCode(vp, new Map([[rq.key, codeAns([['A2', 'B1']], ['A1'])]]), align.schema);
+    expect(rowOf(vp, 101)).toMatchObject({ valid: false, error: LOOKUP_PASSAGE_OUTSIDE });
+    expect(vp.flags.outside).toBe(true);
   });
 });
 
