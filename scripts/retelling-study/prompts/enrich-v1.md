@@ -5,7 +5,7 @@ You will receive one telling: its transcript (only the experiencer's own words; 
 A detail is one piece of information, as in the Autobiographical Interview (Levine et al. 2002): an event, place, time, perception, emotion or thought.
 
 For every detail to rewrite, give:
-- line: one self-standing line of at most 25 words that says who, what, and where in the story the detail is, in the speaker's own terms, so that it can be understood without the transcript. Add nothing and change nothing: "we" stays "we", "I reckon" stays "I reckon", a hedge stays a hedge, and a number stays the number that was said. Take the who and the where from the words around the quote; do not guess what the transcript does not say.
+- line: one self-standing line of at most 25 words that says who, what, and where in the story the detail is, in the speaker's own terms, so that it can be understood without the transcript. Add nothing and change nothing: "we" stays "we", "I reckon" stays "I reckon", a hedge stays a hedge, and a number stays the number that was said. Take the who and the where from the words around the quote, and use only what those words actually say: nothing inferred, and do not guess what the transcript does not say.
 - kind: one of three values.
   - fact: the normal case, a piece of information of the account.
   - correction: the speaker corrects an earlier detail. Give corrects, the id of the detail corrected.
