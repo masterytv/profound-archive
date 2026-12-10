@@ -24,3 +24,13 @@ python3 -m unittest discover -s scripts/identity-linking/audit -p "*_test.py"
 
 Everything here reads the database through PostgREST GETs only (`audit/common.py`).
 Needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+
+## Migration (you run it; it is a production change)
+
+`supabase/migrations/20261210_001_identity_linking.sql` adds the `il_*` tables and views (PLAN.md §2) and
+touches nothing else. Rollback: `supabase/rollbacks/20261210_001_identity_linking_rollback.sql`
+(destructive for `il_*` only). Tested on a throwaway local Postgres, never the real database:
+
+```bash
+PGBIN=/usr/lib/postgresql/16/bin PGRUN=/tmp/il-pg scripts/identity-linking/sql/run-local-pg.sh
+```
