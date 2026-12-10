@@ -1,5 +1,5 @@
 /**
- * fingerprint-v1: request building and answer checking (PLAN.md §5.1, §5.4). Pure: no database, no API.
+ * fingerprint-v1 and v2: request building and answer checking (PLAN.md §5.1, §5.4). Pure: no database, no API.
  *
  * One request per video. The answer lists experiencers (speaker_idx) with fingerprints; code then
  *  1. places each told experiencer's start quote (exact, else tolerant, unique in the video) and tiles spans (tiled-v1);
@@ -50,13 +50,13 @@ export function pickTranscript(row: Record<string, unknown>): { text: string; so
   return null;
 }
 
-// ---- answer types (fingerprint-v1.schema.json) ------------------------------------------------------------------------
+// ---- answer types (fingerprint-v2.schema.json; v1 had fixed fact fields) ------------------------------------------------------------------------
 
 type Quoted = { quote: string | null } & Record<string, unknown>;
 export interface Fingerprint {
   nde_label: string;
   summary: string;
-  facts: Record<string, Quoted | string>;
+  facts: Record<string, Quoted | Quoted[] | string>;
   met: Quoted[];
   distinctive: Quoted[];
   identity_clues: Quoted[];
@@ -164,6 +164,14 @@ export function checkAnswer(answer: Answer, transcript: string | PreparedText): 
       const pre = `fingerprints[${fi}]`;
       const facts: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(f.facts ?? {}) as Array<[string, unknown]>) {
+        if (Array.isArray(v)) { // v2: facts.stated, one item per fact the video states
+          facts[k] = v.map((x: Quoted, i: number) => {
+            const field = `${pre}.facts.${k}[${i}].quote`;
+            const q = check(field, x?.quote, evidenceSpans);
+            return { ...x, quote: q, quote_check: status(field) };
+          });
+          continue;
+        }
         if (v === null || typeof v !== 'object' || !('quote' in v)) { facts[k] = v; continue; } // cause_category: a code, no quote
         const field = `${pre}.facts.${k}.quote`;
         const fact = v as Quoted;

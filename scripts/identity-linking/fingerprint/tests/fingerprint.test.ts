@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { checkAnswer, parseAnswer, pickTranscript, userMessage, type Answer } from '../lib/fingerprint';
 import { createIlGuardedClient } from '../lib/il-db';
-import { judge, outputStats, priceArms, MAX_TOKENS } from '../run';
+import { judge, outputStats, priceArms, MAX_TOKENS, PROMPT_VERSION } from '../run';
 import { prepare } from '../lib/quotes';
 
 // Made-up text, not from any video.
@@ -12,7 +12,6 @@ const T = 'welcome back today my guest Anna Berg will tell us about the night sh
   'as a mother of three I knew I had to fight and I saw my grandmother standing on a wooden dock holding a blue lantern ' +
   'later I wrote a book about it called The Blue Lantern and I still teach swimming in Oslo every summer';
 
-const nullFact = { value: null, quote: null };
 function answer(over: Partial<Answer['experiencers'][0]> = {}): Answer {
   return {
     experiencers: [{
@@ -25,8 +24,8 @@ function answer(over: Partial<Answer['experiencers'][0]> = {}): Answer {
         summary: 'x',
         facts: {
           gender: { value: 'female', quote: 'as a mother of three I knew I had to fight' },
-          age_at_nde: nullFact, when: { value: '1987', quote: 'it was the summer of nineteen eighty seven and I was swimming alone' },
-          place: nullFact, cause_category: 'drowning' as any, cause_specific: nullFact, setting: nullFact, time_gone: nullFact,
+          cause_category: 'drowning' as any,
+          stated: [{ kind: 'when', value: '1987', quote: 'it was the summer of nineteen eighty seven and I was swimming alone' }] as any,
         },
         met: [{ category: 'deceased_loved_one', relation: 'grandmother', name: null, quote: 'I saw my grandmother standing on a wooden dock holding a blue lantern' }],
         distinctive: [
@@ -53,6 +52,8 @@ describe('checkAnswer', () => {
     expect(fp.distinctive[1].quote).toBeNull();
     expect(fp.distinctive[1].quote_check).toBe('outside_span');
     expect(fp.facts.cause_category).toBe('drowning');
+    expect(fp.facts.stated[0].quote_check).toBe('exact');
+    expect(byField['fingerprints[0].facts.stated[0].quote']).toBe('exact');
     expect(c.ok).toBe(true); // 1 of 7 quotes failed: under 20%
   });
 
@@ -97,8 +98,16 @@ describe('request content', () => {
     const m = userMessage({ videoId: 'v', title: 'T', channel: 'C', description: '', transcript: 'words', transcriptSource: 'subtitles' });
     expect(m).toBe('Title: T\nChannel: C\nDescription:\n(none)\n\nTranscript:\nwords');
   });
-  it('the prompt asks for no links and the schema forbids extra fields', () => {
-    const schema = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'prompts', 'fingerprint-v1.schema.json'), 'utf8'));
+  const schemaOf = (v: string) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'prompts', `fingerprint-${v}.schema.json`), 'utf8'));
+  const unions = (s: any): number => (s && typeof s === 'object'
+    ? (Array.isArray(s.type) || 'anyOf' in s ? 1 : 0) + Object.values(s).reduce((n: number, x) => n + unions(x), 0)
+    : 0);
+  it('the schema in use stays within the API limit of 16 nullable or union fields (v1 had 18 and was refused)', () => {
+    expect(unions(schemaOf('v1'))).toBe(18);
+    expect(unions(schemaOf(PROMPT_VERSION))).toBeLessThanOrEqual(16);
+  });
+  it('the schema forbids extra fields and requires every field', () => {
+    const schema = schemaOf(PROMPT_VERSION);
     const walk = (s: any): void => {
       if (s && typeof s === 'object') {
         if (s.type === 'object' || (Array.isArray(s.type) && s.type.includes('object'))) {
