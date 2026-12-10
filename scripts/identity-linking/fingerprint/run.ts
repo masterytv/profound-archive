@@ -24,8 +24,10 @@ import { prepare, QUOTE_RULE_VERSION } from './lib/quotes';
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'g4');
-const PROMPT_FILE = path.join(ROOT, 'prompts', 'fingerprint-v1.md');
-const SCHEMA_FILE = path.join(ROOT, 'prompts', 'fingerprint-v1.schema.json');
+/** v1 (runs il-fp-pilot-*-v1) was refused by the API: 18 nullable fields, limit 16. v2 lists stated facts instead. */
+export const PROMPT_VERSION = 'v2';
+const PROMPT_FILE = path.join(ROOT, 'prompts', `fingerprint-${PROMPT_VERSION}.md`);
+const SCHEMA_FILE = path.join(ROOT, 'prompts', `fingerprint-${PROMPT_VERSION}.schema.json`);
 const SAMPLE_FILE = path.join(OUT, 'pilot_sample.json');
 const ESTIMATE_FILE = path.join(OUT, 'estimate.json');
 
@@ -35,8 +37,8 @@ export const RETRY_ALLOWANCE = 0.1;
 /** Planning assumptions for the EXPECTED cost only (thinking + JSON); the cap never relies on them. */
 export const EXPECTED_OUTPUT: Record<string, number> = { low: 5_000, medium: 9_000 };
 export const ARMS: ReadonlyArray<{ effort: Effort; runId: string }> = [
-  { effort: 'low', runId: 'il-fp-pilot-low-v1' },
-  { effort: 'medium', runId: 'il-fp-pilot-med-v1' },
+  { effort: 'low', runId: `il-fp-pilot-low-${PROMPT_VERSION}` },
+  { effort: 'medium', runId: `il-fp-pilot-med-${PROMPT_VERSION}` },
 ];
 const PASS = 'p';
 
@@ -202,11 +204,11 @@ function gitSha(): string | null {
 }
 
 async function ensurePrompt(db: IlDb, p: ReturnType<typeof loadPrompt>) {
-  const { data, error } = await db.from('il_prompts').select('sha256, name, version').eq('name', 'fingerprint').eq('version', 'v1');
+  const { data, error } = await db.from('il_prompts').select('sha256, name, version').eq('name', 'fingerprint').eq('version', PROMPT_VERSION);
   if (error) throw new Error(`read il_prompts failed: ${error.message}`);
   const row = (data ?? [])[0] as { sha256: string } | undefined;
-  if (row && row.sha256 !== p.sha) throw new Error('il_prompts already holds a different fingerprint v1: bump the prompt version');
-  if (!row) await ilInsert(db, 'il_prompts', { sha256: p.sha, name: 'fingerprint', version: 'v1', template: p.template, output_schema: p.schema });
+  if (row && row.sha256 !== p.sha) throw new Error(`il_prompts already holds a different fingerprint ${PROMPT_VERSION}: bump the prompt version`);
+  if (!row) await ilInsert(db, 'il_prompts', { sha256: p.sha, name: 'fingerprint', version: PROMPT_VERSION, template: p.template, output_schema: p.schema });
 }
 
 /** Guarded paid submission on il_runs: compare-and-set + durable marker before create; create never auto-retried. */
@@ -353,7 +355,9 @@ async function collectRun(db: IlDb, client: Anthropic, arm: { effort: Effort; ru
       if (u) { acc.input_tokens += u.input_tokens ?? 0; acc.output_tokens += u.output_tokens ?? 0; acc.cache_read_input_tokens += u.cache_read_input_tokens ?? 0; }
       return acc;
     }, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, responses: stored.length });
-    await ilUpdateRunIf(db, arm.runId, 'collecting', { status: 'completed', actual_usage: usage, actual_cost_usd: Number(spent.toFixed(4)), finished_at: new Date().toISOString() });
+    // a run where no video gave a usable answer (e.g. every request refused) ends as failed, not completed
+    const anyFinal = [...verdicts.values()].some((v) => v.kind === 'final');
+    await ilUpdateRunIf(db, arm.runId, 'collecting', { status: anyFinal ? 'completed' : 'failed', actual_usage: usage, actual_cost_usd: Number(spent.toFixed(4)), finished_at: new Date().toISOString() });
     report(arm.runId, verdicts, stored, spent);
     return;
   }
