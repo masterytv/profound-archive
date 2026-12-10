@@ -6,15 +6,17 @@
 import { describe, expect, it } from 'vitest';
 import { S4V4 } from '../lib/config';
 import { fetchRun } from '../lib/engine';
+import { rtInsert } from '../lib/supabase';
 import { loadStagePrompt } from '../lib/rt-prompts';
 import { main } from '../s4/align-v4';
 import { planCompose, planV3Step, recordCompose, writeCompose, V3NoRequests } from '../s4/v3-stage';
 import type { StepName } from '../s4/v3-logic';
 import { assertBaseV4, composedRunIdV4, planComposeV4, planV4Step, readV4RecallComparison, recordComposeV4, stepRunIdV4, V4NoRequests, v4StepFromRun, writeComposeV4, type V4Step } from '../s4/v4-stage';
 import { loadS7 } from '../s7/load';
+import { resolveV4Run, v4SupplementaryOf } from '../s4/v3-review';
 import { assemble } from '../s7/assemble';
 import { alignAnswer, ENV, HAIKU, SHAFILE, worldUpToS3, type Answerer } from './v3-world';
-import { buildPilotMarking } from '../s6/build-pilot-marking';
+import { buildPilotMarking, isRecallAppend, V4_RECALL_NOT_RUN } from '../s6/build-pilot-marking';
 import { parseKey, planImport } from '../s6/import-pilot-marks';
 import { S4_V4_SEED } from '../s6/pilot-config';
 import { scorePilot, scoreLines, type LatestMark } from '../s6/score-pilot';
@@ -154,18 +156,40 @@ describe('S4 align-v4 chain', () => {
     // repeats are not looked up: D3 repeats D2
     expect(String(look.params.messages[0].content)).not.toContain('"id":"D3"');
 
-    const c = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, write: true });
+    // the composed run from the command line: --estimate records only its rt_runs row; --resume writes the supplementary details, then the rows
+    const cli = async (argv: string) => { const logs: string[] = []; await main(argv.split(' '), { db: w.f.db, env: ENV, log: (l) => logs.push(l), makeClient: () => { throw new Error('compose makes no API call'); } }); return logs.join('\n'); };
+    const lookupRows = () => w.f.tables.rt_details.filter((x) => x.run_id === stepRunIdV4(BASE, 'lookup'));
+    const count = () => ({ runs: w.f.tables.rt_runs.length, details: w.f.tables.rt_details.length, alignments: w.f.tables.rt_alignments.length });
+    const n0 = count();
+    expect(await cli(`--pilot --step compose --run-id ${BASE} --estimate`)).toMatch(/recorded rt_runs rt-v4-t-c1 \(status 'estimated', cost \$0\)/);
+    expect(count()).toEqual({ ...n0, runs: n0.runs + 1 });                                             // only the rt_runs row
+    const c = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV });
     expect(c.runId).toBe(`${BASE}-c1`);
-    expect(await recordComposeV4(w.ctx, c, { script: 't', gitSha: null })).toBe('inserted');
+    expect(c.supp.total).toBeGreaterThan(0);
+    expect(c.suppRows.every((x) => x.supp.placeholderId < 0)).toBe(true);
+    expect(c.params).toEqual((await fetchRun(w.f.db, c.runId))!.params);                          // placeholders: the same parameters every time
+    expect((await fetchRun(w.f.db, c.runId))!.estimate!.fingerprint).toBe(c.fingerprint);
     expect(await recordComposeV4(w.ctx, c, { script: 't', gitSha: null })).toBe('same');
-    // the supplementary detail is written once: composing the same runs again writes nothing and gives the same fingerprint
-    const again = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, write: true });
-    expect(again.fingerprint).toBe(c.fingerprint);
-    expect(again.supp).toMatchObject({ written: 0, present: c.supp.total });
-    const r = await writeComposeV4(w.ctx, c);
-    expect(r.status).toBe('completed');
-    expect(r.notes.join('\n')).toMatch(/ALIGN-V4 FLOW/);
-    expect(r.notes.join('\n')).toMatch(/enrich failed after retries: json_parse_error 1 -> 3 details invalid 'enrich_failed'/);
+    expect(await cli(`--pilot --step compose --run-id ${BASE} --estimate`)).toMatch(/already records exactly these rows; nothing written/);
+    // a supplementary detail row another compose wrote for another detail is left alone (rows of other compose versions are legitimate)
+    const other = { ...c.suppRows[0].row, seq: 999_999, detail_text: 'a passage another compose needed' };
+    await rtInsert(w.f.db, 'rt_details', other, { validateRefs: false });
+    const resumed = await cli(`--pilot --step compose --run-id ${BASE} --resume`);
+    expect(resumed).toMatch(/rt-v4-t-c1: status completed; \d+ rows written; no API call, cost \$0/);
+    expect(resumed).toMatch(/ALIGN-V4 FLOW/);
+    expect(resumed).toMatch(/enrich failed after retries: json_parse_error 1 -> 3 details invalid 'enrich_failed'/);
+    expect(resumed).toMatch(new RegExp(`supplementary detail rows \\(rt_details of ${BASE}-lookup\\): ${c.supp.total} \\(written now ${c.supp.total}, already there 0\\)`));
+    expect(lookupRows().length).toBe(c.supp.total + 1);
+    expect(await cli(`--pilot --step compose --run-id ${BASE} --resume`)).toMatch(/already completed; nothing written/);
+    // another compose version of the same step runs: the supplementary rows are there already (checked), nothing new is written for them
+    const cv2 = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, composeVersion: 'c2' });
+    expect(cv2.supp).toMatchObject({ present: c.supp.total, total: c.supp.total });
+    await recordComposeV4(w.ctx, cv2, { script: 't', gitSha: null });
+    expect((await writeComposeV4(w.ctx, cv2)).status).toBe('completed');
+    expect(cv2.supp).toMatchObject({ written: 0, present: c.supp.total });
+    expect(lookupRows().length).toBe(c.supp.total + 1);
+    expect(w.f.tables.rt_alignments.filter((x) => x.run_id === cv2.runId).map((x) => [x.detail_id_a, x.detail_id_b, x.change_code, x.error]))
+      .toEqual(w.f.tables.rt_alignments.filter((x) => x.run_id === c.runId).map((x) => [x.detail_id_a, x.detail_id_b, x.change_code, x.error]));
 
     const rows = w.f.tables.rt_alignments.filter((x) => x.run_id === c.runId);
     const pairs = c.chain.plan.pairs;
@@ -182,7 +206,7 @@ describe('S4 align-v4 chain', () => {
     const review = (c.params as any).v4.review as Array<Record<string, unknown>>;
     expect(review.filter((x) => x.pair_id === pairs[0].pair_id)).toEqual([expect.objectContaining({ source: 'lookup', contra: 'keep', result: 'CONTRADICTORY', story_part: 'v4' })]);
     // p1: the supplementary passage was paired by the code prompt: a new rt_details row of the look-up run (origin UNCLEAR, verified)
-    const supp = w.f.tables.rt_details.filter((x) => x.run_id === stepRunIdV4(BASE, 'lookup'));
+    const supp = lookupRows().filter((x) => x.seq !== 999_999);
     expect(supp.length).toBe(c.supp.total);
     expect(supp.length).toBeGreaterThan(0);
     expect(supp.every((x) => x.origin === 'UNCLEAR' && x.quote_verified === true && x.valid === true && x.detail_text === 'floated above the body' && x.prompt_hash === hash('lookup', 'v1'))).toBe(true);
@@ -226,7 +250,7 @@ describe('S4 align-v4 chain', () => {
     expect(lookupe.effort).toBe('high');
     expect((lookupe.params as any).v4.arm).toBe('e');
     expect(w.client.created.flatMap((b) => b.requests).filter((q) => q.custom_id.startsWith(`${BASE}-lookupe_`)).every((q) => JSON.stringify(q.params).includes('"high"'))).toBe(true);
-    const e = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, arm: 'e', write: true });
+    const e = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, arm: 'e' });
     expect(e.runId).toBe(`${BASE}-e1`);
     await recordComposeV4(w.ctx, e, { script: 't', gitSha: null });
     await writeComposeV4(w.ctx, e);
@@ -249,12 +273,31 @@ describe('S4 align-v4 chain', () => {
     expect(cmp.lines[0]).toMatch(/^RECALL \(look-up, raw head answers\)/);
     // S6 marking on the composed run: heads only, one_sided from the code, a supplementary side shows its passage, the enrich checks, arm E
     const S2 = 'rt-s2-pilot-20261207';
-    await expect(buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId })).rejects.toThrow(/--recall-run/);
+    // the recall check and arm E are optional: without them, no recall rulings; built again with them, the same build id and the same items
+    // (recall rulings appended, arm E only in the key), so marks already made stay valid and the sample is not drawn again
+    const bare = await buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, sizes: { s2: 2, s3: 2, s4: 150 }, minPerCode: 0, withTranscripts: false });
+    expect(bare.report).toContain(V4_RECALL_NOT_RUN);
+    expect(V4_RECALL_NOT_RUN).toBe('recall: not run (after Gate 3, PROTOCOL §13 2026-12-10)');
+    expect((bare.itemsAfter.items as Array<{ kind: string }>).filter((x) => x.kind === 'recall_ruling')).toEqual([]);
+    expect(bare.key.recall).toEqual({ align_v4: true, run: false, note: V4_RECALL_NOT_RUN });
     await expect(buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: e.runId, recallRunId: RECALL })).rejects.toThrow(/arm E/);
     await expect(buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, recallRunId: RECALL, armERunId: c.runId })).rejects.toThrow(/not an align-v4 arm E/);
     const marking = await buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, recallRunId: RECALL, armERunId: e.runId, sizes: { s2: 2, s3: 2, s4: 150 }, minPerCode: 0, withTranscripts: false });
     const again2 = await buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, recallRunId: RECALL, armERunId: e.runId, sizes: { s2: 2, s3: 2, s4: 150 }, minPerCode: 0, withTranscripts: false });
     expect(JSON.stringify(again2)).toBe(JSON.stringify(marking));             // deterministic
+    expect(marking.key.build_id).toBe(bare.key.build_id);
+    expect(marking.items.items).toEqual(bare.items.items);
+    expect((marking.itemsAfter.items as Array<{ kind: string }>).filter((x) => x.kind !== 'recall_ruling')).toEqual(bare.itemsAfter.items);
+    const strip = (k: Record<string, any>) => Object.fromEntries(Object.entries(k).map(([ref, x]) => { const { arm_e: _e, arm_e_unscorable: _u, ...rest } = x; return [ref, rest]; }));
+    expect(strip(marking.key.items as Record<string, any>)).toEqual(strip(bare.key.items as Record<string, any>));
+    // main writes over the files in place only when the new build just appends recall rulings to the same build
+    const fakeRc = { ref: 'rc-se-000000000000', kind: 'recall_ruling', n: 1, second_checker: false };
+    const withRc = { items: marking.items, itemsAfter: { ...marking.itemsAfter, items: [...(marking.itemsAfter.items as unknown[]), fakeRc] } };
+    expect(isRecallAppend({ items: bare.items, itemsAfter: bare.itemsAfter }, withRc)).toBe(true);
+    expect(isRecallAppend(withRc, withRc)).toBe(false);                                                // nothing appended
+    const moved = { ...withRc, items: { ...marking.items, items: (marking.items.items as Array<Record<string, unknown>>).map((x, i) => (i === 0 ? { ...x, n: 999 } : x)) } };
+    expect(isRecallAppend({ items: bare.items, itemsAfter: bare.itemsAfter }, moved)).toBe(false);   // an earlier item changed
+    expect(isRecallAppend({ items: { ...bare.items, build_id: 'other' }, itemsAfter: bare.itemsAfter }, withRc)).toBe(false);
     const keyItems = marking.key.items as Record<string, any>;
     const blind = Object.entries(keyItems).filter(([, x]) => x.kind === 's4_change_blind');
     const rowById = new Map(rows.map((x) => [String(x.id), x]));
@@ -287,7 +330,7 @@ describe('S4 align-v4 chain', () => {
     expect((marking.enrichChecks!.items as unknown[]).length).toBe(checks.length);
     expect(Object.keys(marking.enrichChecks!.texts as Record<string, string>).length).toBeGreaterThan(0);
     expect(Object.keys(marking.enrichChecks!.texts as Record<string, string>)).not.toContain('c1');   // c1's enrich failed: no head, no link
-    expect(marking.key.recall).toMatchObject({ align_v4: true, chain: RECALL, contradicts_discordant: 0 });
+    expect(marking.key.recall).toMatchObject({ align_v4: true, run: true, chain: RECALL, contradicts_discordant: 0 });
 
     // import: an enrich check is an s3_detail mark (answer correct / incorrect), stored with its own sample id; then the score
     const t0 = '2026-12-10T10:00:00.000Z';
@@ -325,6 +368,35 @@ describe('S4 align-v4 chain', () => {
     await expect(v4StepFromRun(w.ctx, (await fetchRun(w.f.db, stepRunIdV4(BASE, 'code')))!)).resolves.toBeTruthy();
   }, 120_000);
 
+  it('the composed run refuses before any write: another fingerprint under its id, a supplementary row that differs; no orphan rows', async () => {
+    const w = await world();
+    expect(await runV4(w, BASE, ['enrich', 'lookup', 'code', 'contra'], { sameEventRun: `${SE}-map` })).toEqual([]);
+    const cli = (argv: string) => main(argv.split(' '), { db: w.f.db, env: ENV, log: () => undefined, makeClient: () => { throw new Error('compose makes no API call'); } });
+    const count = () => ({ runs: w.f.tables.rt_runs.length, details: w.f.tables.rt_details.length, alignments: w.f.tables.rt_alignments.length });
+    const c = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV });
+    expect(c.suppRows.length).toBeGreaterThan(0);
+    // another run already under the id (another fingerprint): --estimate and --resume refuse, and nothing is written
+    await recordComposeV4(w.ctx, { ...c, fingerprint: 'other' }, { script: 't', gitSha: null });
+    const n0 = count();
+    await expect(cli(`--pilot --step compose --run-id ${BASE} --estimate`)).rejects.toThrow(/already recorded with other rows/);
+    await expect(cli(`--pilot --step compose --run-id ${BASE} --resume`)).rejects.toThrow(/no longer give the rows recorded at --estimate/);
+    expect(count()).toEqual(n0);
+    // a supplementary detail row that is not exactly this compose's: --estimate of a new version refuses before recording anything, and
+    // --resume of a recorded one refuses before its first insert (no supplementary row, no alignment row, the run stays 'estimated')
+    const c3 = await planComposeV4(w.ctx, { mode: 'pilot', base: BASE, env: ENV, composeVersion: 'c3' });
+    await recordComposeV4(w.ctx, c3, { script: 't', gitSha: null });
+    await rtInsert(w.f.db, 'rt_details', { ...c.suppRows[0].row, detail_text: 'not the line this compose needs' }, { validateRefs: false });
+    const n1 = count();
+    await expect(cli(`--pilot --step compose --run-id ${BASE} --compose-version c4 --estimate`)).rejects.toThrow(/is not the row this compose needs there; nothing was written/);
+    await expect(cli(`--pilot --step compose --run-id ${BASE} --compose-version c3 --resume`)).rejects.toThrow(/is not the row this compose needs there; nothing was written/);
+    expect(count()).toEqual(n1);
+    expect((await fetchRun(w.f.db, c3.runId))!.status).toBe('estimated');
+    // the readers refuse a run whose supplementary details were never written
+    const run3 = (await fetchRun(w.f.db, c3.runId))!;
+    expect(() => v4SupplementaryOf(run3)).toThrow(/resolveV4Run/);
+    await expect(resolveV4Run(w.f.db, { ...run3, params: { ...run3.params, v4: { ...(run3.params as any).v4, supplementary: [{ video_id: 'zz', seq: 1, placeholder_id: -3 }] } } })).rejects.toThrow(/has no rt_details row/);
+  }, 60_000);
+
   it('run ids and bases', () => {
     expect(() => assertBaseV4('x'.repeat(25))).toThrow(/longer than 24/);
     expect(stepRunIdV4('x'.repeat(24), 'lookup', 'e')).toHaveLength(32);
@@ -346,6 +418,9 @@ describe('S4 align-v4 chain', () => {
     const logs: string[] = [];
     await main(`--pilot --step enrich --run-id ${BASE} --same-event-run ${SE}-map --estimate --dry-run --budget-usd 2`.split(' '), { db: w.f.db, env: ENV, log: (l) => logs.push(l), makeClient: () => { throw new Error('no client in a dry run'); } });
     expect(logs.join('\n')).toMatch(/DRY RUN: nothing was written/);
+    expect({ runs: w.f.tables.rt_runs.length, raw: w.f.tables.rt_raw_responses.length, batches: w.client.created.length, count: w.client.countCalls }).toEqual(before);
+    // the cap is checked before any token count (a count is an API call): no client is made, nothing is counted or written
+    await expect(run(`--pilot --step enrich --run-id ${BASE} --same-event-run ${SE}-map --estimate`)).rejects.toThrow(/needs --budget-usd/);
     expect({ runs: w.f.tables.rt_runs.length, raw: w.f.tables.rt_raw_responses.length, batches: w.client.created.length, count: w.client.countCalls }).toEqual(before);
     // later steps need the chain's first run
     await expect(run(`--pilot --step lookup --run-id ${BASE} --estimate --dry-run --budget-usd 2`)).rejects.toThrow(/no enrich run/);
