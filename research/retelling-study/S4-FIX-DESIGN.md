@@ -262,3 +262,32 @@ The independent review (read-only, 2026-12-09) required changes. Each finding an
     in different segments as MIXED.
 24. A step with nothing to send (no CONTRADICTORY to check, nothing to propose) records no run; the command line says so
     and names the next step.
+
+### After the first map run (2026-12-10)
+
+The first map run (`rt-s4v3-pilot-1209-map`, map-v1, Haiku 5.5) had 40 bad answers of 88, 28 of them for start quotes
+that did not verify. A read-only diagnosis found the model at fault, not the matching: about 3% of start quotes drop a
+filler word, change the first word or swap one word, and with about 35 start quotes an answer, one such slip failed the
+whole answer. Answers used after the retry allowance turned each such slip into a "not covered" part.
+
+25. **map-v2** (`prompts/map-v2.md`, same schema; new chains use it, a map-v1 run keeps its rules, decided by the prompt
+    its map run recorded):
+    - The prompt asks for fillers and caption errors to be copied exactly, no added first word, 5 to 15 words as a hard
+      limit, and each start quote from its own telling.
+    - **Tolerant start match** (start quotes only; event-evidence quotes stay exact; `S4V3.startTolerance`): an exact
+      match first; else, with the fillers (uh, um, like, so, then, just, literally, now, you know, i mean) dropped from both
+      sides, a quote of at least 8 words (5 after the fillers) is placed where it differs by at most max(1, 10% of its
+      words) words (word edit distance), when that place is the only one in its telling's experiencer spans (overlapping
+      windows count as one place) and the other telling has no place as close. Counted per pair (`map.start_tolerant`)
+      and recorded in `params.v3.flags.start_tolerant`.
+    - **Softer gate:** an answer is bad (retried) only when more than 20% of the start quotes it gives stay unplaced.
+    - **Unknown, not "not covered":** a start that stays unplaced (in an accepted answer, or in the last answer after the
+      retries) makes that telling's coverage of the part UNKNOWN. Its details fall in the part before (the telling's
+      first part with a start given, if unknown, begins at the telling's start); the other telling's unpaired details in
+      that part are invalid `coverage_unknown` rows, never NOT_COVERED / OMITTED / NEW. Counted, and the pair is flagged
+      (`params.v3.flags.start_unverified`). Limit: details of the unknown part that land in the part before can be coded
+      OMITTED / NEW against that part; the match step (neighbouring parts) is what can still pair them.
+    - Simulation on the stored map-v1 answers with the new rules (no API call): 76 of 88 usable (against 48); of 2,089
+      start quotes in the 60 same-event answers, 35 placed by the tolerant rule (22 pairs) and 19 unknown (14 pairs,
+      16 of 1,028 units). The 12 still bad: 7 event-evidence quotes not found, 2 labels naming the order or a year,
+      2 with too many parts, 1 with no parts.

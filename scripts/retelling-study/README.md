@@ -717,7 +717,7 @@ $R/s4/align.ts --pilot --run-id rt-s4-pilot-20261207-r --upstream-run rt-s3-pilo
 ## S4 align-v3, arm H (owner decision 2026-12-09; built, not run)
 
 Design: `research/retelling-study/S4-FIX-DESIGN.md`. Code: `s4/align-v3.ts` (CLI), `s4/v3-stage.ts`, `s4/v3-logic.ts`;
-prompts `map-v1`, `align-v3`, `match-v1`, `contra-v1`. Each step is its own `rt_runs` row with one prompt and one model,
+prompts `map-v2` (a chain whose map run used `map-v1` keeps that prompt's rules), `align-v3`, `match-v1`, `contra-v1`. Each step is its own `rt_runs` row with one prompt and one model,
 run id `<base>-<step>` (base at most 24 characters). Each step can only be estimated once the step before it has completed.
 A step with no requests (for example no CONTRADICTORY pair) is skipped: `--estimate` says "has no requests", records nothing,
 spends nothing and names the next step. Every max_tokens in `lib/config.ts` S4V3 is the FIRST attempt's (map 32,000; parts,
@@ -726,6 +726,13 @@ propose, code 16,000; contra 8,000); a retry after a truncation doubles it.
 chunks already written), under the run id `<base>-c1`; `--compose-version c2, ...` composes the same step runs again under new
 rules without paying for any step. s6, s7, s8b, the flow report and the recall comparison read the composed run like any S4
 run and refuse a step run. `s4/align.ts` refuses align-v3 runs.
+
+Map start quotes (map-v2, build note 25 of the design): exact first, else a recorded tolerant match (`S4V3.startTolerance`: at
+least 8 words, fillers dropped, at most max(1, 10%) words different, one place only, closer than in the other telling). An
+answer is retried only when more than 20% of its starts stay unplaced; a start that stays unplaced makes that part's coverage
+UNKNOWN in that telling (the other telling's unpaired details there are invalid `coverage_unknown` rows, never NOT_COVERED).
+The flow reports starts given, placed by the tolerant rule and not placed; `params.v3.flags` lists `start_tolerant` and
+`start_unverified` pairs.
 
 Step 4 recodes (keep / SIMILAR / CONSISTENT / unpaired), and EVERY step-2 / step-3 CONTRADICTORY still goes to the owner's
 review with step 4's answer: the composed run records them in `params.v3.review` (with the flagged pair ids in
