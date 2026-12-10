@@ -7,7 +7,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { MODEL_PRICES } from '../../../src/lib/ai/pricing';
 import { RETRY_ORDER_SEED, S2_LEGACY_OUTPUT_MODEL, STAGE_SETTINGS } from '../lib/config';
 import {
-  collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx, type RunRow,
+  collectRun, estimateLines, fetchRepairRecord, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx, type RunRow,
 } from '../lib/engine';
 import { BudgetRefusal } from '../lib/estimate';
 import { compareStr, seedRank, sha256Hex, wordCount } from '../lib/hash';
@@ -658,5 +658,12 @@ describe('S2 request content and long-run reuse (PROTOCOL 13, 2026-12-07 decisio
     const out = await estimateRun(s.ctxFor(client), def, { client: client.asClient(), dryRun: false, budgetUsd: 5 });
     expect(out.est.requests).toBe(1);
     expect(client.counted).toHaveLength(1);
+  });
+});
+
+describe('repair record of a long run id', () => {
+  it('a run id too long for a "-repair" record has no repair record (no throw)', async () => {
+    const f = fakeDb({ rt_runs: [] });
+    await expect(fetchRepairRecord(f.db, 'rt-s4v3-pilot-1210-contra1')).resolves.toBeNull();
   });
 });

@@ -532,6 +532,9 @@ export interface RepairRecord {
 
 /** The recorded repair of a run (its `<run>-repair` rt_runs row), or null. */
 export async function fetchRepairRecord(db: Db, runId: string): Promise<RepairRecord | null> {
+  // A run whose repair id would be too long can never have a repair record (recordRepairEstimate asserts the id), so it has none.
+  const repairId = `${runId}${REPAIR_RUN_SUFFIX}`;
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(repairId)) return null;
   const row = await fetchRun(db, repairRunIdOf(runId));
   if (!row) return null;
   const keys = (row.params?.repair as { keys?: string[] } | undefined)?.keys;
