@@ -24,8 +24,10 @@ import { prepare, QUOTE_RULE_VERSION } from './lib/quotes';
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'g4');
-/** v1 (runs il-fp-pilot-*-v1) was refused by the API: 18 nullable fields, limit 16. v2 lists stated facts instead. */
-export const PROMPT_VERSION = 'v2';
+/** v1 (runs il-fp-pilot-*-v1) was refused by the API: 18 nullable fields, limit 16. v2 lists stated facts instead.
+ *  v3 (owner's choice after the v2 pilot): the start quote is the person's first words, introduction included, so
+ *  names, identity clues and backstory facts fall inside their span. Schema unchanged from v2. */
+export const PROMPT_VERSION = 'v3';
 const PROMPT_FILE = path.join(ROOT, 'prompts', `fingerprint-${PROMPT_VERSION}.md`);
 const SCHEMA_FILE = path.join(ROOT, 'prompts', `fingerprint-${PROMPT_VERSION}.schema.json`);
 const SAMPLE_FILE = path.join(OUT, 'pilot_sample.json');
