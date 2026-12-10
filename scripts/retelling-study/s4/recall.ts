@@ -179,6 +179,7 @@ async function readRows(db: Db, runId: string, role: 'primary' | 'recall_check',
  * steps 1 to 3.
  */
 export function primaryRowsForRecall<T extends AlignRowLite & { id: number }>(primaryRun: { id: string; params: Record<string, any> }, rows: ReadonlyArray<T>): T[] {
+  if (primaryRun.params?.v4) throw new Error(`run ${primaryRun.id} is an align-v4 run: its recall check is compared on the raw head answers (s4/v4-stage.ts readV4RecallComparison)`);
   const items = v3ReviewOf(primaryRun);
   if (items === null) return [...rows];
   return withContradictions(rows.map((r) => ({ ...r, valid: r.valid === true })), items, () => true).rows;

@@ -39,7 +39,7 @@ import { sameJson } from '../lib/hash';
 import { createRtServiceClient, rtInsert, rtTablesExist, selectAllKeyset, type Db } from '../lib/supabase';
 import { markerCodes, markerKey, parseJsonLine, type MarkerRole } from '../s1/import-dup-marks';
 import { PILOT_MARKING_DIR } from './build-pilot-marking';
-import { AFTER_BLIND_KINDS, BLIND_KINDS, COLLECTION, KEY_FORMAT, KINDS, SHOWN_AI_ANSWER, blindCodesFor, checkFields, summaryAnswer, type BlindCode, type FieldCheck, type Kind, type ShownSides } from './pilot-config';
+import { AFTER_BLIND_KINDS, BLIND_KINDS, COLLECTION, KEY_FORMAT, KINDS, SHOWN_AI_ANSWER, blindCodesFor, checkEnrichFields, checkFields, enrichCheckAnswer, isEnrichCheck, summaryAnswer, type BlindCode, type FieldCheck, type Kind, type ShownSides } from './pilot-config';
 import { storedCode, storedSubtype, type SimilarSubtype } from '../s4/logic';
 
 const OPTIONS: Record<string, OptDef> = {
@@ -79,6 +79,13 @@ export interface KeyItem {
   one_sided?: boolean;
   /** s4_change_blind: which sides of the card hold a detail, in the model's A / B (the card offers only the answers that fit). */
   shown_sides?: ShownSides;
+  /** align-v4 enrich check (an s3_detail item that is not a Gate 1 / 2 item): 'enrich_line' or 'enrich_link' */
+  check?: string;
+  /** align-v4 s4_change_blind: a side is a supplementary detail (the other telling's verified passage) */
+  supplementary?: boolean;
+  /** align-v4 s4_change_blind with an arm E run: arm E's answer for exactly this detail pair, or why the mark cannot score arm E */
+  arm_e?: { code: string; subtype: string | null } | null;
+  arm_e_unscorable?: string;
 }
 /** carry_from: marks of these kinds made on these earlier builds count on this one (the builder checked the items are byte-identical). */
 export interface Key { format: string; build_id: string; items: Record<string, KeyItem>; carry_from?: Array<{ build_id: string; kinds: string[] }> }
@@ -184,6 +191,7 @@ export function answerAndFields(m: Pick<Mark, 'kind' | 'fields'>, item: KeyItem,
       return { answer: summaryAnswer('s2_span', f), fields: { speaker_right: f.speaker_right, type_right: f.type_right, ...(f.correct_speaker != null ? { correct_speaker: f.correct_speaker } : {}), ...(f.correct_type != null ? { correct_type: f.correct_type } : {}) } };
     }
     case 's3_detail': {
+      if (isEnrichCheck(item.check)) return { answer: enrichCheckAnswer(f), fields: { check: item.check, verdict: f.verdict } };
       const ai = item.ai as { origin?: string | null } | undefined;
       if (f.correct_origin != null && f.correct_origin === ai?.origin) throw new CliError(`${item.target_id}: correct_origin equals the AI's label although the answer was "no"`);
       return { answer: summaryAnswer('s3_detail', f), fields: { quote_real: f.quote_real, speaker_right: f.speaker_right, one_detail: f.one_detail, ...(f.correct_origin != null ? { correct_origin: f.correct_origin } : {}) } };
@@ -239,7 +247,8 @@ export function planImport(text: string, key: Key, opts: { markerRole?: MarkerRo
   const rows: MarkRow[] = [];
   const bad: string[] = [];
   for (const m of complete) {
-    const check = profile.check(m.kind, m.fields);
+    const enrich = profile.shape(m.kind) === 's3_detail' && isEnrichCheck(key.items[m.ref]?.check);
+    const check = enrich ? checkEnrichFields(m.fields) : profile.check(m.kind, m.fields);
     if (!check.ok) { bad.push(`${m.ref}: ${check.error}`); continue; }
     const shown = key.items[m.ref]?.shown_sides;
     if (profile.shape(m.kind) === 's4_change_blind' && shown !== undefined && !blindCodesFor(shown).includes(m.fields.code as BlindCode)) bad.push(`${m.ref}: the answer ${String(m.fields.code)} is not offered on a card that shows ${shown === 'ab' ? 'both tellings' : shown === '' ? 'neither telling' : `Telling ${shown.toUpperCase()} only`}`);

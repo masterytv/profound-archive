@@ -18,6 +18,11 @@
  *     The sample is stratified (rare codes are over-sampled), so the unweighted figure is the one PROTOCOL 8a words; a population-weighted
  *     figure (weights = code pool size / code sample size) is printed beside it with an approximate interval from the effective sample size.
  *   - Kappa between the owner and a second checker is printed when second-checker marks exist.
+ *   - align-v4 (research/retelling-study/S4-LOOKUP-DESIGN.md section 3; the key names it): the two enrich checks (s3_detail marks whose key item
+ *     has `check`) are left out of Gates 1 and 2 and scored on their own (head lines >= 97%, same_as links >= 95%, conservative reading);
+ *     Gate 3 is NOT SCORABLE until both pass (its figures are still printed). Gate 3 is also reported split two-sided / one-sided (one_sided
+ *     from the AI code) / with a supplementary side. Arm E is scored on the blind items whose mark decides arm E's answer (arm E has a row for
+ *     exactly that detail pair), against the primary on the same items (exact McNemar test on the discordant items); the unscorable count is printed.
  */
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
@@ -26,7 +31,8 @@ import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase
 import { cohensKappa, confusionMatrix, wilson, type Kappa, type Proportion } from '../../book-tally/lib/stats';
 import { PILOT_MARKING_DIR } from './build-pilot-marking';
 import { parseKey, type Key } from './import-pilot-marks';
-import { KINDS, ORIGIN_SPEAKER, THRESHOLDS, type Kind } from './pilot-config';
+import { KINDS, ORIGIN_SPEAKER, THRESHOLDS, isEnrichCheck, type Kind } from './pilot-config';
+import { S4V4 } from '../lib/config';
 
 const OPTIONS: Record<string, OptDef> = {
   key: { type: 'string', help: `key.json of the build (default ${path.join(PILOT_MARKING_DIR, 'key.json')})` },
@@ -107,6 +113,11 @@ export interface Score {
   extra: { s2Type: Metric | null; s3OneDetail: Metric | null };
   s4: {
     overall: Metric | null;
+    /** align-v4: Gate 3 waits for both enrich checks to pass (null: not an align-v4 key; true: both passed; false: not scorable yet) */
+    scorable: boolean | null;
+    /** align-v4, for information beside the gate: items with a supplementary side (the other telling's passage) */
+    supplementary: Metric | null;
+    armE: ArmEScore | null;
     /** For information, beside the overall figure (which stays the gate): items with a detail on both sides / with one side absent. null when the key predates the flag. */
     twoSided: Metric | null; oneSided: Metric | null;
     /** One-sided rows the owner marked "the other telling does mention it: the AI missed the match" (never an agreement with the AI). */
@@ -117,16 +128,43 @@ export interface Score {
     similarSubtype: Proportion | null;
   };
   contradictionReview: { agree: Metric | null; ownerCodeWhenDisagree: Record<string, number> };
+  /** align-v4 enrich checks (null: not an align-v4 key). pass: true both pass, false one failed, null pending */
+  enrich: { lines: Metric | null; links: Metric | null; pass: boolean | null } | null;
   recall: { total: number; marked: number; byType: Record<string, Record<string, number>>; missedByPrimary: { confirmed: number; ofRecallOnly: number } | null };
   kappa: Array<{ checker: string; kind: string; question: string; n: number; observed: number | null; kappa: number | null }>;
   secondCheckers: number;
+}
+
+export interface ArmEScore {
+  /** blind items in the key, items whose mark can score arm E, and the rest */
+  items: number; scorable: number; unscorable: number;
+  /** marked scorable items */
+  marked: number;
+  primary: Proportion; armE: Proportion;
+  /** marked scorable items: both right, only the primary right, only arm E right, neither */
+  both: number; primaryOnly: number; armEOnly: number; neither: number;
+  /** exact two-sided McNemar test (binomial on the discordant items); null when there are none */
+  mcnemarP: number | null;
+}
+
+/** Exact two-sided McNemar p-value: P(X <= min(b, c)) * 2 for X ~ Binomial(b + c, 1/2), capped at 1. Null when b + c = 0. */
+export function mcnemarExact(b: number, c: number): number | null {
+  const n = b + c;
+  if (n === 0) return null;
+  const k = Math.min(b, c);
+  let term = Math.pow(0.5, n), sum = 0;   // C(n, 0) / 2^n
+  for (let i = 0; i <= k; i++) { sum += term; term = (term * (n - i)) / (i + 1); }
+  return Math.min(1, 2 * sum);
 }
 
 const yes = (k: string) => (m: LatestMark) => field(m, k) === 'yes';
 const ct = (k: string) => (m: LatestMark) => field(m, k) === 'cannot_tell';
 
 export function scorePilot(rows: readonly LatestMark[], key: Key): Score {
-  const kindRefs = (kind: Kind) => Object.entries(key.items).filter(([, it]) => it.kind === kind).map(([ref]) => ref);
+  // align-v4 enrich checks are s3_detail marks too, but never Gate 1 / 2 items
+  const kindRefs = (kind: Kind) => Object.entries(key.items).filter(([, it]) => it.kind === kind && !isEnrichCheck(it.check)).map(([ref]) => ref);
+  const checkRefs = (check: string) => Object.entries(key.items).filter(([, it]) => it.kind === 's3_detail' && it.check === check).map(([ref]) => ref);
+  const isV4Key = Object.values(key.items).some((it) => isEnrichCheck(it.check) || it.supplementary !== undefined);
   const ownerAll = marksOf(rows, key, 'owner');
   const owner = [...ownerAll.values()][0] ?? new Map<string, LatestMark>();
   const ownerOf = (kind: Kind) => kindRefs(kind).filter((r) => owner.has(r)).map((r) => owner.get(r)!);
@@ -163,6 +201,21 @@ export function scorePilot(rows: readonly LatestMark[], key: Key): Score {
     const base = metric('S4 agreement with the owner\'s blind code', blindRefs.length, blindMarks.map((x) => x.m), (m) => blindMarks.find((x) => x.m === m)!.ai === m.answer, (m) => m.answer === 'cannot_tell', { threshold: THRESHOLDS.s4Agreement, lowerThreshold: THRESHOLDS.s4AgreementWilsonLower });
     return base;
   })() : null;
+  // align-v4: the enrich checks gate the scoring of Gate 3
+  const enrichMetric = (check: string, label: string, threshold: number) => {
+    const refs = checkRefs(check);
+    if (refs.length === 0) return null;
+    const ms = refs.filter((r) => owner.has(r)).map((r) => owner.get(r)!);
+    return metric(label, refs.length, ms, (m) => m.answer === 'correct', (m) => m.answer === 'cannot_tell', { threshold });
+  };
+  const enrich = isV4Key ? (() => {
+    const lines = enrichMetric('enrich_line', 'align-v4 enrich check: the head\'s line says only what the speaker said', S4V4.checks.lines.threshold);
+    const links = enrichMetric('enrich_link', 'align-v4 enrich check: the same_as link joins two details that state the same information', S4V4.checks.links.threshold);
+    const parts = [lines, links];
+    const pass = parts.some((m) => m === null || m.pass === false) ? false : parts.every((m) => m!.pass === true) ? true : null;
+    return { lines, links, pass };
+  })() : null;
+  if (enrich && overall && enrich.pass !== true) { delete overall.pass; overall.pending = undefined; }
   const sided = (oneSided: boolean, label: string) => {
     const refs = blindRefs.filter((r) => key.items[r].one_sided === oneSided);
     if (refs.length === 0 || blindRefs.some((r) => key.items[r].one_sided === undefined)) return null;
@@ -171,6 +224,26 @@ export function scorePilot(rows: readonly LatestMark[], key: Key): Score {
   };
   const twoSided = blindRefs.length ? sided(false, 'S4 agreement, two-sided pairs (a detail from both tellings)') : null;
   const oneSided = blindRefs.length ? sided(true, 'S4 agreement, one-sided pairs (a side has no detail: the present side settles which telling is A or B)') : null;
+  const supplementary = isV4Key && blindRefs.length ? (() => {
+    const refs = blindRefs.filter((r) => key.items[r].supplementary === true);
+    const ms = blindMarks.filter((x) => key.items[x.ref].supplementary === true);
+    return refs.length ? metric('S4 agreement, items with a supplementary side (the other telling\'s verified passage)', refs.length, ms.map((x) => x.m), (m) => ms.find((x) => x.m === m)!.ai === m.answer, (m) => m.answer === 'cannot_tell') : null;
+  })() : null;
+  const armEKey = blindRefs.some((r) => key.items[r].arm_e !== undefined);
+  const armE: ArmEScore | null = armEKey ? (() => {
+    const scorable = blindRefs.filter((r) => key.items[r].arm_e != null);
+    const marked = scorable.filter((r) => owner.has(r));
+    let both = 0, primaryOnly = 0, armEOnly = 0, neither = 0;
+    for (const r of marked) {
+      const ans = owner.get(r)!.answer;
+      const p = ans === String(key.items[r].ai?.code), e = ans === String(key.items[r].arm_e!.code);
+      if (p && e) both++; else if (p) primaryOnly++; else if (e) armEOnly++; else neither++;
+    }
+    return {
+      items: blindRefs.length, scorable: scorable.length, unscorable: blindRefs.length - scorable.length, marked: marked.length,
+      primary: wilson(both + primaryOnly, marked.length), armE: wilson(both + armEOnly, marked.length), both, primaryOnly, armEOnly, neither, mcnemarP: mcnemarExact(primaryOnly, armEOnly),
+    };
+  })() : null;
   const missedMatch = { n: blindMarks.filter((x) => x.m.answer === 'MISSED_MATCH').length, ofOneSidedMarked: blindMarks.filter((x) => key.items[x.ref].one_sided === true).length };
   const allocation = (key as unknown as { s4_sampling?: { allocation?: { counts: Record<string, number>; take: Record<string, number> } } }).s4_sampling?.allocation;
   const codes = [...new Set(blindRefs.map((r) => String(key.items[r].ai?.code)))];
@@ -227,8 +300,8 @@ export function scorePilot(rows: readonly LatestMark[], key: Key): Score {
       s2Type: count('s2_span') ? metric('segment type right, S2 spans (no threshold)', count('s2_span'), s2Marks, yes('type_right'), ct('type_right')) : null,
       s3OneDetail: count('s3_detail') ? metric('one detail, S3 details (no threshold)', count('s3_detail'), s3Marks, yes('one_detail'), ct('one_detail')) : null,
     },
-    s4: { overall, twoSided, oneSided, missedMatch, weighted, perCode, confusion, similarSubtype },
-    contradictionReview: { agree: rvAgree, ownerCodeWhenDisagree },
+    s4: { overall, scorable: enrich ? enrich.pass === true : null, supplementary, armE, twoSided, oneSided, missedMatch, weighted, perCode, confusion, similarSubtype },
+    contradictionReview: { agree: rvAgree, ownerCodeWhenDisagree }, enrich,
     recall: { total: rcRefs.length, marked: rcRefs.filter((r) => owner.has(r)).length, byType, missedByPrimary: missed },
     kappa, secondCheckers: seconds.size,
   };
@@ -255,7 +328,9 @@ export function scoreLines(s: Score): string[] {
   L.push('', 'THE GATE (definitions fixed before any mark was made, PROTOCOL 13 row 2026-12-09; a verdict appears only when the owner has marked every item)');
   L.push(`  GATE 1, quote validity (S3 details, >= ${pct(THRESHOLDS.s3QuoteValidity)}; valid = the owner marks the quote as said in this video and supporting the detail, "can't tell" counts as not valid): ${verdictWord(s.s3Quote)}${s.s3Quote?.conservative.p != null ? ` (${pct(s.s3Quote.conservative.p)})` : ''}`);
   L.push(`  GATE 2, speaker attribution (S2 spans AND S3 details, each >= ${pct(THRESHOLDS.speakerAttribution)}): ${s.speaker.allPass === null ? 'pending' : s.speaker.allPass ? 'PASS' : 'FAIL'}   [S2 spans ${verdictWord(s.speaker.s2)}${s.speaker.s2?.conservative.p != null ? ` ${pct(s.speaker.s2.conservative.p)}` : ''}; S3 details ${verdictWord(s.speaker.s3)}${s.speaker.s3?.conservative.p != null ? ` ${pct(s.speaker.s3.conservative.p)}` : ''}, of which the AI labelled ${s.speaker.s3Unclear} UNCLEAR (never right)]`);
-  L.push(`  GATE 3, S4 agreement, overall (>= ${pct(THRESHOLDS.s4Agreement)} and Wilson lower bound >= ${pct(THRESHOLDS.s4AgreementWilsonLower)}): ${verdictWord(s.s4.overall)}${s.s4.overall?.conservative.p != null ? ` (${pct(s.s4.overall.conservative.p)})` : ''}`);
+  if (s.enrich) L.push(`  align-v4 ENRICH CHECKS, before Gate 3 (head lines >= ${pct(S4V4.checks.lines.threshold)}, same_as links >= ${pct(S4V4.checks.links.threshold)}): ${s.enrich.pass === null ? 'pending' : s.enrich.pass ? 'PASS' : 'NOT PASSED'}   [lines ${verdictWord(s.enrich.lines)}${s.enrich.lines?.conservative.p != null ? ` ${pct(s.enrich.lines.conservative.p)}` : ''}; links ${verdictWord(s.enrich.links)}${s.enrich.links?.conservative.p != null ? ` ${pct(s.enrich.links.conservative.p)}` : ''}]`);
+  const gate3Word = s.s4.scorable === false ? 'NOT SCORABLE until both enrich checks pass (design section 3)' : verdictWord(s.s4.overall);
+  L.push(`  GATE 3, S4 agreement, overall (>= ${pct(THRESHOLDS.s4Agreement)} and Wilson lower bound >= ${pct(THRESHOLDS.s4AgreementWilsonLower)}): ${gate3Word}${s.s4.overall?.conservative.p != null ? ` (${pct(s.s4.overall.conservative.p)})` : ''}`);
   L.push('', 'S3 quote validity');
   if (s.s3Quote) L.push(...metricLine(s.s3Quote)); else L.push('  no S3 items in the key');
   L.push('', 'Speaker attribution: the gate is S2 and S3 each >= 90%, scored on WHO SPOKE (S3: the AI label maps to a speaker; naming another origin with the same speaker is still right; unclear is never right; can\'t tell is not right). The pooled figure and the whole-label figure are for information only');
@@ -263,10 +338,20 @@ export function scoreLines(s: Score): string[] {
   L.push(`  both S2 and S3 reach the threshold: ${s.speaker.allPass === null ? 'pending' : s.speaker.allPass ? 'yes' : 'NO'}`);
   L.push('', 'Other S2 / S3 questions (no threshold in PROTOCOL 8a)');
   for (const m of [s.extra.s2Type, s.extra.s3OneDetail]) if (m) L.push(...metricLine(m));
+  if (s.enrich) {
+    L.push('', 'align-v4 enrich checks (s3_detail marks with their own sample ids; not in Gates 1 and 2)');
+    for (const m of [s.enrich.lines, s.enrich.links]) if (m) L.push(...metricLine(m)); else L.push('  a check has no items in the key: Gate 3 cannot be scored');
+  }
   L.push('', 'S4 change codes, owner blind code against the AI code');
   if (s.s4.overall) {
     L.push(...metricLine(s.s4.overall));
-    for (const m of [s.s4.twoSided, s.s4.oneSided]) if (m) L.push(`  for information: ${m.label}: ${prop(m.conservative)} (owner marked ${m.marked} of ${m.items})`);
+    if (s.s4.scorable === false) L.push('  Gate 3 is NOT SCORABLE until both enrich checks pass: the figures above are shown for information only, with no verdict');
+    for (const m of [s.s4.twoSided, s.s4.oneSided, s.s4.supplementary]) if (m) L.push(`  for information: ${m.label}: ${prop(m.conservative)} (owner marked ${m.marked} of ${m.items})`);
+    if (s.s4.armE) {
+      const a = s.s4.armE;
+      L.push(`  arm E (look-up at effort high; information only): scorable on ${a.scorable} of ${a.items} blind items (unscorable ${a.unscorable}: arm E pairs the details differently or left them undecided); marked ${a.marked}`);
+      L.push(`    on the same marked items: primary ${prop(a.primary)}; arm E ${prop(a.armE)}; both right ${a.both}, primary only ${a.primaryOnly}, arm E only ${a.armEOnly}, neither ${a.neither}; exact McNemar p = ${a.mcnemarP === null ? 'n/a (no discordant item)' : a.mcnemarP.toFixed(4)}`);
+    }
     if (s.s4.weighted && s.s4.weighted.p !== null && s.s4.weighted.interval) L.push(`  population-weighted agreement (strata = AI codes, pool sizes from the key): ${pct(s.s4.weighted.p)}; effective n ${s.s4.weighted.nEff!.toFixed(1)}; approximate Wilson 95%: ${pct(s.s4.weighted.interval.lo)} to ${pct(s.s4.weighted.interval.hi)} (the sample over-represents rare codes, so the unweighted figure above is the one PROTOCOL 8a words)`);
     if (s.s4.missedMatch.ofOneSidedMarked > 0) L.push(`  for information: on ${s.s4.missedMatch.ofOneSidedMarked} one-sided pairs the owner marked the AI's missing match as a MISSED_MATCH ${s.s4.missedMatch.n} times (always counted as a disagreement)`);
     L.push('  per AI code (agreement = the owner gave the same code):');

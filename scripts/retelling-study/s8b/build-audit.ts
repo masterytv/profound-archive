@@ -131,6 +131,8 @@ export async function buildAudit(db: Db, o: BuildOptions): Promise<BuildResult> 
   if (spanRuleOfRun(s4.params) !== SPAN_RULE_TILED) throw new CliError(`S4 run ${s4.id} used span rule ${spanRuleOfRun(s4.params)}, not ${SPAN_RULE_TILED}`);
   if (s4.params.recall_check) throw new CliError(`run ${s4.id} is a recall check, not a primary S4 run`);
   assertComposedIfV3(s4, 's8b audit');
+  // align-v4 (supplementary details, repeats as one ruling per head) is not wired into the full-run audit yet: refuse rather than mis-draw
+  if (s4.params.v4) throw new CliError(`run ${s4.id} is an align-v4 run: the section 8b audit does not read align-v4 runs yet (supplementary details and repeats need their own draw)`);
   const v3Review = v3ReviewOf(s4);
   const snapshotRunId = String(s3.params.snapshot_run_id);
   if (String(s4.params.snapshot_run_id) !== snapshotRunId) throw new CliError('the S3 and S4 runs use different snapshots');

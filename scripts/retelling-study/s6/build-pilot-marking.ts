@@ -28,13 +28,24 @@
  *               the recall model that the primary run lacks, a CONTRADICTORY of the primary run that the recall model lacks.
  *   second checker: a seeded 20% (rounded up) of each kind, flagged `second_checker` in the items.
  *
+ * An align-v4 composed run (research/retelling-study/S4-LOOKUP-DESIGN.md section 3) changes the S4 parts only:
+ *   s4_change_blind  drawn from HEADS only (a repeat row, error 'repeat_of:<head>', shares its head's answer), same allocation rule, seed
+ *               S4_V4_SEED; one_sided is set from the AI code (not from a missing detail id); a side that is a supplementary detail (the other
+ *               telling's verified passage, an rt_details row of the look-up run) shows that passage with its context and no model line, and the
+ *               key flags the item `supplementary`. With --arm-e-run, the key holds arm E's answer for exactly the same detail pair, or why the
+ *               mark cannot score arm E.
+ *   enrich checks   100 head lines (seed rt-mark8a-enrich-v1) and 100 same_as links (seed rt-mark8a-sameas-v1) of the chain's enrich run, in
+ *               enrich-checks.json (with each telling's experiencer-only text) and in key.json as s3_detail items with `check`; not on the page.
+ *   recall_ruling  --recall-run names the recall chain's base: every head where exactly one of the two look-ups said contradicts (raw head
+ *               answers, target 'v4rc:<recall look-up run>:<pair>:<head detail id>'), and every same-event verdict that differs.
+ *
  * Deterministic: the same database state gives byte-identical files (no timestamps; build_id is a hash of the seeds, runs and target ids).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
-import { ALIGN_ORDER_SEED, DETAIL_RULE_REASSIGN, SPAN_RULE_TILED, detailSegmentRuleOfRun, spanRuleOfRun } from '../lib/config';
-import { fetchRun, type RunRow } from '../lib/engine';
+import { ALIGN_ORDER_SEED, DETAIL_RULE_REASSIGN, S4V4, SPAN_RULE_TILED, detailSegmentRuleOfRun, spanRuleOfRun } from '../lib/config';
+import { fetchRun, type EngineCtx, type RunRow } from '../lib/engine';
 import { canonicalJson, compareStr, sha256Hex } from '../lib/hash';
 import { chunk } from '../lib/stage-common';
 import { readSnapshot, fetchVerifiedTranscripts, type SnapshotRow } from '../lib/snapshot';
@@ -43,13 +54,15 @@ import type { TimestampedSegment } from '../../book-tally/lib/transcript';
 import { readS2SegmentsFor, spansOfTelling } from '../s3/stage';
 import type { StoredSegment } from '../s2/logic';
 import { compareRecall, primaryRowsForRecall, type AlignRowLite } from '../s4/recall';
-import { assertComposedIfV3, reviewTargetId, v3ReviewOf } from '../s4/v3-review';
+import { assertComposedIfV3, isV4Run, reviewTargetId, v3ReviewOf, v4SupplementaryOf } from '../s4/v3-review';
+import { chainStateV4, readV4RecallComparison, type V4Chain } from '../s4/v4-stage';
+import { REPEAT_PREFIX, headsOf } from '../s4/v4-logic';
 import type { StoredReviewItem } from '../s4/v3-logic';
 import { pairStates, judgementOf, type PairVerdict } from '../s4/flow';
 import { assignmentSwapped, storedCode, storedSubtype, type ChangeCode, type ModelCode, type SimilarSubtype } from '../s4/logic';
 import {
-  AFTER_BLIND_KINDS, CODEBOOK, COLLECTION, DEFAULT_RUNS, FORMAT, KEY_FORMAT, SAMPLE_ID, SAMPLE_SIZES, S4_MIN_PER_CODE, SEEDS, SECOND_CHECKER_SHARE, SHOWN_AI_ANSWER, TARGET_TABLE,
-  type Kind,
+  AFTER_BLIND_KINDS, CODEBOOK, COLLECTION, DEFAULT_RUNS, ENRICH_CHECK_QUESTIONS, FORMAT, KEY_FORMAT, SAMPLE_ID, SAMPLE_SIZES, S4_MIN_PER_CODE, S4_V4_SEED, SEEDS, SECOND_CHECKER_SHARE, SHOWN_AI_ANSWER, TARGET_TABLE,
+  type EnrichCheck, type Kind,
 } from './pilot-config';
 import { allocateStrata, rankSample, secondCheckerIds, shuffled, type Allocation } from './sampling';
 import { buildView, captionIndex, makeTimeCoder, quoteContext, spanText, transcriptMarks, type CaptionIndex, type QuoteContext, type SpanText, type TextView } from './text-view';
@@ -61,7 +74,8 @@ const OPTIONS: Record<string, OptDef> = {
   's2-run': { type: 'string', help: `the S2 run (default ${DEFAULT_RUNS.s2})` },
   's3-run': { type: 'string', help: `the S3 re-parse run, span rule tiled-v1, detail rule reassign-v1 (default ${DEFAULT_RUNS.s3})` },
   's4-run': { type: 'string', help: `the primary S4 run (default ${DEFAULT_RUNS.s4})` },
-  'recall-run': { type: 'string', help: `the S4 recall-check run (default ${DEFAULT_RUNS.recall})` },
+  'recall-run': { type: 'string', help: `the S4 recall-check run (default ${DEFAULT_RUNS.recall}); for an align-v4 --s4-run: the recall chain's base (required)` },
+  'arm-e-run': { type: 'string', help: 'align-v4 only: the arm E composed run (<base>-e1); the key then holds arm E\'s answer for each blind item it can be scored on' },
   'out-dir': { type: 'string', help: `output folder (default ${PILOT_MARKING_DIR}; keep it under out/, which is gitignored)` },
   'no-blind-links': { type: 'boolean', help: 'leave the time codes and "Listen" links off the blind S4 items (they are on by default at the owner\'s request; the YouTube page shows the upload date, which reveals which telling is earlier, and the page asks the marker not to look at it)' },
   'previous': { type: 'string', help: 'folder holding the files of an earlier build to compare the sample with (default: the output folder)' },
@@ -116,10 +130,14 @@ export interface Side {
   event?: string | null;
   ctx?: Ctx;
   listen_t?: number | null;
+  /** align-v4: this side is a supplementary detail; detail_text is then the verified passage itself (no model line) */
+  supplementary?: boolean;
 }
 
 export interface BuildOptions {
   s2RunId?: string; s3RunId?: string; s4RunId?: string; recallRunId?: string;
+  /** align-v4: the arm E composed run */
+  armERunId?: string;
   sizes?: { s2: number; s3: number; s4: number };
   minPerCode?: number;
   withTranscripts?: boolean;
@@ -132,6 +150,8 @@ export interface BuildResult {
   itemsAfter: Record<string, unknown>;
   transcripts: Record<string, unknown> | null;
   key: Record<string, unknown>;
+  /** align-v4: the enrich checks (the marker's data; null for other runs) */
+  enrichChecks: Record<string, unknown> | null;
   report: string[];
 }
 
@@ -148,9 +168,14 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const s2 = await loadRun(db, ids.s2, 'S2');
   const s3 = await loadRun(db, ids.s3, 'S3');
   const s4 = await loadRun(db, ids.s4, 'S4');
-  const rc = await loadRun(db, ids.recall, 'S4');
+  const v4 = isV4Run(s4);
+  if (v4 && o.recallRunId === undefined) throw new CliError(`S4 run ${s4.id} is align-v4: give its recall check with --recall-run <the recall chain's base>`);
+  if (!v4 && o.armERunId !== undefined) throw new CliError('--arm-e-run goes with an align-v4 composed run only');
+  // align-v4: the recall check is a look-up step run compared on raw head answers (below), not a run of rows
+  const rc = v4 ? null : await loadRun(db, ids.recall, 'S4');
   assertComposedIfV3(s4, 's6 pilot marking');
-  assertComposedIfV3(rc, 's6 pilot marking');
+  if (rc) assertComposedIfV3(rc, 's6 pilot marking');
+  if (v4 && s4.params.v4.arm === 'e') throw new CliError(`run ${s4.id} is align-v4 arm E (information only): give the primary composed run as --s4-run and this one as --arm-e-run`);
   const v3Review = v3ReviewOf(s4);
   const s3Plan = s3.params.plan as { s2_run_id: string; people: Array<{ person_code: string; videos: string[] }>; reuse?: unknown };
   if (spanRuleOfRun(s3.params) !== SPAN_RULE_TILED) throw new CliError(`S3 run ${s3.id} used span rule ${spanRuleOfRun(s3.params)}, not ${SPAN_RULE_TILED}`);
@@ -160,16 +185,26 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const s4Plan = s4.params.plan as { s3_run_id: string; pairs: Array<{ pair_id: string; person_code: string; a: string; b: string; kind: string }> };
   if (s4Plan.s3_run_id !== s3.id) throw new CliError(`S4 run ${s4.id} read S3 run ${s4Plan.s3_run_id}, not ${s3.id}`);
   if (spanRuleOfRun(s4.params) !== SPAN_RULE_TILED) throw new CliError(`S4 run ${s4.id} used span rule ${spanRuleOfRun(s4.params)}, not ${SPAN_RULE_TILED}`);
-  const recallParams = rc.params.recall_check as { primary_run_id: string; pair_ids: string[]; seed?: string } | undefined;
-  if (!recallParams) throw new CliError(`run ${rc.id} is not a recall check (no params.recall_check)`);
-  if (recallParams.primary_run_id !== s4.id) throw new CliError(`recall run ${rc.id} checks ${recallParams.primary_run_id}, not ${s4.id}`);
+  const recallParams = rc ? rc.params.recall_check as { primary_run_id: string; pair_ids: string[]; seed?: string } | undefined : undefined;
+  if (rc && !recallParams) throw new CliError(`run ${rc.id} is not a recall check (no params.recall_check)`);
+  if (rc && recallParams!.primary_run_id !== s4.id) throw new CliError(`recall run ${rc.id} checks ${recallParams!.primary_run_id}, not ${s4.id}`);
+  // align-v4: the chain (read-only rebuilds from the completed step runs; no model call)
+  const ctx: EngineCtx = { db, makeClient: () => { throw new Error('the marking build makes no model call'); }, log: () => undefined, now: () => new Date(0), sleep: async () => undefined, pollMs: 0 };
+  const v4Chain = v4 ? (s4.params.v4.chain as V4Chain) : null;
+  const v4Recall = v4 ? await readV4RecallComparison(ctx, ids.recall.replace(/-lookup$/, '')) : null;
+  if (v4Recall && v4Recall.chain.recall?.primary_run_id !== s4.id) throw new CliError(`recall chain ${v4Recall.chain.base} checks ${String(v4Recall.chain.recall?.primary_run_id)}, not ${s4.id}`);
+  const armE = o.armERunId !== undefined ? await loadRun(db, o.armERunId, 'S4') : null;
+  if (armE) {
+    if (!isV4Run(armE) || armE.params.v4.step !== 'compose' || armE.params.v4.arm !== 'e') throw new CliError(`run ${armE.id} is not an align-v4 arm E composed run`);
+    if ((armE.params.v4.chain as V4Chain).base !== v4Chain!.base) throw new CliError(`arm E run ${armE.id} belongs to chain ${(armE.params.v4.chain as V4Chain).base}, not ${v4Chain!.base}`);
+  }
   const snapshotRunId = String(s3.params.snapshot_run_id);
   if (String(s4.params.snapshot_run_id) !== snapshotRunId) throw new CliError('the S3 and S4 runs use different snapshots');
   const orderSeed = String(s4.params.order_seed ?? ALIGN_ORDER_SEED);
   const personOf = new Map<string, string>();
   for (const p of s3Plan.people) for (const v of p.videos) personOf.set(v, p.person_code);
   const videos = [...personOf.keys()].sort(compareStr);
-  report.push(`runs: S2 ${s2.id}, S3 ${s3.id}, S4 ${s4.id} (${s4.model ?? 'model not recorded'}), recall ${rc.id}; snapshot ${snapshotRunId}; ${videos.length} tellings of ${s3Plan.people.length} people`);
+  report.push(`runs: S2 ${s2.id}, S3 ${s3.id}, S4 ${s4.id} (${s4.model ?? 'model not recorded'}), recall ${rc ? rc.id : `chain ${v4Recall!.chain.base} (align-v4 look-up)`}; snapshot ${snapshotRunId}; ${videos.length} tellings of ${s3Plan.people.length} people${armE ? `; arm E ${armE.id}` : ''}`);
 
   // ---- transcripts (verified against the frozen hashes, as every stage does), views and caption times
   const snapshot = await readSnapshot(db, snapshotRunId);
@@ -219,12 +254,16 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const alignRows = await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', s4.id).eq('check_role', 'primary'));
   const aTop = finalAttempt(alignRows, (r) => r.pair_id);
   const isCoded = (r: AlignRow) => r.valid && r.change_code !== null && judgementOf(r.error ?? null) === null;
-  const codedPool = aTop.filter(isCoded);
+  // align-v4: heads only (a repeat row shares its head's answer, so at most one row per repeat group is drawn)
+  const isRepeat = (r: AlignRow) => (r.error ?? '').startsWith(REPEAT_PREFIX);
+  const codedPool = aTop.filter((r) => isCoded(r) && !(v4 && isRepeat(r)));
+  if (v4) report.push(`S4 align-v4: ${aTop.filter((r) => isCoded(r) && isRepeat(r)).length} valid repeat rows left out of the blind pool (heads only)`);
+  const s4Seed = v4 ? S4_V4_SEED : SEEDS.s4;
   const counts: Record<string, number> = Object.fromEntries(CODE_ORDER.map((c) => [c, 0]));
   for (const r of codedPool) counts[r.change_code!] = (counts[r.change_code!] ?? 0) + 1;
   const alloc: Allocation = allocateStrata(counts, sizes.s4, minPerCode, CODE_ORDER);
   const s4Pick: AlignRow[] = [];
-  for (const c of CODE_ORDER) s4Pick.push(...rankSample(codedPool.filter((r) => r.change_code === c), (r) => String(r.id), SEEDS.s4, alloc.take[c]));
+  for (const c of CODE_ORDER) s4Pick.push(...rankSample(codedPool.filter((r) => r.change_code === c), (r) => String(r.id), s4Seed, alloc.take[c]));
   const contradictions = codedPool.filter((r) => r.change_code === 'CONTRADICTORY').sort((a, b) => a.id - b.id);
   // align-v3: the review is every step-2 / step-3 CONTRADICTORY the composed run recorded, not the composed rows' CONTRADICTORY
   const v3Items: StoredReviewItem[] = v3Review === null ? [] : [...v3Review].sort((x, y) => x.detail_id_a - y.detail_id_a || x.detail_id_b - y.detail_id_b);
@@ -233,31 +272,40 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   report.push(`S4 allocation (k=${minPerCode}, total ${sizes.s4}): ${CODE_ORDER.map((c) => `${c} ${alloc.take[c]}`).join(', ')}; allocated ${alloc.allocated}; CONTRADICTORY for review: ${v3Review === null ? contradictions.length : v3Items.length}`);
 
   // ---- recall disagreements
-  const pairIds = [...recallParams.pair_ids].sort(compareStr);
+  const pairIds = [...(recallParams?.pair_ids ?? v4Recall!.chain.recall!.pair_ids)].sort(compareStr);
   const recallAll: AlignRow[] = [];
-  for (const ids2 of chunk(pairIds, 50)) recallAll.push(...await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', rc.id).eq('check_role', 'recall_check').in('pair_id', ids2)));
+  if (rc) for (const ids2 of chunk(pairIds, 50)) recallAll.push(...await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', rc.id).eq('check_role', 'recall_check').in('pair_id', ids2)));
   // an align-v3 primary is compared on its step-2 / step-3 view: the recall check has no step 4 (s4/recall.ts primaryRowsForRecall)
-  const primaryOfPairs = primaryRowsForRecall(s4, alignRows.filter((r) => pairIds.includes(r.pair_id)));
-  const cmp = compareRecall(pairIds, primaryOfPairs, recallAll);
-  report.push(`recall: ${cmp.pairs} pairs; CONTRADICTORY by both ${cmp.both}; recall only ${cmp.recallOnly.length}; primary only ${cmp.primaryOnly.length}; same-event verdict differs ${cmp.sameEventDiffs.length}; pairs without a valid answer: primary ${cmp.pairsWithoutAnswer.primary.length}, recall ${cmp.pairsWithoutAnswer.recall.length}`);
+  const primaryOfPairs = rc ? primaryRowsForRecall(s4, alignRows.filter((r) => pairIds.includes(r.pair_id))) : [];
+  const cmp = rc ? compareRecall(pairIds, primaryOfPairs, recallAll) : null;
+  if (cmp) report.push(`recall: ${cmp.pairs} pairs; CONTRADICTORY by both ${cmp.both}; recall only ${cmp.recallOnly.length}; primary only ${cmp.primaryOnly.length}; same-event verdict differs ${cmp.sameEventDiffs.length}; pairs without a valid answer: primary ${cmp.pairsWithoutAnswer.primary.length}, recall ${cmp.pairsWithoutAnswer.recall.length}`);
+  else report.push(...v4Recall!.lines);
 
   // ---- details behind the S4 rows (the S3 rows the alignments name)
   const need = new Set<number>();
   for (const r of [...s4Pick, ...(v3Review === null ? contradictions : [])]) { if (r.detail_id_a !== null) need.add(r.detail_id_a); if (r.detail_id_b !== null) need.add(r.detail_id_b); }
   for (const it of v3Items) { need.add(it.detail_id_a); need.add(it.detail_id_b); }
-  for (const d of [...cmp.recallOnly, ...cmp.primaryOnly]) { need.add(d.detail_id_a); need.add(d.detail_id_b); }
+  if (cmp) for (const d of [...cmp.recallOnly, ...cmp.primaryOnly]) { need.add(d.detail_id_a); need.add(d.detail_id_b); }
+  if (v4Recall) for (const d of v4Recall.comparison.contradictsDiscordant) need.add(d.head_id);
+  // align-v4: the supplementary details are rows of the composed run's look-up run, not of the S3 run
+  const suppIds = new Set(v4SupplementaryOf(s4) ?? []);
+  const lookupRunId = v4 ? String(s4.params.v4.step_runs?.lookup ?? '') : '';
   const detailById = new Map<number, DetailRow>();
-  for (const idc of chunk([...need].sort((a, b) => a - b), 100)) {
-    for (const r of await selectAllKeyset<DetailRow & Record<string, unknown>>(db, 'rt_details', DETAIL_COLS, 'id', (q) => q.eq('run_id', s3.id).in('id', idc))) detailById.set(r.id, r);
+  for (const [runOfRows, wanted] of [[s3.id, [...need].filter((i) => !suppIds.has(i))], [lookupRunId, [...need].filter((i) => suppIds.has(i))]] as const) {
+    for (const idc of chunk([...wanted].sort((a, b) => a - b), 100)) {
+      for (const r of await selectAllKeyset<DetailRow & Record<string, unknown>>(db, 'rt_details', DETAIL_COLS, 'id', (q) => q.eq('run_id', runOfRows).in('id', idc))) detailById.set(r.id, r);
+    }
   }
   const missingDetails = [...need].filter((i) => !detailById.has(i));
-  if (missingDetails.length) throw new CliError(`${missingDetails.length} detail row(s) named by S4 rows are not in S3 run ${s3.id}, e.g. ${missingDetails.slice(0, 5).join(', ')}`);
+  if (missingDetails.length) throw new CliError(`${missingDetails.length} detail row(s) named by S4 rows are not in S3 run ${s3.id}${v4 ? ` (or, supplementary, in look-up run ${lookupRunId})` : ''}, e.g. ${missingDetails.slice(0, 5).join(', ')}`);
 
   const eventOfDetail = (d: DetailRow): string | null => (d.segment_id !== null ? eventOfSegment.get(d.segment_id) ?? null : null);
   const side = (video_id: string, detailId: number | null, links = true, withEvent = true): Side => {
     if (detailId === null) return { present: false, video_id };
     const d = detailById.get(detailId)!;
     const q = quoteContext(view(video_id), d.quote, d.quote_norm_offset, 60);
+    // align-v4 supplementary side: the verified passage with its context; no model line (design section 3: the card does not show the model's framing)
+    if (suppIds.has(detailId)) return { present: true, video_id, supplementary: true, detail_text: d.quote ?? '', origin: null, ...(withEvent ? { event: eventOfDetail(d) } : {}), ctx: ctxOf(q), ...(links ? { has_times: hasTimes(video_id), ...timeFields(timeAt(video_id, q.tokFrom)) } : {}) };
     return { present: true, video_id, detail_text: d.detail_text ?? '', origin: d.origin, ...(withEvent ? { event: eventOfDetail(d) } : {}), ctx: ctxOf(q), ...(links ? { has_times: hasTimes(video_id), ...timeFields(timeAt(video_id, q.tokFrom)) } : {}) };
   };
 
@@ -318,11 +366,28 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     }, { code: 'CONTRADICTORY', subtype: null, code_ab: 'CONTRADICTORY', subtype_ab: null, step4_answer: it.contra, step4_result: it.result, step4_result_subtype: it.result_subtype });
   }
 
+  // align-v4 arm E: its answer for exactly the same detail pair (the mark decides it); otherwise the mark cannot score arm E
+  const armERows = armE ? finalAttempt(await selectAllKeyset<AlignRow & Record<string, unknown>>(db, 'rt_alignments', ALIGN_COLS, 'id', (q) => q.eq('run_id', armE.id).eq('check_role', 'primary')), (r) => r.pair_id) : [];
+  const armEOf = (r: AlignRow): Record<string, unknown> => {
+    if (!armE) return {};
+    const same = armERows.filter((e) => e.pair_id === r.pair_id && e.detail_id_a === r.detail_id_a && e.detail_id_b === r.detail_id_b);
+    const coded = same.find((e) => isCoded(e));
+    if (coded) return { arm_e: { code: coded.change_code, subtype: coded.similar_subtype } };
+    const touching = armERows.filter((e) => e.pair_id === r.pair_id && ((r.detail_id_a !== null && e.detail_id_a === r.detail_id_a) || (r.detail_id_b !== null && e.detail_id_b === r.detail_id_b)));
+    const invalid = [...same, ...touching].find((e) => !isCoded(e));
+    return { arm_e: null, arm_e_unscorable: invalid ? `arm E left a detail without a code (${invalid.error ?? 'no code'})` : 'arm E pairs these details differently' };
+  };
+  const TWO_SIDED: readonly string[] = ['CONSISTENT', 'SIMILAR', 'CONTRADICTORY'];
   const s4Items = s4Pick.map((r): Item => {
     const m = modelSides(r, o.blindLinks !== false, true);
+    const v4Key = v4 ? { sample_id: s4Seed, supplementary: [r.detail_id_a, r.detail_id_b].some((x) => x !== null && suppIds.has(x)), ...armEOf(r) } : {};
     return mk('s4_change_blind', `s4-${r.id}`, String(r.id), TARGET_TABLE.s4_change_blind, {
       a: m.a, b: m.b,     // no story_part: NDE vs BACKSTORY is the confirmatory contrast and PROTOCOL 13 (2026-12-07, decision 2) hides it from the S4 model
-    }, { pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, story_part: r.story_part, one_sided: r.detail_id_a === null || r.detail_id_b === null, shown_sides: `${m.a.present ? 'a' : ''}${m.b.present ? 'b' : ''}` }, aiOf(r, m.swapped));
+    }, {
+      pair_id: r.pair_id, person_code: r.person_code, pair_kind: r.pair_kind, swapped: m.swapped, order_seed: orderSeed, video_id_a: r.video_id_a, video_id_b: r.video_id_b, story_part: r.story_part,
+      // align-v4: one_sided comes from the code (design section 3), not from a missing detail id
+      one_sided: v4 ? !TWO_SIDED.includes(String(r.change_code)) : r.detail_id_a === null || r.detail_id_b === null, shown_sides: `${m.a.present ? 'a' : ''}${m.b.present ? 'b' : ''}`, ...v4Key,
+    }, aiOf(r, m.swapped));
   });
 
   const reviewItems = v3Review !== null ? v3Items.map((it) => v3ReviewCard(it)) : contradictions.map((r): Item => {
@@ -361,11 +426,25 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
     const ref = v3Primary ? `rc-po-v3-${d.detail_id_a}-${d.detail_id_b}` : `rc-${type === 'recall_only' ? 'ro' : 'po'}-${row.id}`;
     recallItems.push(mk('recall_ruling', ref, v3Primary ? reviewTargetId(d.detail_id_a, d.detail_id_b) : String(row.id), v3Primary ? null : TARGET_TABLE.recall_ruling, {
       type, story_part: row.story_part, earlier: side(pr.a, d.detail_id_a), later: side(pr.b, d.detail_id_b), primary, recall,
-    }, { type, pair_id: d.pair_id, person_code: pr.person_code, video_id_a: pr.a, video_id_b: pr.b, row_run_id: type === 'recall_only' ? rc.id : s4.id }, { type, primary, recall }));
+    }, { type, pair_id: d.pair_id, person_code: pr.person_code, video_id_a: pr.a, video_id_b: pr.b, row_run_id: type === 'recall_only' ? rc!.id : s4.id }, { type, primary, recall }));
   };
-  for (const d of cmp.recallOnly) addDetailRuling('recall_only', d);
-  for (const d of cmp.primaryOnly) addDetailRuling('primary_only', d);
-  for (const d of cmp.sameEventDiffs) {
+  if (cmp) for (const d of cmp.recallOnly) addDetailRuling('recall_only', d);
+  if (cmp) for (const d of cmp.primaryOnly) addDetailRuling('primary_only', d);
+  // align-v4: a head where exactly one look-up said contradicts (raw head answers); the other telling is searched whole, so it shows no detail
+  if (v4Recall) {
+    const recallLookup = `${v4Recall.chain.base}-lookup`;
+    for (const d of [...v4Recall.comparison.contradictsDiscordant].sort((x, y) => compareStr(x.pair_id, y.pair_id) || x.head_id - y.head_id)) {
+      const pr = pairInfo.get(d.pair_id);
+      if (!pr) throw new Error(`recall pair ${d.pair_id} is not in the plan of S4 run ${s4.id}`);
+      const type = d.recall === 'contradicts' ? 'recall_only' : 'primary_only';
+      const earlier = d.telling === 'earlier' ? side(pr.a, d.head_id) : { present: false, video_id: pr.a };
+      const later = d.telling === 'later' ? side(pr.b, d.head_id) : { present: false, video_id: pr.b };
+      recallItems.push(mk('recall_ruling', `rc-v4-${d.head_id}-${sha256Hex(d.pair_id).slice(0, 8)}`, `v4rc:${recallLookup}:${d.pair_id}:${d.head_id}`, null, {
+        type, story_part: null, earlier, later, primary: { kind: 'lookup', answer: d.primary }, recall: { kind: 'lookup', answer: d.recall },
+      }, { type, pair_id: d.pair_id, person_code: pr.person_code, video_id_a: pr.a, video_id_b: pr.b, head_id: d.head_id, head_telling: d.telling, row_run_id: recallLookup }, { type, primary: d.primary, recall: d.recall }));
+    }
+  }
+  for (const d of cmp ? cmp.sameEventDiffs : v4Recall!.sameEventDiffs) {
     const pr = pairInfo.get(d.pair_id);
     if (!pr) throw new Error(`recall pair ${d.pair_id} is not in the plan of S4 run ${s4.id}`);
     const judgement = (rows: readonly AlignRow[]) => rows.find((r) => r.pair_id === d.pair_id && judgementOf(r.error ?? null) !== null && !['not_retried_allowance', 'not_retried_cap', 'no_api_answer'].includes(judgementOf(r.error ?? null)!));
@@ -391,7 +470,21 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const s2F = finish('s2_span', s2Items), s3F = finish('s3_detail', s3Items), s4F = finish('s4_change_blind', s4Items);
   const rvF = finish('s4_contradiction_review', reviewItems), rcF = finish('recall_ruling', recallItems);
 
-  const buildId = sha256Hex(canonicalJson({ FORMAT, SEEDS, ids, sizes, minPerCode, refs: Object.keys(keyItems).sort(compareStr) })).slice(0, 16);
+  // ---- align-v4: the two enrich checks (heads' lines, same_as links), from the chain's enrich answers; s3_detail marks with their own sample_id
+  const enrich = v4 ? await enrichCheckItems(ctx, v4Chain!, mk) : null;
+  if (enrich) report.push(...enrich.report);
+  const finishCheck = (check: EnrichCheck, list: Item[]): Item[] => {
+    const second = secondCheckerIds(list.map((x) => x.ref), SEEDS.second, check);
+    return shuffled(list, (x) => x.ref, `${SEEDS.order}:${check}`).map((x, i) => {
+      keyItems[x.ref].n = i + 1;
+      keyItems[x.ref].second_checker = second.has(x.ref);
+      return { ...x, n: i + 1, second_checker: second.has(x.ref) };
+    });
+  };
+  const elF = enrich ? finishCheck('enrich_line', enrich.lines) : [], slF = enrich ? finishCheck('enrich_link', enrich.links) : [];
+
+  const v4Ids = v4 ? { s4_seed: s4Seed, enrich_seeds: S4V4.seeds, arm_e: armE?.id ?? null } : null;
+  const buildId = sha256Hex(canonicalJson({ FORMAT, SEEDS, ids, sizes, minPerCode, refs: Object.keys(keyItems).sort(compareStr), ...(v4Ids ? { v4: v4Ids } : {}) })).slice(0, 16);
   const count = (xs: Item[]) => ({ n: xs.length, n_second: xs.filter((x) => x.second_checker).length });
 
   // transcripts of the videos behind the items (coverage cannot be judged from two quotes; time codes and a search box on every card)
@@ -412,7 +505,8 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   }
 
   const items = {
-    format: FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, sizes, has_transcripts: transcripts !== null, blind_links: o.blindLinks !== false, recall_pairs: cmp.pairs,
+    format: FORMAT, build_id: buildId, collection: COLLECTION, seeds: SEEDS, runs: ids, sizes, has_transcripts: transcripts !== null, blind_links: o.blindLinks !== false, recall_pairs: cmp ? cmp.pairs : pairIds.length,
+    ...(v4Ids ? { align_v4: v4Ids } : {}),
     sections: {
       s2_span: count(s2F), s3_detail: count(s3F), s4_change_blind: count(s4F),
       s4_contradiction_review: count(rvF), recall_ruling: count(rcF),
@@ -431,12 +525,67 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
       allocation: alloc,
       weights: Object.fromEntries(CODE_ORDER.map((c) => [c, alloc.take[c] > 0 ? counts[c] / alloc.take[c] : null])),
     },
-    recall: { pairs: cmp.pairs, both: cmp.both, recall_only: cmp.recallOnly.length, primary_only: cmp.primaryOnly.length, same_event_differs: cmp.sameEventDiffs.length, pairs_without_answer: cmp.pairsWithoutAnswer },
+    recall: cmp
+      ? { pairs: cmp.pairs, both: cmp.both, recall_only: cmp.recallOnly.length, primary_only: cmp.primaryOnly.length, same_event_differs: cmp.sameEventDiffs.length, pairs_without_answer: cmp.pairsWithoutAnswer }
+      : { align_v4: true, chain: v4Recall!.chain.base, pairs: pairIds.length, heads: v4Recall!.comparison.heads, agree: v4Recall!.comparison.agree, only_primary: v4Recall!.comparison.onlyPrimary, only_recall: v4Recall!.comparison.onlyRecall, contradicts_discordant: v4Recall!.comparison.contradictsDiscordant.length, same_event_differs: v4Recall!.sameEventDiffs.length },
+    ...(v4Ids ? {
+      align_v4: {
+        ...v4Ids, repeats_left_out_of_blind_pool: aTop.filter((r) => isCoded(r) && isRepeat(r)).length,
+        blind_supplementary: s4F.filter((x) => keyItems[x.ref].supplementary === true).length,
+        arm_e_scorable: armE ? s4F.filter((x) => keyItems[x.ref].arm_e != null).length : null,
+        enrich_checks: { lines: elF.length, links: slF.length, pools: enrich!.pools, thresholds: S4V4.checks },
+      },
+    } : {}),
     items: Object.fromEntries(Object.entries(keyItems).sort(([x], [y]) => compareStr(x, y))),
   };
   report.push(...missingTimeReport({ s2_span: s2F, s3_detail: s3F, s4_change_blind: s4F, s4_contradiction_review: rvF, recall_ruling: rcF }, noCaptions, o.blindLinks !== false));
   report.push(`build_id ${buildId}; items: S2 ${s2F.length}, S3 ${s3F.length}, S4 blind ${s4F.length}, contradiction review ${rvF.length}, recall rulings ${rcF.length}; second checker: ${[s2F, s3F, s4F, rvF, rcF].map((x) => count(x).n_second).join('/')}`);
-  return { items, itemsAfter, transcripts, key, report };
+  if (v4) report.push(`align-v4: blind items with a supplementary side ${(key.align_v4 as { blind_supplementary: number }).blind_supplementary}; enrich checks: lines ${elF.length}, links ${slF.length}${armE ? `; arm E scorable on ${(key.align_v4 as { arm_e_scorable: number }).arm_e_scorable} of ${s4F.length} blind items` : ''}`);
+  const enrichChecks = enrich ? {
+    format: FORMAT, build_id: buildId, enrich_run: v4Chain!.enrich_run, questions: ENRICH_CHECK_QUESTIONS, answer_field: { verdict: ['yes', 'no', 'cannot_tell'] },
+    note: 'Marked before Gate 3 is scored (design section 3). Each item is an s3_detail mark of key.json (its ref); the marker sees the telling\'s whole experiencer-only text (texts).',
+    texts: enrich.texts, items: [...elF, ...slF],
+  } : null;
+  return { items, itemsAfter, transcripts, key, enrichChecks, report };
+}
+
+type MkFn = (kind: Kind, ref: string, targetId: string, targetTable: string | null, extraItem: Record<string, unknown>, extraKey: Record<string, unknown>, ai: Record<string, unknown> | null) => Record<string, unknown> & { ref: string; kind: Kind };
+
+/**
+ * align-v4 enrich checks (design section 3): 100 heads' lines (seed S4V4.seeds.enrichLines) and 100 same_as links (seed S4V4.seeds.sameAsLinks)
+ * of the chain's enrich answers, over every enriched telling. A link is a fact whose same_as names an earlier fact and was used (a link to a
+ * failed detail, a correction or an aside made the detail its own head and is not a link). Each item shows the S3 line and quote with its context;
+ * texts holds each sampled telling's whole experiencer-only text (the text the enrich model saw).
+ */
+async function enrichCheckItems(ctx: EngineCtx, chain: V4Chain, mk: MkFn) {
+  const st = await chainStateV4(ctx, chain, 'lookup');
+  type Cand = { key: string; video: string; make: () => Record<string, unknown> & { ref: string; kind: Kind } };
+  const lines: Cand[] = [], links: Cand[] = [];
+  const shownOf = new Map<string, string>();
+  for (const t of st.tellings) {
+    const te = st.enrich.get(t.video)!;
+    const side = t.side === 'A' ? t.vp.A : t.vp.B;
+    shownOf.set(t.video, side.shown);
+    const det = (n: number) => side.placed[n - 1];
+    const card = (n: number) => { const d = det(n); return { detail_id: d.id, s3_line: d.text, line: te.info.get(n)!.line, ctx: { before: d.before, quote: d.quote, after: d.after, located: true } }; };
+    for (const n of headsOf(te)) {
+      const d = det(n);
+      lines.push({ key: String(d.id), video: t.video, make: () => mk('s3_detail', `el-${d.id}`, `v4el:${chain.enrich_run}:${d.id}`, null, { check: 'enrich_line', video_id: t.video, ...card(n) }, { check: 'enrich_line', sample_id: S4V4.seeds.enrichLines, video_id: t.video, detail_id: d.id }, { line: te.info.get(n)!.line }) });
+    }
+    for (const [n, e] of te.info) {
+      if (e.kind !== 'fact' || e.sameAs === null || te.head.get(n) === n || !te.head.has(n)) continue;
+      const d = det(n), to = det(e.sameAs);
+      links.push({ key: `${d.id}:${to.id}`, video: t.video, make: () => mk('s3_detail', `sl-${d.id}-${to.id}`, `v4sl:${chain.enrich_run}:${d.id}:${to.id}`, null, { check: 'enrich_link', video_id: t.video, a: card(e.sameAs!), b: card(n) }, { check: 'enrich_link', sample_id: S4V4.seeds.sameAsLinks, video_id: t.video, detail_id: d.id, same_as_detail_id: to.id }, { line_a: te.info.get(e.sameAs!)!.line, line_b: te.info.get(n)!.line }) });
+    }
+  }
+  const lPick = rankSample(lines, (c) => c.key, S4V4.seeds.enrichLines, S4V4.checks.lines.n);
+  const kPick = rankSample(links, (c) => c.key, S4V4.seeds.sameAsLinks, S4V4.checks.links.n);
+  const vids = [...new Set([...lPick, ...kPick].map((c) => c.video))].sort(compareStr);
+  return {
+    lines: lPick.map((c) => c.make()), links: kPick.map((c) => c.make()), pools: { heads: lines.length, links: links.length },
+    texts: Object.fromEntries(vids.map((v) => [v, shownOf.get(v)!])),
+    report: [`align-v4 enrich checks (enrich run ${chain.enrich_run}): pool ${lines.length} heads, sampled ${lPick.length} (seed ${S4V4.seeds.enrichLines}); pool ${links.length} same_as links, sampled ${kPick.length} (seed ${S4V4.seeds.sameAsLinks})`],
+  };
 }
 
 /**
@@ -541,7 +690,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const dry = parsed.values['dry-run'] === true;
   const db = deps.db ?? createRtServiceClient();
   const r = await buildPilotMarking(db, {
-    s2RunId: str(parsed.values['s2-run']), s3RunId: str(parsed.values['s3-run']), s4RunId: str(parsed.values['s4-run']), recallRunId: str(parsed.values['recall-run']),
+    s2RunId: str(parsed.values['s2-run']), s3RunId: str(parsed.values['s3-run']), s4RunId: str(parsed.values['s4-run']), recallRunId: str(parsed.values['recall-run']), armERunId: str(parsed.values['arm-e-run']),
     withTranscripts: parsed.values['no-transcripts'] !== true, blindLinks: parsed.values['no-blind-links'] !== true,
   });
   for (const l of r.report) log(l);
@@ -562,12 +711,13 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   mkdirSync(outDir, { recursive: true });
   const files: Array<[string, unknown]> = [['items.json', r.items], ['items-after.json', r.itemsAfter], ['key.json', r.key]];
   if (r.transcripts) files.push(['transcripts.json', r.transcripts]);
+  if (r.enrichChecks) files.push(['enrich-checks.json', r.enrichChecks]);
   for (const [name, data] of files) {
     const text = JSON.stringify(data);
     writeFileSync(path.join(outDir, name), text);
     log(`wrote ${path.join(outDir, name)} (${(text.length / 1024).toFixed(0)} KB)`);
   }
-  log('items.json, items-after.json and transcripts.json go on the page; key.json (the answer key) stays on this machine.');
+  log(`items.json, items-after.json and transcripts.json go on the page; key.json (the answer key) stays on this machine.${r.enrichChecks ? ' enrich-checks.json is the align-v4 enrich checks\' data (for the marker; not on the page).' : ''}`);
 }
 
 if (isDirectRun('s6/build-pilot-marking') || isDirectRun('s6\\build-pilot-marking')) runCli(main);

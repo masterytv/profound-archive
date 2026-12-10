@@ -55,6 +55,26 @@ export const SAMPLE_ID: Record<Kind, string> = {
   recall_ruling: 'rt-mark8a-recall-v1',
 };
 
+/**
+ * align-v4 (research/retelling-study/S4-LOOKUP-DESIGN.md section 3): the blind S4 sample of an align-v4 composed run is drawn with the same
+ * allocation rule under a new seed (heads only: a repeat shares its head's answer), and is recorded under that seed as its sample_id.
+ */
+export const S4_V4_SEED = `${SEEDS.s4}-align-v4`;
+
+/**
+ * The two enrich checks of align-v4 (design section 3), marked before Gate 3 is scored. Stored as mark_kind s3_detail with their own sample_id
+ * (the check's seed) and target_table null; target_id 'v4el:<enrich run>:<detail id>' (a head's line) or 'v4sl:<enrich run>:<detail id>:<the
+ * detail its same_as names>' (a repeat link). Score-pilot leaves them out of Gates 1 and 2. Answer field: verdict yes | no | cannot_tell;
+ * rt_marks.answer correct | incorrect | cannot_tell.
+ */
+export const ENRICH_CHECKS = ['enrich_line', 'enrich_link'] as const;
+export type EnrichCheck = (typeof ENRICH_CHECKS)[number];
+export const ENRICH_CHECK_QUESTIONS: Readonly<Record<EnrichCheck, string>> = {
+  enrich_line: 'Does this line say only what the speaker said, with nothing added or changed?',
+  enrich_link: 'Do the two details state the same piece of information?',
+};
+export const isEnrichCheck = (v: unknown): v is EnrichCheck => typeof v === 'string' && (ENRICH_CHECKS as readonly string[]).includes(v);
+
 /** PROTOCOL 8a sample sizes. */
 export const SAMPLE_SIZES = { s2: 60, s3: 100, s4: 150 } as const;
 /** S4 allocation: every code gets min(count, k) first, the rest is shared in proportion to what is left of each code. */
@@ -197,6 +217,17 @@ export function checkFields(kind: Kind, f: Record<string, unknown> | null | unde
       return isIn(RECALL_RULINGS, f.ruling) ? GOOD : bad('ruling missing');
   }
 }
+
+/** The answer fields of an align-v4 enrich check (an s3_detail mark whose key item names a check). */
+export function checkEnrichFields(f: Record<string, unknown> | null | undefined): FieldCheck {
+  if (!f || typeof f !== 'object') return bad('no fields');
+  if (!isIn(YES_NO, f.verdict)) return bad('verdict missing');
+  for (const k of Object.keys(f)) if (k !== 'verdict') return bad(`unexpected field ${k} for an enrich check`);
+  return GOOD;
+}
+
+/** rt_marks.answer of an enrich check: yes -> correct, no -> incorrect. */
+export const enrichCheckAnswer = (f: Record<string, unknown>): string => (f.verdict === 'yes' ? 'correct' : f.verdict === 'no' ? 'incorrect' : 'cannot_tell');
 
 /** The rt_marks.answer of a complete mark for the kinds whose answer is a summary of several fields or a plain word. */
 export function summaryAnswer(kind: Kind, f: Record<string, unknown>): string {

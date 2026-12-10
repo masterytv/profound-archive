@@ -14,6 +14,10 @@ import { assertBaseV4, composedRunIdV4, planComposeV4, planV4Step, readV4RecallC
 import { loadS7 } from '../s7/load';
 import { assemble } from '../s7/assemble';
 import { alignAnswer, ENV, HAIKU, SHAFILE, worldUpToS3, type Answerer } from './v3-world';
+import { buildPilotMarking } from '../s6/build-pilot-marking';
+import { parseKey, planImport } from '../s6/import-pilot-marks';
+import { S4_V4_SEED } from '../s6/pilot-config';
+import { scorePilot, scoreLines, type LatestMark } from '../s6/score-pilot';
 
 const SE = 'rt-v4se';
 const BASE = 'rt-v4-t';
@@ -243,6 +247,80 @@ describe('S4 align-v4 chain', () => {
     expect(cmp.comparison.heads).toBeGreaterThan(0);
     expect(cmp.comparison.agree).toBe(cmp.comparison.heads);          // the same answerer: every raw head answer agrees
     expect(cmp.lines[0]).toMatch(/^RECALL \(look-up, raw head answers\)/);
+    // S6 marking on the composed run: heads only, one_sided from the code, a supplementary side shows its passage, the enrich checks, arm E
+    const S2 = 'rt-s2-pilot-20261207';
+    await expect(buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId })).rejects.toThrow(/--recall-run/);
+    await expect(buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: e.runId, recallRunId: RECALL })).rejects.toThrow(/arm E/);
+    await expect(buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, recallRunId: RECALL, armERunId: c.runId })).rejects.toThrow(/not an align-v4 arm E/);
+    const marking = await buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, recallRunId: RECALL, armERunId: e.runId, sizes: { s2: 2, s3: 2, s4: 150 }, minPerCode: 0, withTranscripts: false });
+    const again2 = await buildPilotMarking(w.f.db, { s2RunId: S2, s3RunId: w.s3RunId, s4RunId: c.runId, recallRunId: RECALL, armERunId: e.runId, sizes: { s2: 2, s3: 2, s4: 150 }, minPerCode: 0, withTranscripts: false });
+    expect(JSON.stringify(again2)).toBe(JSON.stringify(marking));             // deterministic
+    const keyItems = marking.key.items as Record<string, any>;
+    const blind = Object.entries(keyItems).filter(([, x]) => x.kind === 's4_change_blind');
+    const rowById = new Map(rows.map((x) => [String(x.id), x]));
+    const heads = rows.filter((x) => x.valid && x.change_code !== null && !String(x.error ?? '').startsWith('repeat_of:'));
+    expect(blind.map(([, x]) => x.target_id).sort()).toEqual(heads.map((x) => String(x.id)).sort());       // every head (the pool is small), no repeat
+    expect(blind.every(([, x]) => x.sample_id === S4_V4_SEED && x.one_sided === !['CONSISTENT', 'SIMILAR', 'CONTRADICTORY'].includes(x.ai.code))).toBe(true);
+    expect(blind.every(([, x]) => rowById.get(x.target_id)!.change_code === x.ai.code)).toBe(true);
+    const suppKeyed = blind.filter(([, x]) => x.supplementary === true);
+    expect(suppKeyed.map(([, x]) => x.target_id)).toEqual([String(suppRow.id)]);
+    const suppCard = (marking.items.items as Array<Record<string, any>>).find((x) => x.ref === `s4-${suppRow.id}`)!;
+    const suppSide = [suppCard.a, suppCard.b].find((x) => x.supplementary === true)!;
+    expect(suppSide).toMatchObject({ present: true, detail_text: supp[0].quote, origin: null });
+    expect(JSON.stringify(suppCard)).not.toContain('floated above the body');                         // no model line on the card
+    // arm E: p0's D2 heads were left undecided (unscorable); p3 is identical to the primary
+    const armOf = (i: number) => blind.filter(([, x]) => x.pair_id === pairs[i].pair_id).map(([, x]) => x);
+    expect(armOf(0).filter((x) => x.arm_e === null && /arm_e_undecided/.test(x.arm_e_unscorable))).toHaveLength(1);
+    // elsewhere arm E agrees with the primary, except the supplementary item: arm E's own look-up run holds its own passage row (another id)
+    const rest = blind.filter(([, x]) => x.pair_id !== pairs[0].pair_id).map(([, x]) => x);
+    expect(rest.length).toBeGreaterThan(1);
+    expect(rest.every((x) => (x.supplementary ? x.arm_e === null && x.arm_e_unscorable === 'arm E pairs these details differently' : x.arm_e?.code === x.ai.code))).toBe(true);
+    // the enrich checks: s3_detail items with their own seeds and v4 targets, in enrich-checks.json, not on the page
+    const checks = Object.entries(keyItems).filter(([, x]) => x.check !== undefined).map(([ref, x]) => ({ ref, ...x }));
+    const lineChecks = checks.filter((x) => x.check === 'enrich_line'), linkChecks = checks.filter((x) => x.check === 'enrich_link');
+    expect(lineChecks.length).toBeGreaterThan(0);
+    expect(linkChecks.length).toBeGreaterThan(0);
+    expect(checks.every((x) => x.kind === 's3_detail' && x.target_table === null && x.shown_ai_answer === true)).toBe(true);
+    expect(lineChecks.every((x) => x.sample_id === S4V4.seeds.enrichLines && x.target_id.startsWith(`v4el:${BASE}-enrich:`))).toBe(true);
+    expect(linkChecks.every((x) => x.sample_id === S4V4.seeds.sameAsLinks && x.target_id.startsWith(`v4sl:${BASE}-enrich:`))).toBe(true);
+    expect((marking.items.items as Array<Record<string, any>>).some((x) => x.check !== undefined)).toBe(false);
+    expect((marking.enrichChecks!.items as unknown[]).length).toBe(checks.length);
+    expect(Object.keys(marking.enrichChecks!.texts as Record<string, string>).length).toBeGreaterThan(0);
+    expect(Object.keys(marking.enrichChecks!.texts as Record<string, string>)).not.toContain('c1');   // c1's enrich failed: no head, no link
+    expect(marking.key.recall).toMatchObject({ align_v4: true, chain: RECALL, contradicts_discordant: 0 });
+
+    // import: an enrich check is an s3_detail mark (answer correct / incorrect), stored with its own sample id; then the score
+    const t0 = '2026-12-10T10:00:00.000Z';
+    const exportOf = (verdictOf: (ref: string) => string) => Object.entries(keyItems).filter(([, x]) => x.kind === 's4_change_blind' || x.check !== undefined).map(([ref, x], i) => JSON.stringify({
+      id: `m${i}`, version: 1, data: {
+        build_id: marking.key.build_id, ref, kind: x.kind, target_id: x.target_id, n: x.n, marker_role: 'owner', marker_uid: 'uid-owner-1', presented_at: t0, updated_at: t0, complete: true, note: null,
+        fields: x.check !== undefined ? { verdict: verdictOf(ref) } : { code: x.ai.code_ab, ...(x.ai.code === 'SIMILAR' ? { subtype: x.ai.subtype_ab } : {}) },
+      },
+    })).join('\n');
+    const key = parseKey(JSON.stringify(marking.key));
+    const plan = planImport(exportOf(() => 'yes'), key);
+    const enrichRows = plan.rows.filter((x) => checks.some((k) => k.target_id === x.target_id));
+    expect(enrichRows.length).toBe(checks.length);
+    expect(enrichRows.every((x) => x.mark_kind === 's3_detail' && x.answer === 'correct' && x.target_table === null && x.sample_id !== 'rt-mark8a-s3-v1')).toBe(true);
+    expect(() => planImport(exportOf(() => 'maybe'), key)).toThrow(/verdict missing/);
+    const latest = (p: typeof plan): LatestMark[] => p.rows.map((x) => ({ marker_id: x.marker_id, marker_role: x.marker_role, mark_kind: x.mark_kind, target_id: x.target_id, answer: x.answer, fields: x.fields }));
+    const ok = scorePilot(latest(plan), key);
+    expect(ok.enrich!.pass).toBe(true);
+    expect(ok.s3Quote).toMatchObject({ items: 2, marked: 0 });                                         // the enrich checks are not Gate 1 / 2 items
+    expect(ok.speaker.s3).toMatchObject({ items: 2, marked: 0 });
+    expect(ok.s4.scorable).toBe(true);
+    expect(ok.s4.overall!.conservative.p).toBe(1);
+    expect(ok.s4.overall!.pass).toBe(ok.s4.overall!.conservative.lo! >= 0.8);                   // a verdict exists (the Wilson bound decides on so few items)
+    expect(ok.s4.supplementary!.items).toBe(1);
+    expect(ok.s4.armE).toMatchObject({ items: blind.length, unscorable: blind.filter(([, x]) => x.arm_e === null).length, primaryOnly: 0 });
+    const oneNo = lineChecks[0].ref;
+    const bad = scorePilot(latest(planImport(exportOf((ref) => (ref === oneNo ? 'no' : 'yes')), key)), key);
+    expect(bad.enrich!.pass).toBe(false);
+    expect(bad.s4.scorable).toBe(false);
+    expect(bad.s4.overall!.pass).toBeUndefined();
+    expect(scoreLines(bad).join('\n')).toMatch(/GATE 3, S4 agreement, overall .*: NOT SCORABLE until both enrich checks pass/);
+    expect(scoreLines(ok).join('\n')).toMatch(/arm E \(look-up at effort high; information only\): scorable on/);
+
     // rebuilt from its run, a step gives the recorded requests
     await expect(v4StepFromRun(w.ctx, (await fetchRun(w.f.db, stepRunIdV4(BASE, 'code')))!)).resolves.toBeTruthy();
   }, 120_000);

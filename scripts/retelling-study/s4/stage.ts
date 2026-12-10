@@ -437,6 +437,7 @@ export async function planS4Recall(ctx: EngineCtx, o: PlanS4Options & { primaryR
   assertUpstreamPilotSha(primary.params.pilot_sample_sha256, readPilotShaRecord(o.pilotShaFile), primary.id);
   if (primary.params.recall_check) throw new RecallCheckError(`run ${primary.id} is itself a recall check; give the primary S4 pilot run`);
   if (primary.params.v3) throw new RecallCheckError(`run ${primary.id} is an align-v3 run: its recall check is s4/align-v3.ts --recall-check`);
+  if (primary.params.v4) throw new RecallCheckError(`run ${primary.id} is an align-v4 run: its recall check is s4/align-v4.ts --recall-check`);
   if (runId === primary.id) throw new RecallCheckError('the recall check needs its own run id, different from the primary run');
   if (!primary.model) throw new RecallCheckError(`primary run ${primary.id} has no model recorded`);
   const other = recallModelEnv(primary.model, o.env);
@@ -474,6 +475,7 @@ export async function planS4Recall(ctx: EngineCtx, o: PlanS4Options & { primaryR
 
 export async function s4FromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> {
   if (run.params.v3) throw new Error(`run ${run.id} is an align-v3 run: use s4/align-v3.ts`);
+  if (run.params.v4) throw new Error(`run ${run.id} is an align-v4 run: use s4/align-v4.ts`);
   assertPlanIntact(run);
   const recall = run.params.recall_check as RecallRunParams | undefined;
   const prompt = promptOfRun(run, STAGE_SETTINGS.S4.promptName);

@@ -538,7 +538,7 @@ export async function writeComposeV4(ctx: EngineCtx, c: ComposePlanV4, o: { chun
  * The recall check compared with its primary on the RAW head answers (per head and direction), before reconcile and contra. Read-only:
  * both chains are rebuilt from their completed runs. `recallBase`: the recall chain's base.
  */
-export async function readV4RecallComparison(ctx: EngineCtx, recallBase: string): Promise<{ chain: V4Chain; comparison: LookupComparison; lines: string[] }> {
+export async function readV4RecallComparison(ctx: EngineCtx, recallBase: string): Promise<{ chain: V4Chain; comparison: LookupComparison; sameEventDiffs: Array<{ pair_id: string; primary: string; recall: string }>; lines: string[] }> {
   const chain = await chainOfV4(ctx, recallBase, true);
   if (!chain.recall) throw new Error(`chain ${recallBase} is not a recall check`);
   const recall = await chainStateV4(ctx, chain, 'code');
@@ -548,8 +548,8 @@ export async function readV4RecallComparison(ctx: EngineCtx, recallBase: string)
   const comparison = compareLookup(rawHeadAnswers(primary.vps.filter((vp) => keep.has(vp.cp.data.pair.pair_id))), rawHeadAnswers(recall.vps));
   const verdict = (vps: V4Pair[]) => new Map(vps.map((vp) => [vp.cp.data.pair.pair_id, vp.cp.verdict]));
   const pv = verdict(primary.vps), rv = verdict(recall.vps);
-  const differ = chain.recall.pair_ids.filter((id) => pv.get(id) !== rv.get(id)).length;
-  return { chain, comparison, lines: [...lookupComparisonLines(comparison), `  same-event verdicts that differ (their heads are compared only where both said yes): ${differ} of ${chain.recall.pair_ids.length} pairs`] };
+  const sameEventDiffs = chain.recall.pair_ids.filter((id) => pv.get(id) !== rv.get(id)).map((id) => ({ pair_id: id, primary: String(pv.get(id)), recall: String(rv.get(id)) }));
+  return { chain, comparison, sameEventDiffs, lines: [...lookupComparisonLines(comparison), `  same-event verdicts that differ (their heads are compared only where both said yes): ${sameEventDiffs.length} of ${chain.recall.pair_ids.length} pairs`] };
 }
 
 /** The pair id and effort a step run was planned with (for the command line's checks). */
