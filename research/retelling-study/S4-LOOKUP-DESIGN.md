@@ -416,3 +416,99 @@ The independent review (read-only, 2026-12-10) found 4 blockers, 9 things to cha
 | Arm E validity | Scorable items only, McNemar, needs its own Gate 3 draw for the full run |
 | Recall independence and comparison point | Section 3 |
 | Nits: blinding inputs, VOLUNTEERED-only scoring and parts, in-sample examples | Step 2 inputs; cards show the S3 line; Storage; Risks |
+
+## Build notes (align-v4)
+
+Built on branch `claude/intelligent-gates-9pfm8m`, 2026-12-10. No API call, no database write, no migration. The code is
+`scripts/retelling-study/s4/v4-logic.ts` (pure), `s4/v4-stage.ts` (runs), `s4/align-v4.ts` (command line), prompts
+`enrich-v1` and `lookup-v1`, and the readers in `s4/v3-review.ts`, `s6/` and `s7/`. align-v1 to v3 behave as before (their
+tests pass unchanged).
+
+**Runs and ids**
+
+- Each step is its own `rt_runs` row (stage S4): `<base>-enrich`, `-lookup`, `-code`, `-contra`; arm E `<base>-lookupe`;
+  composed runs `<base>-c<n>` (primary) and `<base>-e<n>` (arm E). The base is at most 24 characters (custom ids ≤ 64).
+- Step 1 reuses a completed align-v3 map run, named with `--same-event-run`; the chain records its hash and refuses a
+  changed one. A step with nothing to send records no run.
+- Receipts are `rt_alignments` rows as in align-v3 (`story_part` `v3:<key>`); answers are re-parsed from `rt_raw_responses`.
+- The composed run is code only ($0). `--estimate` records it with a fingerprint of rows, review items and repeat links;
+  `--resume` writes its rows in chunks of 500.
+
+**Enrich**
+
+- Keys `<video>-e<chunk>`; only placed details (an S3 quote found in the experiencer's text) are numbered D1..Dn.
+- A bad answer: an unknown, duplicate or missing id; a link that is not to an earlier detail; a correction without a target;
+  `corrects` on a non-correction. A `same_as` on a correction or aside is dropped and counted. A line over 25 words is
+  counted, not refused.
+- A link to a failed detail, a correction or an aside leaves the detail its own head (counted).
+- A telling's enrich receipts sit on the first same-event pair that contains it.
+
+**Look-up**
+
+- Per-head failures: missing quote, missing `b_line`, subtype given without `changed` (or missing with it), duplicate or
+  missing id, an unplaced quote. `not_said` needs a placed quote, else `lookup_quote_unverified`. More than 20% failed
+  heads makes the answer bad; after the retries the last answer is used head by head. An engine failure makes every head
+  of the chunk `lookup_failed`.
+- A tolerant quote is stored as the transcript's normalised words at that place. The align-v3 clause "and the other
+  telling has no place as close" is dropped (a passage is always the other telling's).
+- Ambiguous: the exact passage occurs more than once in the searched text, or two heads tie for the largest overlap.
+- **Deviation (new tag): `lookup_passage_on_unusable_detail`.** A passage that mostly overlaps a detail with no head
+  (its enrich failed, or it is a correction or an aside) is not given a supplementary detail; the head becomes invalid
+  with this tag, is counted in the flow and flags the pair (`passage_unusable`). Without it, a failed enrich in one
+  telling would turn into supplementary details in the other.
+
+**Reconcile and code**
+
+- Final by code only for two heads that link to each other with the same answer and subtype (provenance: the look-up
+  response of direction a). Every other component (a disagreement, a one-direction link, a supplementary passage, a
+  conflict) goes to the code prompt whole; where a head's linked partner has more than one candidate, the code prompt is
+  also offered that head with its own supplementary passage.
+- A head left unpaired is coded by its own answer: `not_said` → OMITTED / NEW; `not_reached` → NOT_COVERED (covered
+  false); an unconfirmed `same` / `changed` / `contradicts` → OMITTED / NEW, counted as overruled (or `code_failed` when
+  the code request failed).
+- Repeats copy their head's row with the head's id swapped for their own; `error` `repeat_of:<head id>`, or the head's
+  tag when the head is invalid. Corrections are OTHER with `correction_of:<id>`, asides OTHER with `aside`.
+- Supplementary details are written at compose `--estimate` (not in a dry run), only those used by a final pair or a
+  review item; a second compose writes nothing and refuses a mismatch.
+
+**Arm E**
+
+- Look-up only, at effort high. The code and contra answers are the primary's, reused only for a byte-identical request
+  (by the user message's sha256); any other request leaves its heads `arm_e_undecided`. Arm E is refused by S7.
+
+**Recall check**
+
+- Look-up only (max_tokens 12,000 on the first attempt), on the primary's enrich answers; the chain is created at the
+  look-up step with `--recall-check --upstream-run <primary composed run> --same-event-run <the Sonnet map run>`.
+- Compared on raw head answers keyed by (pair, head detail id); every head where exactly one run said `contradicts` is
+  a recall ruling (target `v4rc:<recall look-up run>:<pair>:<head id>`), and every differing same-event verdict too.
+
+**Review and S7**
+
+- Review keys keep `v3cx:<a>:<b>`; the composed run's parameters live under `params.v4`. One owner ruling on a head's
+  CONTRADICTORY recodes its repeats with the same partner.
+- S7 counts each distinct detail once per code for align-v4 rows only, adds `sensitivity_repeats_as_other.csv` and
+  row-flow lines for supplementary and repeat rows. The VOLUNTEERED-only score leaves out every detail pair (row) with a
+  supplementary side (its origin is UNCLEAR) and reports the number in the row flow; this is read as detail pairs, not
+  whole tellings pairs.
+
+**Marking and scoring (s6)**
+
+- The blind draw takes heads only, seed `rt-mark8a-s4-v1-align-v4` (recorded as its `sample_id`); `one_sided` comes from
+  the code; the key flags `supplementary`. A supplementary side shows the verified passage (as its line) with its context,
+  never the model's `b_line`.
+- The enrich checks are written to `enrich-checks.json` (with each sampled telling's experiencer-only text) and to
+  `key.json` as `s3_detail` items with `check` `enrich_line` / `enrich_link`, `target_table` null, targets
+  `v4el:<enrich run>:<detail id>` and `v4sl:<enrich run>:<detail id>:<named detail id>`; answer field `verdict`
+  (yes / no / can't tell). They are not on the marking page (the AI marker gets them as cards). Score-pilot leaves them
+  out of Gates 1 and 2 and shows Gate 3 as not scorable until both pass.
+- Gate 3 is reported overall and split two-sided / one-sided / supplementary. Arm E (`--arm-e-run`) is scored only where
+  arm E has a row for exactly the marked detail pair; the rest are counted as unscorable; exact McNemar on the discordant
+  items.
+
+**Not built**
+
+- The section 8b audit (`s8b/build-audit.ts`) refuses an align-v4 run (supplementary details and repeats need their own
+  draw); `s4/recall.ts` and the align-v1/v2 stage refuse align-v4 runs.
+- The marking page (`s6/pilot-marking.html`) is unchanged: it shows a supplementary side as an ordinary side and does not
+  show the enrich checks.
