@@ -37,7 +37,7 @@ import { assignmentSwapped, experiencerText, mergeSpans, type CheckRole } from '
 import { readRecallComparison, recallModelEnv, recallParams, recallPlan, recallReportLines, RecallCheckError } from './recall';
 import { alignableOf, experiencerSpans, planS4, readS3DetailsFor, type PlannedPair, type S4Plan } from './stage';
 import {
-  PRIMARY_STEPS, RECALL_STEPS, applyCode, applyContra, applyMap, applyParts, applyPropose, buildSide, codeRequests, composeRows, contraRequests, flagsOf, mapRequests, newChainPair,
+  PRIMARY_STEPS, RECALL_STEPS, applyCode, applyContra, applyMap, applyParts, applyPropose, buildSide, codeRequests, composeRows, contraRequests, flagsOf, mapRequests, mapRulesOf, newChainPair,
   partsRequests, proposeRequests, reviewItemsStored, v3FlowLines, type ChainPair, type ComposedRow, type Outcome, type StepName, type StepRequest, type StoredReviewItem, type V3PairData,
 } from './v3-logic';
 import { v3ReviewOf } from './v3-review';
@@ -175,10 +175,11 @@ export async function readOutcomes(db: Db, runId: string): Promise<Map<string, O
 
 // ---- the chain state ----------------------------------------------------------------------------------------------------
 
-export function requestsFor(step: StepName, cp: ChainPair): StepRequest[] {
-  const schema = promptOf(step).schema;
+/** `mapPrompt`: the map step's prompt (a recorded map run's own; default: the configured one), whose version decides its rules. */
+export function requestsFor(step: StepName, cp: ChainPair, mapPrompt?: StagePrompt): StepRequest[] {
+  const schema = step === 'map' && mapPrompt ? mapPrompt.schema : promptOf(step).schema;
   switch (step) {
-    case 'map': return mapRequests(cp, schema);
+    case 'map': { const p = mapPrompt ?? promptOf('map'); return mapRequests(cp, p.schema, mapRulesOf(p.version)); }
     case 'parts': return partsRequests(cp, schema);
     case 'contra1': return contraRequests(cp, 'parts', schema);
     case 'propose': return proposeRequests(cp, schema);
@@ -212,12 +213,15 @@ export async function chainState(ctx: EngineCtx, chain: V3Chain, upTo: StepName 
       continue;
     }
     // a step with no request at all (no CONTRADICTORY to check, nothing left to propose) has no run: it is applied with no answers
-    const none = cps.every((cp) => requestsFor(step, cp).length === 0);
-    const outs = none ? new Map<string, Outcome>() : await readOutcomes(ctx.db, (await completedStepRun(ctx, chain, step)).id);
-    const schema = promptOf(step).schema;
+    const none = step !== 'map' && cps.every((cp) => requestsFor(step, cp).length === 0);
+    const run = none ? null : await completedStepRun(ctx, chain, step);
+    const outs = run ? await readOutcomes(ctx.db, run.id) : new Map<string, Outcome>();
+    // the map answers are read with the rules of the prompt the map run used (map-v1: exact starts; map-v2: tolerant, unknown coverage)
+    const mapPrompt = step === 'map' && run ? promptOfRun(run, S4V3.steps.map.promptName) : null;
+    const schema = mapPrompt ? mapPrompt.schema : promptOf(step).schema;
     for (const cp of cps) {
       switch (step) {
-        case 'map': applyMap(cp, outs.get(`p${cp.data.pair.idx}`), schema); break;
+        case 'map': applyMap(cp, outs.get(`p${cp.data.pair.idx}`), schema, mapRulesOf(mapPrompt!.version)); break;
         case 'parts': applyParts(cp, outs, schema); break;
         case 'contra1': applyContra(cp, 'parts', outs, schema); break;
         case 'propose': applyPropose(cp, outs, schema); break;
@@ -445,7 +449,7 @@ export async function v3StepFromRun(ctx: EngineCtx, run: RunRow): Promise<StageD
   const prompt = promptOfRun(run, S4V3.steps[step].promptName);
   if (!run.model) throw new Error(`run ${run.id} has no model recorded`);
   const cps = await chainState(ctx, v3.chain, step);
-  const work = cps.flatMap((cp) => requestsFor(step, cp).map((req) => ({ pair: cp.data.pair, req })));
+  const work = cps.flatMap((cp) => requestsFor(step, cp, step === 'map' ? prompt : undefined).map((req) => ({ pair: cp.data.pair, req })));
   if (keysSha(work) !== v3.keys_sha256) throw new Error(`run ${run.id}: the runs before it no longer give the recorded requests; refusing`);
   return makeStepStage({ db: ctx.db, runId: run.id, step, model: run.model, prompt, snapshotRunId: v3.chain.snapshot_run_id, role: v3.chain.role, work });
 }
@@ -539,7 +543,7 @@ export async function composeReport(ctx: EngineCtx, c: ComposePlan): Promise<str
   const L = sameEventFlowLines(sameEventFlow(pairs, rows, billed));
   L.push(...v3FlowLines(c.cps, c.composed, c.chain.steps.includes('contra1')));
   const f = flagsOf(c.cps);
-  L.push(`  flagged pairs (ids recorded in params.v3.flags of ${c.runId}): step 3 failed ${f.step3_failed.length}, start quotes unverified ${f.start_unverified.length}, contexts not located ${f.context_unlocated.length}`);
+  L.push(`  flagged pairs (ids recorded in params.v3.flags of ${c.runId}): step 3 failed ${f.step3_failed.length}, start quotes not placed ${f.start_unverified.length}, start quotes placed by the tolerant rule ${f.start_tolerant.length}, contexts not located ${f.context_unlocated.length}`);
   if (c.chain.recall) L.push(...recallReportLines(await readRecallComparison(ctx.db, c.runId, c.chain.recall.primary_run_id, c.chain.recall.pair_ids)));
   return L;
 }

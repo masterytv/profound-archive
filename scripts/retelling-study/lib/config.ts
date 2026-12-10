@@ -402,7 +402,7 @@ export function raisedMaxTokens(base: number, raises: number): number {
  * S4 align-v3 (owner decision 2026-12-09, arm H; PROTOCOL §13 row "S4 align-v3"; research/retelling-study/S4-FIX-DESIGN.md draft 2 with
  * about 50 words of context). One S4 pair becomes a chain of runs, each with ONE prompt and ONE model (s4/v3-stage.ts):
  *
- *   map (map-v1) -> parts (align-v3) -> contra-1 (contra-v1) -> propose (match-v1) -> code (align-v3) -> contra-2 (contra-v1) -> compose
+ *   map (map-v2; chains whose map run used map-v1 keep its rules) -> parts (align-v3) -> contra-1 (contra-v1) -> propose (match-v1) -> code (align-v3) -> contra-2 (contra-v1) -> compose
  *
  * and a code-only composed S4 run that writes the final rt_alignments rows, all at attempt 1 (the rows s6, s7, the flow and the recall
  * comparison read). The recall check (§8a) runs map, parts, propose, code and compose on RT_MODEL_RECALL (no contra steps).
@@ -418,12 +418,28 @@ export function raisedMaxTokens(base: number, raises: number): number {
 export const S4V3 = Object.freeze({
   promptVersion: 'v3',
   steps: Object.freeze({
-    map: { promptName: 'map', promptVersion: 'v1', maxTokens: 32_000, expectedOutput: 9_000, passTag: 's4m', modelEnv: 'RT_MODEL_ALIGN', suffix: 'map' },
+    map: { promptName: 'map', promptVersion: 'v2', maxTokens: 32_000, expectedOutput: 9_000, passTag: 's4m', modelEnv: 'RT_MODEL_ALIGN', suffix: 'map' },
     parts: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 2_000, passTag: 's4a', modelEnv: 'RT_MODEL_ALIGN', suffix: 'parts' },
     contra1: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4c', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra1' },
     propose: { promptName: 'match', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 3_000, passTag: 's4q', modelEnv: 'RT_MODEL_ALIGN', suffix: 'propose' },
     code: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 1_500, passTag: 's4k', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code' },
     contra2: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4d', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra2' },
+  }),
+  /**
+   * Start quotes of the map step (map-v2 rules; a map-v1 run keeps the exact rule, build note 25). A start quote that is not an exact
+   * match may still be placed by a recorded TOLERANT match: the quote has at least `minQuoteWords` words; after `fillers` (single words)
+   * and `fillerPairs` are dropped from both the quote and the text, it has at least `minWordsAfterFillers` words and differs from one
+   * place of that telling's experiencer spans by at most max(1, floor(`maxDiffShare` x its words)) words (word edit distance); that best
+   * place is the only one (overlapping windows count as one place); and the other telling has no place as close. Event-evidence quotes
+   * stay exact. An answer is bad (asked again) only when more than `maxUnknownShare` of the start quotes it gives remain unplaced.
+   */
+  startTolerance: Object.freeze({
+    minQuoteWords: 8,
+    minWordsAfterFillers: 5,
+    maxDiffShare: 0.1,
+    maxUnknownShare: 0.2,
+    fillers: Object.freeze(['uh', 'um', 'like', 'so', 'then', 'just', 'literally', 'now']),
+    fillerPairs: Object.freeze([['you', 'know'], ['i', 'mean']] as const),
   }),
   /** Story parts the map step may list (design: at most 25). */
   maxParts: 25,

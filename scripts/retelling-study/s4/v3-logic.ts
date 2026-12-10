@@ -3,9 +3,12 @@
  * no API. One pair of tellings goes through a chain of steps, each its own run (s4/v3-stage.ts):
  *
  *   1 map      same-event verdict, and the story parts with a START quote in each telling (or null: that telling does not cover the part).
- *              A start quote that does not verify makes the answer bad (retried); in the last answer after the retries, that part counts as
- *              not covered in that telling (coverage only ever comes from a VERIFIED start). Part labels naming a year or the order of the
- *              tellings make the answer bad. Code assigns every detail to a part by its own S3 quote offset; a part with more than 40
+ *              map-v2 rules (build note 25): a start quote is placed exactly, else by a recorded tolerant match (S4V3.startTolerance); one
+ *              that stays unplaced makes that part's start UNKNOWN in that telling: its details fall in the part before, and the other
+ *              telling's unpaired details in that part are invalid 'coverage_unknown' rows (never NOT_COVERED / OMITTED / NEW). The answer
+ *              is bad (retried) only when more than 20% of its starts stay unplaced; the last answer after the retries is used the same way.
+ *              map-v1 runs keep their rules: exact starts only, one unverified start makes the answer bad, and in the last answer after
+ *              the retries that part counts as not covered. Part labels naming a year or the order of the tellings make the answer bad. Code assigns every detail to a part by its own S3 quote offset; a part with more than 40
  *              details on one side is split by code at quote offsets into units (both sides into the same number of units, never by type).
  *   2 parts    one request per unit with details on both sides: one-to-one pairs (CONSISTENT / SIMILAR / CONTRADICTORY), OTHER (repeat /
  *              correction with the id of the earlier detail, checked by code; aside without one) and unmatched. A detail in none of the
@@ -147,15 +150,114 @@ export const pairLabel = (a: string, b: string) => `${a}|${b}`;
 export interface MapPart {
   k: number;
   label: string;
-  /** this telling covers the part: ONLY when its start quote verified (coverage is never taken from a quote code could not find) */
+  /** this telling covers the part: ONLY when its start quote was placed (exact or tolerant; coverage is never taken from a quote code could not find) */
   coversA: boolean;
   coversB: boolean;
-  /** verified start offsets (null: none given, or it did not verify) */
+  /** start offsets used to place details (null: none given, or it could not be placed; a map-v2 first part with an unknown start: the telling's start) */
   startA: number | null;
   startB: number | null;
+  /** map-v2: a start quote was given but could not be placed, so whether this telling covers the part is unknown (never "not covered") */
+  unknownA?: boolean;
+  unknownB?: boolean;
+}
+
+/** Which rules a map answer is read with: those of the prompt its run used (map-v1: exact starts only; map-v2: tolerant starts, unknown coverage). */
+export type MapRules = 'v1' | 'v2';
+export const mapRulesOf = (promptVersion: string): MapRules => (promptVersion === 'v1' ? 'v1' : 'v2');
+
+// ---- tolerant start quotes (map-v2) ------------------------------------------------------------------------------------
+
+interface Tok { t: string; at: number }
+const spanToks = new WeakMap<V3Side, Tok[][]>();
+
+/** The experiencer's tokens of one telling, span by span, with their normalised offsets, filler words dropped. */
+function spanTokens(s: V3Side): Tok[][] {
+  const hit = spanToks.get(s);
+  if (hit) return hit;
+  const text = s.nt.normalized;
+  const all: Tok[] = [];
+  for (let j = 0, i = 0; i <= text.length; i++) {
+    if (i === text.length || text[i] === ' ') { if (i > j) all.push({ t: text.slice(j, i), at: j }); j = i + 1; }
+  }
+  const out = s.spans.map((sp) => dropFillers(all.filter((x) => x.at >= sp.start && x.at + x.t.length <= sp.endExcl)));
+  spanToks.set(s, out);
+  return out;
+}
+
+function dropFillers<T extends { t: string }>(xs: readonly T[]): T[] {
+  const st = S4V3.startTolerance;
+  const one = new Set<string>(st.fillers);
+  const out: T[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    if (i + 1 < xs.length && st.fillerPairs.some(([x, y]) => xs[i].t === x && xs[i + 1].t === y)) { i++; continue; }
+    if (one.has(xs[i].t)) continue;
+    out.push(xs[i]);
+  }
+  return out;
+}
+
+/** Best (lowest word edit distance) places of `q` in `toks`, any start and end (approximate matching): every [from, to] token range at that cost. */
+function bestPlaces(q: readonly string[], toks: readonly Tok[]): { cost: number; places: Array<[number, number]> } {
+  const n = q.length;
+  let D = Array.from({ length: n + 1 }, (_, i) => i), S = new Array<number>(n + 1).fill(0);
+  let cost = Number.POSITIVE_INFINITY;
+  let places: Array<[number, number]> = [];
+  for (let j = 0; j < toks.length; j++) {
+    const D2 = new Array<number>(n + 1), S2 = new Array<number>(n + 1);
+    D2[0] = 0; S2[0] = j + 1;
+    for (let i = 1; i <= n; i++) {
+      let c = D[i - 1] + (q[i - 1] === toks[j].t ? 0 : 1), st = S[i - 1];
+      if (D[i] + 1 < c) { c = D[i] + 1; st = S[i]; }
+      if (D2[i - 1] + 1 < c) { c = D2[i - 1] + 1; st = S2[i - 1]; }
+      D2[i] = c; S2[i] = st;
+    }
+    D = D2; S = S2;
+    if (D[n] < cost) { cost = D[n]; places = []; }
+    if (D[n] === cost && S[n] <= j) places.push([S[n], j]);
+  }
+  return { cost, places };
+}
+
+export type StartHow = 'exact' | 'tolerant' | 'unknown';
+
+/**
+ * Where a map-v2 start quote begins in `own` (normalised offset), or null. Exact first (verifyQuoteInSpans); else the tolerant rule of
+ * S4V3.startTolerance: at least 8 words, at least 5 after fillers, at most max(1, floor(10% of them)) words different from ONE place of
+ * own's experiencer spans (overlapping best windows are one place), and strictly closer than any place of the other telling.
+ */
+export function placeStart(quote: string, own: V3Side, other: V3Side): { at: number | null; how: StartHow } {
+  const v = verifyQuoteInSpans(quote, own.nt, own.spans);
+  if (v.verified) return { at: v.offset, how: 'exact' };
+  const st = S4V3.startTolerance;
+  const raw = normalize(quote).split(' ').filter((x) => x !== '');
+  const q = dropFillers(raw.map((t) => ({ t }))).map((x) => x.t);
+  if (raw.length < st.minQuoteWords || q.length < st.minWordsAfterFillers) return { at: null, how: 'unknown' };
+  const maxD = Math.max(1, Math.floor(st.maxDiffShare * q.length));
+  let best = Number.POSITIVE_INFINITY;
+  let cands: Array<{ span: number; from: number; to: number }> = [];
+  spanTokens(own).forEach((toks, span) => {
+    const r = bestPlaces(q, toks);
+    if (r.cost < best) { best = r.cost; cands = []; }
+    if (r.cost === best) for (const [from, to] of r.places) cands.push({ span, from, to });
+  });
+  if (best > maxD || cands.length === 0) return { at: null, how: 'unknown' };
+  // one place only: the best windows must all overlap (a window one word longer or shorter at the same spot is the same place)
+  cands.sort((x, y) => x.span - y.span || x.from - y.from);
+  let reach = cands[0].to;
+  for (const c of cands.slice(1)) {
+    if (c.span !== cands[0].span || c.from > reach) return { at: null, how: 'unknown' };
+    reach = Math.max(reach, c.to);
+  }
+  // not as close in the other telling (a quote taken from the other telling is never placed here)
+  const otherBest = Math.min(...spanTokens(other).map((toks) => bestPlaces(q, toks).cost));
+  if (otherBest <= best) return { at: null, how: 'unknown' };
+  const pick = [...cands].sort((x, y) => Math.abs(x.to - x.from + 1 - q.length) - Math.abs(y.to - y.from + 1 - q.length) || x.from - y.from)[0];
+  return { at: spanTokens(own)[pick.span][pick.from].at, how: 'tolerant' };
 }
 
 export const MAP_START_UNVERIFIED = 'map_start_unverified';
+/** An unpaired detail of a part whose start in the OTHER telling could not be placed (map-v2): invalid, never NOT_COVERED / OMITTED / NEW. */
+export const COVERAGE_UNKNOWN = 'coverage_unknown';
 export const MAP_LABEL_LEAK = 'map_label_order_or_date';
 
 /** A part label may not name a year or the order of the tellings ("first telling", "later version", "1998"): checked by code. */
@@ -170,16 +272,22 @@ export interface MapEvidence {
   offsetA: number | null; offsetB: number | null;
 }
 
+export interface StartCounts { a: number; b: number }
 export type MapParse =
   | { kind: 'bad'; error: string; evidence: MapEvidence | null }
-  | { kind: 'ok'; evidence: MapEvidence; parts: MapPart[]; startsUnverified: { a: number; b: number } };
+  | { kind: 'ok'; evidence: MapEvidence; parts: MapPart[]; startsUnverified: StartCounts; startsTolerant: StartCounts; startsGiven: StartCounts };
 
 /**
- * A map answer. A start quote that does not verify makes the answer BAD (map_start_unverified: asked again within the retry allowance).
- * `acceptUnverifiedStarts`: the last answer after the retries are spent is used all the same, with that part's coverage false in that telling
- * (counted, and the pair flagged); every other check still applies.
+ * A map answer. map-v1 rules: a start quote that does not verify exactly makes the answer BAD (map_start_unverified: asked again within the
+ * retry allowance); `acceptUnverifiedStarts` (the last answer after the retries) uses it all the same, with that part's coverage false in
+ * that telling. map-v2 rules (default): placeStart (exact or tolerant); a start that stays unplaced is UNKNOWN (unknownA / unknownB, never
+ * "not covered"; the telling's first part with a start given takes the telling's start); the answer is BAD only when more than
+ * S4V3.startTolerance.maxUnknownShare of the starts it gives stay unplaced, and `acceptUnverifiedStarts` lifts that too. Every other check
+ * applies under both.
  */
-export function parseMap(text: string, schema: JsonSchema, A: V3Side, B: V3Side, o: { acceptUnverifiedStarts?: boolean } = {}): MapParse {
+export function parseMap(text: string, schema: JsonSchema, A: V3Side, B: V3Side, o: { acceptUnverifiedStarts?: boolean; rules?: MapRules } = {}): MapParse {
+  const rules = o.rules ?? 'v2';
+  const zero = () => ({ a: 0, b: 0 });
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return { kind: 'bad', error: 'json_parse_error', evidence: null }; }
   const errs = validateSchema(schema, doc);
@@ -188,28 +296,45 @@ export function parseMap(text: string, schema: JsonSchema, A: V3Side, B: V3Side,
   const ja = verifyQuoteInSpans(d.event_quote_a, A.nt, A.spans), jb = verifyQuoteInSpans(d.event_quote_b, B.nt, B.spans);
   const evidence: MapEvidence = { sameEvent: d.same_event, quoteA: d.event_quote_a, quoteB: d.event_quote_b, offsetA: ja.verified ? ja.offset : null, offsetB: jb.verified ? jb.offset : null };
   if (!ja.verified || !jb.verified) return { kind: 'bad', error: SAME_EVENT_UNVERIFIED, evidence };
-  if (d.same_event !== 'yes') return { kind: 'ok', evidence, parts: [], startsUnverified: { a: 0, b: 0 } };
+  if (d.same_event !== 'yes') return { kind: 'ok', evidence, parts: [], startsUnverified: zero(), startsTolerant: zero(), startsGiven: zero() };
   if (d.parts.length === 0) return { kind: 'bad', error: 'map_no_parts', evidence };
   if (d.parts.length > S4V3.maxParts) return { kind: 'bad', error: 'map_too_many_parts', evidence };
-  const unv = { a: 0, b: 0 };
+  const unv = zero(), tol = zero(), given = zero();
   const parts: MapPart[] = [];
   for (const [k, p] of d.parts.entries()) {
     const label = p.label.trim();
     if (label === '') return { kind: 'bad', error: 'map_empty_label', evidence };
     if (labelLeaks(label)) return { kind: 'bad', error: MAP_LABEL_LEAK, evidence };
-    const start = (q: string | null, s: V3Side, key: 'a' | 'b'): number | null => {
-      if (q === null) return null;
-      const v = verifyQuoteInSpans(q, s.nt, s.spans);
-      if (!v.verified) { unv[key]++; return null; }
-      return v.offset;
+    const start = (q: string | null, s: V3Side, other: V3Side, key: 'a' | 'b'): { at: number | null; unknown: boolean } => {
+      if (q === null) return { at: null, unknown: false };
+      given[key]++;
+      if (rules === 'v1') {
+        const v = verifyQuoteInSpans(q, s.nt, s.spans);
+        if (!v.verified) { unv[key]++; return { at: null, unknown: false }; }
+        return { at: v.offset, unknown: false };
+      }
+      const r = placeStart(q, s, other);
+      if (r.how === 'tolerant') tol[key]++;
+      if (r.how === 'unknown') { unv[key]++; return { at: null, unknown: true }; }
+      return { at: r.at, unknown: false };
     };
-    const startA = start(p.start_quote_a, A, 'a'), startB = start(p.start_quote_b, B, 'b');
-    parts.push({ k, label, coversA: startA !== null, coversB: startB !== null, startA, startB });
+    const sa = start(p.start_quote_a, A, B, 'a'), sb = start(p.start_quote_b, B, A, 'b');
+    parts.push({ k, label, coversA: sa.at !== null, coversB: sb.at !== null, startA: sa.at, startB: sb.at, ...(rules === 'v2' ? { unknownA: sa.unknown, unknownB: sb.unknown } : {}) });
   }
-  // every detail must fall into a part: each telling needs at least one verified start
+  // every detail must fall into a part: each telling needs at least one placed start
   if (!parts.some((p) => p.startA !== null) || !parts.some((p) => p.startB !== null)) return { kind: 'bad', error: 'map_no_verified_start', evidence };
-  if (unv.a + unv.b > 0 && o.acceptUnverifiedStarts !== true) return { kind: 'bad', error: MAP_START_UNVERIFIED, evidence };
-  return { kind: 'ok', evidence, parts, startsUnverified: unv };
+  const tooMany = rules === 'v1'
+    ? unv.a + unv.b > 0
+    : unv.a + unv.b > S4V3.startTolerance.maxUnknownShare * (given.a + given.b);
+  if (tooMany && o.acceptUnverifiedStarts !== true) return { kind: 'bad', error: MAP_START_UNVERIFIED, evidence };
+  if (rules === 'v2') {
+    // the telling's first part with a start given, when that start is unknown, begins at the telling's start (its details have no part before)
+    for (const [key, s] of [['A', A], ['B', B]] as const) {
+      const first = parts.find((p) => p[`unknown${key}`] || p[`start${key}`] !== null);
+      if (first && first[`unknown${key}`]) first[`start${key}`] = s.spans.length ? Math.min(...s.spans.map((sp) => sp.start)) : 0;
+    }
+  }
+  return { kind: 'ok', evidence, parts, startsUnverified: unv, startsTolerant: tol, startsGiven: given };
 }
 
 export interface Unit {
@@ -220,11 +345,14 @@ export interface Unit {
   label: string;
   coversA: boolean;
   coversB: boolean;
+  /** map-v2: that telling's start of the part could not be placed: its coverage is unknown */
+  unknownA: boolean;
+  unknownB: boolean;
   a: V3Detail[];
   b: V3Detail[];
 }
 
-/** k of the part a detail falls into: the last verified start at or before its offset, else the first start of that telling. */
+/** k of the part a detail falls into: the last placed start at or before its offset, else the first start of that telling (a part whose start is unknown in that telling gets none of its details: they fall in the part before). */
 function partOf(offset: number, starts: ReadonlyArray<{ at: number; k: number }>): number {
   let k = starts[0].k;
   for (const s of starts) if (s.at <= offset) k = s.k;
@@ -253,7 +381,7 @@ export function buildUnits(parts: ReadonlyArray<MapPart>, A: V3Side, B: V3Side):
     const n = Math.max(1, Math.ceil(Math.max(g.a.length, g.b.length) / S4V3.maxDetailsPerUnit));
     if (n > 1) splitParts++;
     const sa = slices(g.a, n), sb = slices(g.b, n);
-    for (let j = 0; j < n; j++) units.push({ u: units.length, k: p.k, label: p.label, coversA: p.coversA, coversB: p.coversB, a: sa[j], b: sb[j] });
+    for (let j = 0; j < n; j++) units.push({ u: units.length, k: p.k, label: p.label, coversA: p.coversA, coversB: p.coversB, unknownA: p.unknownA === true, unknownB: p.unknownB === true, a: sa[j], b: sb[j] });
   }
   return { units, unplacedA, unplacedB, splitParts };
 }
@@ -463,8 +591,10 @@ export interface ChainPair {
   proposals: Array<{ a: V3Detail; b: V3Detail }>;
   /** a propose or code request of this pair failed: it keeps its step-2 rows and is flagged */
   step3Failed: boolean;
-  /** the map answer used had start quotes that did not verify (their parts count as not covered in that telling) */
+  /** the map answer used had start quotes that could not be placed (map-v2: those starts are unknown; map-v1: those parts count as not covered) */
   startUnverified: boolean;
+  /** start quotes of the map answer used that were placed by the tolerant rule (map-v2) */
+  startTolerant: number;
   /** details whose context could not be located at their own occurrence */
   contextUnlocated: number;
   counts: Dropped;
@@ -477,7 +607,7 @@ export function newChainPair(data: V3PairData): ChainPair {
   return {
     data, verdict: null, mapError: null, mapProv: null, evidence: null, units: [], unitOf: new Map(), unplaced: [], failedUnits: new Map(),
     pairs: new Map(), others: new Map(), unaccounted: new Map(), rejected: new Set(), review: [], proposals: [], step3Failed: false,
-    startUnverified: false, contextUnlocated: unlocated, counts,
+    startUnverified: false, startTolerant: 0, contextUnlocated: unlocated, counts,
   };
 }
 
@@ -489,18 +619,19 @@ const words = (s: string) => wordCount(s);
 const pairedLabels = (cp: ChainPair) => { const s = new Set<string>(); for (const p of cp.pairs.values()) { s.add(p.a.label); s.add(p.b.label); } return s; };
 
 // step 1
-export function mapRequests(cp: ChainPair, schema: JsonSchema): StepRequest[] {
+export function mapRequests(cp: ChainPair, schema: JsonSchema, rules: MapRules = 'v2'): StepRequest[] {
   const user = mapUserMessage(cp.data.shownA, cp.data.shownB);
-  return [{ key: K(cp), user, words: words(cp.data.shownA) + words(cp.data.shownB), check: (t) => { const r = parseMap(t, schema, cp.data.A, cp.data.B); return r.kind === 'ok' ? { ok: true } : { ok: false, error: r.error }; } }];
+  return [{ key: K(cp), user, words: words(cp.data.shownA) + words(cp.data.shownB), check: (t) => { const r = parseMap(t, schema, cp.data.A, cp.data.B, { rules }); return r.kind === 'ok' ? { ok: true } : { ok: false, error: r.error }; } }];
 }
 
-export function applyMap(cp: ChainPair, out: Outcome | undefined, schema: JsonSchema): void {
+/** `rules`: those of the prompt the map run used (mapRulesOf its prompt version). */
+export function applyMap(cp: ChainPair, out: Outcome | undefined, schema: JsonSchema, rules: MapRules = 'v2'): void {
   if (!out) throw new Error(`map step has no answer for pair ${cp.data.pair.idx}`);
   cp.mapProv = out.prov;
   let text: string;
   if (out.ok) text = out.text;
   else {
-    // the last answer after the retries: start quotes that did not verify are only a coverage problem (those parts: not covered, counted)
+    // the last answer after the retries: start quotes that could not be placed are only a coverage problem (map-v2: unknown; map-v1: not covered; counted)
     const last = lastAnswer(out, MAP_START_UNVERIFIED);
     if (last === null) {
       cp.verdict = out.error === SAME_EVENT_UNVERIFIED ? 'unverified' : 'failed';
@@ -509,10 +640,9 @@ export function applyMap(cp: ChainPair, out: Outcome | undefined, schema: JsonSc
       return;
     }
     text = last.text;
-    cp.startUnverified = true;
     bump(cp.counts, 'map.last_answer_with_unverified_starts');
   }
-  const r = parseMap(text, schema, cp.data.A, cp.data.B, { acceptUnverifiedStarts: !out.ok });
+  const r = parseMap(text, schema, cp.data.A, cp.data.B, { acceptUnverifiedStarts: !out.ok, rules });
   if (r.kind !== 'ok') throw new Error(`map answer of pair ${cp.data.pair.idx} was stored as usable but does not parse now (${r.error}); refusing`);
   cp.evidence = r.evidence;
   cp.verdict = r.evidence.sameEvent;
@@ -525,7 +655,14 @@ export function applyMap(cp: ChainPair, out: Outcome | undefined, schema: JsonSc
   bump(cp.counts, 'map.parts', r.parts.length);
   bump(cp.counts, 'map.units', u.units.length);
   bump(cp.counts, 'map.split_parts', u.splitParts);
-  bump(cp.counts, 'map.start_unverified', r.startsUnverified.a + r.startsUnverified.b);
+  const unv = r.startsUnverified.a + r.startsUnverified.b, tol = r.startsTolerant.a + r.startsTolerant.b;
+  bump(cp.counts, 'map.starts_given', r.startsGiven.a + r.startsGiven.b);
+  bump(cp.counts, 'map.start_unverified', unv);
+  bump(cp.counts, 'map.start_tolerant', tol);
+  cp.startUnverified = unv > 0;
+  cp.startTolerant = tol;
+  if (unv > 0) bump(cp.counts, 'map.pairs_with_unverified_starts');
+  if (tol > 0) bump(cp.counts, 'map.pairs_with_tolerant_starts');
   bump(cp.counts, 'map.details_unplaced', cp.unplaced.length);
 }
 
@@ -806,7 +943,9 @@ export function composeRows(cp: ChainPair): ComposedRow[] {
       // a last answer left it out of every list: invalid, never a change code
       const lost = cp.unaccounted.get(d.label);
       if (lost) { push(withDetail({ ...blankRow(), story_part: u.label, error: 'detail_not_accounted' }, d), lost, [d]); continue; }
-      // unpaired: ONLY_A / ONLY_B when the other telling covers the part (a verified start in step 1), otherwise NOT_COVERED
+      // map-v2: the other telling's start of this part could not be placed, so whether it covers the part is unknown: no change code
+      if (sideOf(d.label) === 'A' ? u.unknownB : u.unknownA) { push(withDetail({ ...blankRow(), story_part: u.label, error: COVERAGE_UNKNOWN }, d), fallbackProv, [d]); continue; }
+      // unpaired: ONLY_A / ONLY_B when the other telling covers the part (a placed start in step 1), otherwise NOT_COVERED
       const otherCovers = sideOf(d.label) === 'A' ? u.coversB : u.coversA;
       const code: ChangeCode = otherCovers ? storedCode(sideOf(d.label) === 'A' ? 'ONLY_A' : 'ONLY_B', sw) : 'NOT_COVERED';
       // toStored swaps sides but not codes: the code is already the stored one
@@ -846,11 +985,11 @@ export function reviewItemsStored(cp: ChainPair): StoredReviewItem[] {
 }
 
 /** Pairs to look at (S8 of the review): the composed run records their ids in params.v3.flags. */
-export interface V3Flags { step3_failed: string[]; start_unverified: string[]; context_unlocated: string[] }
+export interface V3Flags { step3_failed: string[]; start_unverified: string[]; start_tolerant: string[]; context_unlocated: string[] }
 
 export function flagsOf(cps: ReadonlyArray<ChainPair>): V3Flags {
   const ids = (f: (cp: ChainPair) => boolean) => cps.filter(f).map((cp) => cp.data.pair.pair_id).sort();
-  return { step3_failed: ids((cp) => cp.step3Failed), start_unverified: ids((cp) => cp.startUnverified), context_unlocated: ids((cp) => cp.contextUnlocated > 0) };
+  return { step3_failed: ids((cp) => cp.step3Failed), start_unverified: ids((cp) => cp.startUnverified), start_tolerant: ids((cp) => cp.startTolerant > 0), context_unlocated: ids((cp) => cp.contextUnlocated > 0) };
 }
 
 // ---- flow -----------------------------------------------------------------------------------------------------------------
@@ -873,7 +1012,7 @@ export function v3FlowLines(cps: ReadonlyArray<ChainPair>, rows: ReadonlyArray<P
     `ALIGN-V3 FLOW: ${cps.length} pairs; map verdict yes ${n('map.verdict.yes')}, no ${n('map.verdict.no')}, unclear ${n('map.verdict.unclear')}; evidence unverified after retries ${n('map.unverified')} (excluded)`,
     `  map step failed after retries (pair excluded, counted as no usable answer): ${show('map.failed.')}`,
     `  map: ${n('map.parts')} story parts, ${n('map.units')} units (${n('map.split_parts')} parts split at over ${S4V3.maxDetailsPerUnit} details on one side); details that could not be placed (invalid 'detail_not_placed'): ${n('map.details_unplaced')}`,
-    `  map: start quotes that did not verify in the last answer after retries: ${n('map.start_unverified')} in ${n('map.last_answer_with_unverified_starts')} pairs (those parts count as not covered in that telling; pairs flagged)`,
+    `  map: start quotes given ${n('map.starts_given')}; placed by the tolerant rule (map-v2) ${n('map.start_tolerant')} in ${n('map.pairs_with_tolerant_starts')} pairs (pairs flagged); not placed ${n('map.start_unverified')} in ${n('map.pairs_with_unverified_starts')} pairs (pairs flagged; map-v2: that start is unknown, its details fall in the part before and the other telling's unpaired details there are invalid '${COVERAGE_UNKNOWN}'; map-v1: that part counts as not covered); last answers used after the retries with starts not placed: ${n('map.last_answer_with_unverified_starts')}`,
     `  context: details whose context could not be located at their own occurrence (shown without context; pairs flagged): ${n('context.unlocated')} in ${f.context_unlocated.length} pairs`,
     `  parts: ${n('parts.requests')} requests; failed after retries: ${show('parts.failed.')} -> ${n('parts.failed_details')} details stored as invalid 'detail_not_aligned' (never ONLY_A / ONLY_B; the pair stays in)`,
     `  parts: last answers that left details out of pairs, others and unmatched: ${n('parts.last_answer_with_unaccounted')} -> ${n('parts.unaccounted_details')} details stored as invalid 'detail_not_accounted'`,
