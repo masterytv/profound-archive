@@ -30,6 +30,7 @@ Needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 ```bash
 python3 scripts/identity-linking/candidates/fetch.py --transcripts   # read-only GETs into out/g3/cache/
 python3 scripts/identity-linking/candidates/build.py                 # free, local; about 5 minutes
+python3 scripts/identity-linking/candidates/build.py --reuse-reuploads   # re-run after embed.py, keeps the re-upload result
 python3 scripts/identity-linking/candidates/embed_estimate.py        # free token count (tiktoken)
 python3 -m unittest discover -s scripts/identity-linking/candidates -p "*_test.py"
 ```
