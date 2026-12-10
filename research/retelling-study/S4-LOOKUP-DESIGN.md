@@ -1,7 +1,10 @@
-# S4 align-v4 ("look-up"): design and estimate (draft 1, 2026-12-10)
+# S4 align-v4 ("look-up"): design and estimate (draft 2, after independent review, 2026-12-10)
 
-Status: **draft for the owner's decision. Not built, not reviewed, nothing spent.** Aggregate figures only; no person
-codes, pair ids or transcript quotes. The examples below are made up.
+Status: **approved by the owner (PROTOCOL §13, 2026-12-10), reviewed, changes taken in (section 8), not built, nothing
+spent.**
+
+- No migration is needed (section 2, "Storage").
+- Aggregate figures only; no person codes, pair ids or transcript quotes. The examples below are made up.
 
 This is the fallback fixed in PROTOCOL §13 (2026-12-09: "if align-v3 fails Gate 3, the next step is self-contained S3
 summaries"), shaped by what the missed matches showed. Section 6 lists where it departs from that row.
@@ -14,113 +17,206 @@ The largest single error: **45 of 109 one-sided items were missed matches**. The
 **The AI marker is right about missed matches.** The owner checked 24 of the align-v2 missed-match cards by hand
 (2026-12-10) and agreed with the marker on all 24 (Wilson 95%: 86.2% to 100%).
 
-**Why the 45 were missed.** A read-only analysis (2026-12-10, $0) checked each missed match against the other telling's
-alignment rows, its full S3 detail list and its transcript:
+**Why the 45 were missed.** A read-only sort (2026-12-10, $0) checked each missed match against three things: the
+other telling's alignment rows, its full S3 detail list and its transcript.
 
 | Cause | Items | What happened |
 | --- | --- | --- |
-| Not a detail in the other telling | 19 | The other telling says it, but S3 never wrote it down as a detail there. 16 were not extracted at all, 2 exist only as a word-for-word repeated-passage row, and 1 was extracted but stored invalid. S4 had nothing to pair it with. |
-| A duplicate of a fact already paired | 14 | The same fact was paired through a near-copy of this detail (S3 splits one sentence into several lines). 7 of these were coded OTHER (repeat), 7 were coded NEW or OMITTED. |
-| A matching detail in a different story part | 9 | Both details exist, but the map put them in story parts that were never compared. 3 of these were coded NOT_COVERED. |
+| Not a detail in the other telling | 19 | The other telling says it, but S3 never wrote it down as a detail there. 16 were never extracted, 2 exist only as a word-for-word repeated-passage row, 1 was extracted but stored invalid. |
+| A duplicate of a fact already paired | 14 | The same fact was paired through a near-copy of this detail. 7 of these were coded OTHER (repeat); 7 were coded NEW or OMITTED. |
+| A matching detail in a different story part | 9 | Both details exist, but they sat in story parts that were never compared. 3 of these were coded NOT_COVERED. |
 | Same story part, not paired | 3 | Both details were in front of the model, and it did not pair them. |
 
-The sort is by keyword search and reading. A detail that paraphrases the fact could have been missed, so 19 is approximate.
+The sort used keyword search and reading. A paraphrasing detail could have been missed, so 19 is approximate.
 
-**What this means:**
+**What this shows.** The model's judgment is not the main problem:
 
-- **The model's judgment is not the main problem.** When pairs are made they are right (CONSISTENT 18/19), and only
-  3 of 45 misses happened with both details in front of the model.
-- **The unit and the search are the problem.** S4 compares detail lists. A fact missing from one list, split into
-  copies, or filed under another story part can't be paired, however good the model.
-- **S3's gates don't measure this.** Gate 1 (99/100) and Gate 2 check that each detail is real and rightly attributed.
-  Nothing checks that every fact was extracted. That is fine for S3's own purpose, but S4 cannot depend on it.
+- When it makes a pair, the pair is right: CONSISTENT was confirmed 18 times out of 19.
+- Only 3 of the 45 were missed with both details in front of it.
+
+**The problem is the unit and the search.** S4 compares detail lists, and a fact can't be paired when it is:
+
+- missing from one list;
+- split into near-copies;
+- filed under another story part.
+
+S3's Gates 1 and 2 check that each detail is real and correctly attributed. They do not check that every fact was
+extracted.
 
 ## 2. Design
 
-Main idea: **check each fact against the other telling's transcript, not against its detail list.** This is what the
-marker did to find the 45.
+**Main idea:** check each fact against the other telling's text, not against its detail list. That is how the marker
+found the 45.
 
 S3 stays as it is. Its details, quotes, counts, and Gates 1 and 2 are unchanged.
 
+Every step below:
+
+- runs as its own step run, with one prompt and one model, under the align-v3 engine rules;
+- stores its answers in `rt_raw_responses`;
+- is re-parsed from there by the next step and by compose, because `rt_runs.params` cannot be updated after insert;
+- feeds a code-only composed run, which s6, s7 and s8b read.
+
 ### Step 1. Same-event verdict
 
-- Unchanged from align-v3.
-- **Pilot:** reuse the stored map-v2 answers of `rt-s4v3-pilot-1210-map`. No new request; 86 of 88 are usable.
-- **Full run:** map-v2 as built. The story parts it returns are no longer used for pairing.
+- Unchanged.
+- **Pilot:** reuse the stored map-v2 answers of `rt-s4v3-pilot-1210-map` ($0). 86 of 88 are usable; the 2 excluded
+  pairs stay out.
+- **Full run:** map-v2 as built; its story parts are not used.
 
 ### Step 2. Enrich (one request per telling, chunks of 80 details; Haiku)
 
-- **Input:** the telling's experiencer-only text, plus its S3 details (id, line, quote).
-- **Output:** for every detail, two things:
-  - **A self-standing line** (at most 25 words). It says who, what, and where in the story, in the speaker's terms. For
-    example, S3's "The points were luminous" becomes "In the dark space after leaving the body, the speaker saw small
-    luminous points far away".
-  - **`same_as`:** the id of an earlier detail of the same telling that states the same piece of information, or null.
+- **Keys:** request keys are per telling. A telling in several pairs is enriched once and shared by all its pairs.
+- **Input:**
+  - the telling's experiencer-only text;
+  - **the S3 line and id of every detail of the telling**, as a reference list;
+  - the chunk's details: id, S3 line, quote.
+- **Not shown:** `segment_type` and `origin`.
+- **Output, for every detail of the chunk:**
+  - **`line`:** a self-standing line of at most 25 words. It says who, what, and where in the story, in the speaker's
+    terms. It must add or change nothing: "we" stays "we", and a hedge stays a hedge.
+  - **`kind`:** one of three values.
+    - `fact`: the normal case.
+    - `correction`: the speaker corrects an earlier detail. It carries `corrects`, the id of that detail.
+    - `aside`: a remark that is not part of the account.
+  - **`same_as`:** the id of an earlier detail **anywhere in the telling** (from the reference list) that states the
+    same piece of information, or null.
 - **Code checks:**
-  - every detail is answered exactly once;
-  - every `same_as` names an earlier detail of the same telling;
-  - a chain of repeats points to the first detail of its group.
-- **What it changes:** nothing in S3's rows. The line and the repeat group are new fields stored on this step's run.
-  A repeat group is looked up once, through its first detail.
+  - every chunk detail is answered exactly once;
+  - each `same_as` and `corrects` names an earlier detail of the same telling;
+  - a chain of `same_as` resolves to the first detail of its group, the **head**.
+- **Answer handling:** an answer that fails the checks is bad and is retried. After the retries, the chunk's details
+  become invalid rows (`enrich_failed`), are never coded, and their pair is flagged.
+- **Downstream:** corrections and asides are stored as OTHER, with their kind, and are not looked up. Only heads are
+  looked up; a repeat takes its head's result (step 4).
 
-### Step 3. Look-up (both directions, chunks of 25 groups; Haiku)
+### Step 3. Look-up (both directions, chunks of 25 heads; Haiku)
 
-- **Input:** a chunk of telling A's repeat groups (the self-standing line, the quote and about 50 words of context
-  either side), plus telling B's full experiencer-only text. The same is then done from B to A.
-- **Output, for each group,** one of five answers:
+**Input:**
 
-  | Answer | Meaning |
-  | --- | --- |
-  | `same` | B states the same piece of information, perhaps in other words |
-  | `changed` | Clearly the same detail, but B says it more strongly, more weakly or more precisely (SIMILAR subtypes) |
-  | `contradicts` | B gives a different value for the same detail |
-  | `not_said` | B tells this part of the story but does not state this |
-  | `not_reached` | B never tells this part of the story |
+- a chunk of telling A's heads, each with its self-standing line, its S3 quote and about 50 words of experiencer-only
+  context either side;
+- telling B's full experiencer-only text;
+- then the same from B to A.
 
-  `same`, `changed` and `contradicts` must quote B's passage word for word. A loosely related passage is `not_said`;
-  the prompt says so with made-up examples.
-- **Code checks:**
-  - The quote is verified against B's experiencer-only text, with the tolerant rule used for map-v2 start quotes.
-  - A quote that cannot be placed makes the answer bad, and it is retried.
-  - The verified passage is linked to B's S3 details whose quotes overlap it.
-  - If no detail overlaps, the pair is kept with the quote alone. It is stored with an empty `detail_id` and
-    `quote_b_verified` true; the column already allows this, but the build must check it against the schema.
-  - This is how the 19 facts with no detail in the other telling get paired.
+**Output, one answer per head:**
 
-### Step 4. Reconcile (code only, $0)
+| Answer | Meaning | Quote required |
+| --- | --- | --- |
+| `same` | B states the same piece of information, perhaps in other words | B's passage, word for word |
+| `changed` | Clearly the same detail, but B says it more strongly, more weakly or more precisely (`subtype`: B relative to the head) | B's passage |
+| `contradicts` | B gives a different value for the same detail | B's passage |
+| `not_said` | B tells **this part of the story** but does not state this | A B passage showing B tells that part |
+| `not_reached` | B never tells this part of the story | none; reported per pair |
 
-- **Both directions agree** (A→B found a passage covering b, and B→A found a passage covering a, with the same
-  answer): the pair and its code are final.
-- **A verified quote beats `not_said` or `not_reached`.** A found passage is evidence; "not said" is absence. The pair
-  is kept and the disagreement is counted.
-- **The directions disagree on the code** (for example `same` against `changed`): the pair goes to the existing
-  align-v3 **code** prompt (Haiku, both quotes with context), which decides.
-- **One-sided codes:**
+`same`, `changed` and `contradicts` also return `b_line`, a one-line description of B's passage. The prompt's
+made-up examples separate `same` from a loosely related passage, which is `not_said`.
 
-  | Answer | Code |
-  | --- | --- |
-  | `not_said` | OMITTED (only in A) or NEW (only in B) |
-  | `not_reached` | NOT_COVERED |
+**Quote checks.** Each quote is verified against B's experiencer-only text:
 
-- **Repeats** take the code of their group. A repeat is stored with a link to its first detail and counted in the flow.
-- **OTHER** is kept only for corrections and asides, which the enrich step can flag.
+- an exact match first;
+- else the tolerant rule of map-v2, restated as "the only place within B's text".
+
+**A quote that cannot be placed fails only its own head.** That head becomes an invalid row (`lookup_quote_unverified`),
+never `not_said`. The whole chunk is retried only when more than 20% of its quotes fail. After the retries, the
+remaining failures stay invalid and the pair is flagged.
+
+**Linking a passage to B's details:**
+
+- The verified passage is mapped to the B **heads** whose S3 quotes it overlaps; a repeat maps to its head.
+- The link is the **one head with the largest overlap**.
+  - A tie, or a passage whose words occur more than once in B, is **ambiguous**: it gets no link and is flagged.
+  - With no overlap, the passage gets a **supplementary detail** (see Storage).
+- **Links are one-to-one at head level.** A second A head that lands on a B head already paired goes to the code
+  prompt. If the code prompt does not pair it, it gets a supplementary detail.
+
+### Step 4. Reconcile (code), then the code prompt (Haiku, existing align-v3 code prompt)
+
+**Directions.** A and B come from the recorded coin. One-sided codes map through earlier and later:
+
+| Telling | Code |
+| --- | --- |
+| Only in the earlier telling | OMITTED |
+| Only in the later telling | NEW |
+
+A `changed` subtype from the B→A direction is **inverted** (MORE_SPECIFIC ↔ LESS_SPECIFIC) before any comparison
+and before storage. Subtypes are always stored as B relative to A (rule of 2026-12-07).
+
+**Final by code (no request):**
+
+- **Both directions agree:** a→b and b→a, with the same answer and the same subtype.
+- **One-sided:** a head with `not_said` or `not_reached` that no other head's look-up linked to.
+
+**Sent to the code prompt (both quotes with context; it may answer "not the same detail"):**
+
+- the two directions disagree on the code;
+- **one-direction pairs:** the reverse answer is `not_said`, `not_reached` or missing;
+- every pair with a supplementary detail;
+- one-to-one conflicts from step 3.
+
+A code-prompt "not the same detail" leaves both heads one-sided, using their own look-up answers.
+
+**Repeats** take their head's final code and are stored as that code, with `repeat_of:<head id>` in `error` on a
+valid row. A repeat of a paired head names the same partner.
+
+**Counting is changed so that repeats cannot double-count** (section 6, item 2). S7 counts each distinct detail once
+per code, which equals Dice when links are one-to-one. One owner ruling on a head's CONTRADICTORY applies to its
+repeats.
 
 ### Step 5. Contradiction check (Sonnet, existing contra-v1 prompt)
 
-- Unchanged from align-v3.
-- Every CONTRADICTORY goes to the owner's review with the check's answer shown, and only owner-confirmed ones count (C2).
+- Unchanged.
+- A supplementary side is given its `b_line` as "the one-line description".
+- Every CONTRADICTORY goes to the owner's review with the check's answer shown. Only owner-confirmed contradictions
+  count (C2).
 
-### What carries over from align-v3
+### Storage (no migration)
 
-These are unchanged:
+**Supplementary details** hold the facts that S3 never extracted. They are new `rt_details` rows written by the
+look-up run:
 
-- blinding: A and B by the recorded coin; no dates, titles, parts or order shown;
-- step runs chained into one composed run that s6, s7 and s8b read;
-- the failure table: a failed step never becomes a change code;
-- the review of every contradiction;
-- max_tokens doubling on a truncation retry.
+| Column | Value |
+| --- | --- |
+| `run_id` | the look-up run |
+| `row_kind` | `detail` |
+| `detail_text` | `b_line` |
+| `quote` | the verified passage |
+| `segment_id`, `segment_type` | the S2 segment that holds the passage |
+| `origin` | `UNCLEAR` |
+| model, prompt hash | from the look-up run |
 
-Max output per request, first attempt:
+- **Outside the compared parts:** a passage that falls outside an NDE or BACKSTORY segment gets an invalid row
+  (`lookup_passage_outside_parts`), and its pair is flagged.
+- **Why this works:**
+  - `rt_alignments` stays as it is: both detail ids are set, and the review key `v3cx:<a>:<b>` works unchanged.
+  - **S3's own counts never include these rows**, because S3 counts read the S3 run.
+- **Scoring:** VOLUNTEERED-only scores leave out pairs with a supplementary side, and their number is reported.
+
+**Composed rows:**
+
+- `story_part` = `v4`;
+- `covered` = true, except for NOT_COVERED;
+- invalid rows carry typed `error` tags, each counted in the flow:
+  - `enrich_failed`
+  - `lookup_quote_unverified`
+  - `lookup_passage_outside_parts`
+  - `lookup_failed`
+
+**Marks for the enrich checks** use `mark_kind` `s3_detail`, with their own `sample_id`s. Score-pilot filters them
+out of Gates 1 and 2.
+
+### Failure table
+
+| Failure (after retries) | Result |
+| --- | --- |
+| Same-event step | The pair is excluded and counted |
+| An enrich chunk | Its details become invalid `enrich_failed` rows; the pair stays in and is flagged |
+| A look-up chunk | Its heads become invalid `lookup_failed` rows; the pair stays in and is flagged |
+| A look-up head with an unplaced quote | An invalid `lookup_quote_unverified` row, never `not_said` |
+| A code-prompt request | Its pairs stay one-sided by their own answers; the pair is flagged |
+| Contra | CONTRADICTORY is kept and goes to review |
+
+### Max output per request (first attempt; a truncation retry doubles it up to 64,000)
 
 | Step | max_tokens |
 | --- | --- |
@@ -130,147 +226,193 @@ Max output per request, first attempt:
 | Code | 16,000 |
 | Contra | 8,000 |
 
-### Effort level (optional arm E)
+### Effort level (arm E, approved)
 
-All Haiku steps run at effort medium, as before. Effort has never been tested in this study.
+**Primary:** all Haiku steps run at effort medium.
 
-**Arm E**, if the owner wants it, re-runs only the look-up at effort high on the same 75 pairs. It is compared on the
-same 150 marked items: for each item, what arm E answered for that detail. So both arms are scored against the same
-marks.
+**Arm E** re-runs the look-up at effort **high** on the same 75 pairs; reconcile and code are code-only or reused.
 
-**Rule, fixed now:** arm E informs the choice for the full run. It does not replace the primary for Gate 3.
+**How arm E is scored:**
+
+- **Only on marked items whose mark decides arm E's answer for that detail.** For example, if arm E pairs `a` with a
+  different `b`, the mark on (a, b) cannot score it.
+- The number of items that cannot be scored is reported.
+- The two arms are compared on the scorable items, paired (McNemar).
+
+**Arm E is information only.** If the owner later wants arm E for the full run, it must first pass its own Gate 3
+draw (§8a: prompts and settings are frozen after the gate).
 
 ## 3. Re-pilot and marking
 
-- Same 88 pairs and the same S3 run (`rt-s3x-pilot-20261209`). A new blind sample of 150 S4 items is drawn from the
-  composed run with the same allocation rule and a new seed suffix. The AI marker marks it under the §8a amendment.
-  Gate 3 is unchanged.
-- **A card for a quote-only pair** shows B's verified passage in place of a detail line.
-- **New check of the enrich step:**
-  - A sample of 100 self-standing lines (seed `rt-mark8a-enrich-v1`) is marked for one question: "does this line say
-    only what the speaker said, with nothing added?"
-  - Proposed threshold: 97%, as for Gate 1.
-  - A line that adds a fact the speaker did not say could create false matches, so this is checked before Gate 3 is
-    scored.
-- **Recall check:** Sonnet 5.5 on the same 15 pairs (seed `rt-recall-v1`), look-up only. Its answers are compared
-  with the primary's: pairs found by one model only, and contradictions found by one model only.
+**The run:**
+
+- Same 88 pairs, same S3 run (`rt-s3x-pilot-20261209`).
+- A new blind sample of 150 S4 items is drawn from the composed run, with the same allocation rule and a new seed
+  suffix.
+- **At most one row per repeat group:** the draw uses heads only, because repeats share their head's answer.
+- The AI marker marks it under the §8a amendment. Gate 3 is unchanged.
+
+**What a card shows:**
+
+- **The detail side:** the S3 line, quote and context, as before. The enrich line is **not** shown, so the card does
+  not show the model's own framing.
+- **A supplementary side:** B's verified passage, with its context.
+
+**Reported separately for Gate 3**, besides the overall figure, which is the gate:
+
+- two-sided items;
+- one-sided items;
+- items with a supplementary side, because a passage card may be easier to agree with.
+
+The `one_sided` flag is set from the code, not from a missing detail id.
+
+**Enrich checks, both marked before Gate 3 is scored:**
+
+| Check | Sample | Question | Threshold |
+| --- | --- | --- | --- |
+| Lines | 100 heads (seed `rt-mark8a-enrich-v1`) | Does this line say only what the speaker said, with nothing added or changed? | 97% |
+| Repeat links | 100 `same_as` links (seed `rt-mark8a-sameas-v1`) | Do the two details state the same piece of information? | 95% |
+
+- The marker sees the whole experiencer-only text.
+- **If either check fails,** Gate 3 is not scored: the enrich prompt is revised and re-run first.
+
+**Recall check:**
+
+- **Run:** Sonnet 5.5, look-up only, on the same 15 pairs (seed `rt-recall-v1`).
+- **Compared on:** raw head answers (per head and direction), against the primary's raw look-up answers, before
+  reconcile and contra.
+- **Same event:** the comparison comes from the existing Sonnet map run `rt-s4v3-recall-1210-map` ($0).
+- **Limitation, stated:** the recall check reuses the primary's Haiku enrich lines and groups, so an enrich error
+  that hides a match or a contradiction is shared by both.
+
+**Scope:**
+
 - **In-sample:** the design comes from faults found in these 88 pairs. The §8b audit of the full run is the
   out-of-sample check.
 - **Comparability:** align-v4 rates are not comparable with align-v1 to v3 and are never pooled with them.
 
 ## 4. Estimate (re-pilot)
 
-### Basis
+**Basis** (`rt_runs`, `rt_details`, read 2026-12-10):
 
-Taken from the runs already done (`rt_runs`, `rt_details`, read 2026-12-10):
+- 98 tellings, 14,103 valid S3 details (144 per telling on average, at most 400);
+- 75 of 88 pairs same-event, with 282 details per pair on average;
+- about 9,500 tokens of experiencer-only text per telling (the map run averaged 20,600 input tokens a request, for
+  two transcripts plus the prompt);
+- batch prices per million tokens: Haiku 5.5 $0.05 in, $0.25 out; Sonnet 5.5 $1 in, $5 out.
 
-- **Tellings and details:** 98 tellings, 14,103 valid S3 details (144 per telling on average, at most 400).
-- **Pairs:** 75 of 88 pairs have valid c2 rows (same-event yes), with 282 details per pair on average.
-- **Transcript size:** about 9,500 tokens of experiencer-only text per telling. The map run averaged 20,600 input
-  tokens per request, for both transcripts plus the prompt.
-- **Batch prices per million tokens:** Haiku 5.5 $0.05 in, $0.25 out; Sonnet 5.5 $1 in, $5 out.
+**Request counts.**
 
-### Request counts and token assumptions
+- **Look-up:** counted per detail, not per head, so it can only come in lower.
+- **Enrich:** each request also carries the telling's reference list, about 6,000 tokens, added to the expected
+  input.
 
-- **Enrich:** about 225 requests. Each has about 14,700 input tokens (transcript, 80 details, prompt) and about 4,800
-  output tokens.
-- **Look-up:** about 1,000 requests. Each has about 17,500 input tokens (the other transcript, 25 groups with context,
-  prompt) and about 4,250 output tokens.
-- **Conservative:** look-up is counted per detail, not per repeat group, so grouping can only lower it.
-- **Worst case:** every request counted at its max_tokens, as the engine's spend gate does.
+**Worst case and caps.**
 
-### Costs
+- **Worst case:** priced as the engine's spend gate does. Every request is counted at its max_tokens, plus 10% of
+  requests retried twice at doubled max_tokens, with the input paid again (`lib/estimate.ts`).
+- **Caps:** the worst case rounded up. Each still needs the tool's own `--estimate` and the owner's yes at its run.
 
-| Run | Requests | Expected | Worst case | Proposed cap |
+| Run | Requests | Expected | Worst case (gate) | Proposed cap |
 | --- | --- | --- | --- | --- |
 | Same-event (reuse stored map answers) | 0 | $0 | $0 | none |
-| Enrich, Haiku | ~225 | $0.44 | $1.07 | $1.2 |
-| Look-up, Haiku | ~1,000 | $1.94 | $4.88 | $5.4 |
-| Code (disagreements), Haiku | ~100 | $0.07 | $0.43 | $0.5 |
-| Contra, Sonnet | ~60 | $0.14 | $2.50 | $2.8 |
-| Recall look-up, Sonnet, 15 pairs | ~200 | $8.50 | $15.50 | $17.1 |
-| **Total** | | **$11.1 ($12.2 with 10% retries)** | **$24.4** | **$27.0** |
-| Optional arm E: look-up at effort high | ~1,000 | ~$3 | $4.9 | $5.4 |
+| Enrich, Haiku | ~225 | $0.51 | ≈$1.8 | $2 |
+| Look-up, Haiku | ~1,000 | $1.94 | ≈$7.5 | $8 |
+| Code (disagreements, one-direction and supplementary pairs), Haiku | ~200 | $0.14 | ≈$1.4 | $1.5 |
+| Contra, Sonnet | ~60 | $0.14 | ≈$4.0 | $4 |
+| Recall look-up, Sonnet, 15 pairs | ~200 | $8.50 | ≈$23.4 | $24 |
+| **Total** | | **about $11.2 ($12.3 with retries)** | **≈$38** | **$39.5** |
+| Arm E: look-up at effort high | ~1,000 | ~$3 | ≈$7.5 | $8 |
 
-**What drives the cost:**
+**Notes:**
 
-- The recall check is three quarters of the expected cost, because Sonnet reads the whole other transcript for every
-  chunk.
-- The primary chain (Haiku plus the contra check) is about $2.6 expected. For comparison, align-v3's primary chain
-  cost $2.0 actual.
-- The tool's own `--estimate` replaces these figures once the code exists.
-
-**Budget:**
-
-| Line | Amount |
-| --- | --- |
-| Spent so far, all runs | $16.52 actual |
-| Counted against the $100 limit | $22.68 (two stopped align runs count at their $5 and $2 caps) |
-| Left | $77.32 |
-| Re-pilot, with all caps | fits |
+- The recall check is three quarters of the expected cost: Sonnet reads the whole other transcript for every chunk.
+- The primary chain (Haiku plus contra) is about $2.7 expected; align-v3's cost $2.0 actual.
+- **Budget:** $16.52 spent; $22.68 counted against the $100 limit (two stopped align runs count at their $5 and $2
+  caps). That leaves $77.32. With arm E, all caps come to $47.5, which fits.
 
 ## 5. Full-run projection (errs high)
 
-The scaling basis is the same as in `S4-FIX-DESIGN.md` §5:
+**Scaling basis** (as in `S4-FIX-DESIGN.md` §5):
 
 - 1,491 pairs and 1,784 tellings;
-- 85% of pairs same-event, as in this pilot (75/88);
-- exploratory long-run analysis: about 700 pairs and 570 extra tellings;
+- 85% of pairs same-event (75/88);
+- the long-run analysis: about 700 pairs and 570 extra tellings;
 - 10% retries.
 
 | Item | Expected |
 | --- | --- |
 | S2 + S3 (unchanged from the earlier projection) | about $49 |
-| S4 align-v4: same-event, enrich, look-up, code, contra | about $54 |
-| Long-run analysis: S2/S3 about $16, S4 about $24 | about $40 |
-| **Total** | **about $142** |
+| S4 align-v4: same-event, enrich, look-up, code, contra | about $55 |
+| Long-run analysis: S2/S3 about $16, S4 about $25 | about $41 |
+| **Total** | **about $145** |
 
-This is **about $65 over** what is left of the $100 cap. The earlier projection (about $96) was already over, and its
-S4 line was low: align-v3's actual pilot cost scales to about $34, not $23.
+This is **about $68 over** what is left. The earlier $96 projection was already over, and its S4 line was low:
+align-v3's actual pilot cost scales to about $34, not $23.
 
-Levers, each measured in the re-pilot before the full run:
+**Levers, measured in the re-pilot:**
 
-- **Look-up per repeat group, not per detail.** It is counted per detail above.
-- **Bigger look-up chunks, 50 groups instead of 25.** The other transcript, half the input, is then sent half as often.
-- **Prompt caching** of the transcript across a pair's chunks. The engine does not use it yet, so this would be a
-  build change.
+- the look-up per head rather than per detail;
+- look-up chunks of 50 heads, so the other transcript is sent half as often;
+- prompt caching of the transcript, which would be a build change.
 
 **This is an owner decision before the full run, not now:** raise the cap, defer or cut the long-run analysis, or both.
 
-## 6. Owner decisions needed
+## 6. Owner decisions
 
-1. **Build align-v4 as above.** It departs from the §13 fallback row in two ways:
-   - S3 is **not re-run**: its rows, Gate 1 and Gate 2 stand.
-   - Self-standing lines are added by a new enrich step, with its own faithfulness check (proposed 97% on 100 lines),
-     instead of re-marking Gate 1.
-   - Recorded in a §13 row before any align-v4 output exists.
-2. **Repeats take the code of the fact they repeat.** OTHER is kept only for corrections and asides. This narrows §6d
-   further than the align-v3 rule.
-3. **Quote-only pairs.** A fact found in the other telling's transcript with no S3 detail there is paired to that
-   verified passage, not left one-sided.
-4. **Disagreement rules:**
-   - a verified quote beats "not said";
-   - a code disagreement goes to the code prompt.
-5. **Models and effort:**
-   - Haiku 5.5 at effort medium for enrich, look-up and code (`RT_MODEL_ALIGN`);
-   - Sonnet 5.5 for contra (`RT_MODEL_CONTRA`) and the recall check;
-   - arm E (effort high) run or not.
-6. **max_tokens and caps** as in sections 2 and 4. A spend still needs the tool's estimate and the owner's yes at each
-   run.
-7. **Before the full run:** the budget question in section 5.
+Approved 2026-12-10 (PROTOCOL §13):
+
+1. **Build align-v4.** S3 is not re-run; a new enrich step with its own checks takes the place of a Gate 1 re-mark.
+2. **Repeats take the code of the fact they repeat.** OTHER is kept for corrections and asides.
+3. **Quote-only pairs** are stored with a supplementary detail.
+4. **Arm E** runs, as information only.
+
+Recorded in the build's §13 row, as consequences of decisions 1 to 4:
+
+- **Departure from AI-CONS.** §6 adopts AI-CONS for comparability with Wardell et al., and AI-CONS treats repeats as
+  "other". Because of decision 2, S7 counts each distinct detail once per code. A sensitivity analysis recomputes the
+  results with repeats as OTHER, at $0 because the links are stored.
+- **The new enrich checks and their thresholds:** 97% for lines, 95% for links. Gate 3 is not scored until both pass.
+- **Every one-direction pair and every supplementary pair is decided by the code prompt.** A verified quote alone
+  never makes a pair.
+- **`not_said` must show where B tells that part.** `not_reached` rates are reported per pair.
+- **Arm E** can become the full-run setting only by passing its own Gate 3 draw.
+- **The caps** are restated from the engine's worst-case formula: total $39.5, or $47.5 with arm E. Each run still
+  needs the owner's yes on the tool's estimate.
 
 ## 7. Risks
 
-- **Over-matching.** With a whole transcript to search, the model may call a loosely related passage `same`. Three
-  things guard against this:
-  - a verbatim quote is required;
-  - the prompt's examples separate `same` from `not_said`;
-  - Gate 3's two-sided cards measure it directly.
-- **Enrich adding facts.** A self-standing line that adds context the speaker did not give could create a false
-  match. The enrich check (section 3) catches this before Gate 3 is scored.
-- **Long tellings.** The largest pilot telling has 400 details. Its look-up requests carry the same transcript
-  repeatedly, which is costly but within Haiku's context.
-- **Process:**
-  - Next comes an independent review of this design, before the build.
-  - The build is followed by a code review, as for align-v3.
-  - No spend happens until the owner's yes on the tool's estimate.
+- **Over-matching.** With a whole transcript to search, the model may call a loosely related passage `same`. Guards:
+  - a verbatim quote;
+  - one-to-one links at head level;
+  - the code prompt on every pair with only one direction;
+  - Gate 3's two-sided cards, reported separately.
+- **The enrich step adding or changing facts, or linking wrong repeats.** The two enrich checks catch this before
+  Gate 3 is scored.
+- **`not_reached` hiding misses.** It removes items from every rate, so its rate per pair is reported and outliers are
+  flagged.
+- **Long tellings.** A request is about 17,500 input tokens, under the engine's 100,000-token guard. A 400-detail
+  telling makes about 16 look-up requests per direction.
+- **In-sample prompt examples.** A test checks that the made-up examples in the enrich and look-up prompts match none
+  of the pilot lines or quotes, the 45 missed-match items included, as was done for extract-v2.
+
+## 8. Review findings taken in (draft 1 → draft 2)
+
+The independent review (read-only, 2026-12-10) found 4 blockers, 9 things to change and 3 nits.
+
+| Finding | Answered in |
+| --- | --- |
+| B1: Quote-only pairs break `rt_alignments_code_shape`, the review key and contra | Supplementary detail rows (Storage), no migration |
+| B2: Repeats and many-to-one links double-count in Dice and C2 | One-to-one links at head level; S7 counts each distinct detail once per code; one ruling per group; sensitivity analysis with repeats as OTHER; §13 note |
+| B3: The rule linking a passage to details was unspecified and would over-match | Largest unique overlap with one head; ambiguous passages flagged; conflicts go to the code prompt |
+| B4: One unplaced quote failed a whole chunk | Failures per head; chunk retry above 20%; tolerant rule restated |
+| A verified quote overrode the other side's view | Every one-direction pair and supplementary pair goes to the code prompt |
+| NOT_COVERED rested on an unchecked claim | `not_said` must quote where B tells that part; `not_reached` reported per pair |
+| Coin mapping and subtype direction | Step 4 |
+| Caps below the engine's worst case | Section 4, restated |
+| Enrich gaps: repeats across chunks, corrections and asides, failure, storage, keys | Step 2: reference list, `kind`, failure rule, raw-response storage, keys per telling |
+| The enrich check was too narrow | Lines and links both checked, heads only, marker sees the whole text, failure rule, mark storage |
+| Gate 3 statistics: repeats, quote-only items, the `one_sided` flag | Section 3 |
+| Arm E validity | Scorable items only, McNemar, needs its own Gate 3 draw for the full run |
+| Recall independence and comparison point | Section 3 |
+| Nits: blinding inputs, VOLUNTEERED-only scoring and parts, in-sample examples | Step 2 inputs; cards show the S3 line; Storage; Risks |
