@@ -167,11 +167,11 @@ export const mapRulesOf = (promptVersion: string): MapRules => (promptVersion ==
 
 // ---- tolerant start quotes (map-v2) ------------------------------------------------------------------------------------
 
-interface Tok { t: string; at: number }
+export interface Tok { t: string; at: number }
 const spanToks = new WeakMap<V3Side, Tok[][]>();
 
 /** The experiencer's tokens of one telling, span by span, with their normalised offsets, filler words dropped. */
-function spanTokens(s: V3Side): Tok[][] {
+export function spanTokens(s: V3Side): Tok[][] {
   const hit = spanToks.get(s);
   if (hit) return hit;
   const text = s.nt.normalized;
@@ -184,7 +184,7 @@ function spanTokens(s: V3Side): Tok[][] {
   return out;
 }
 
-function dropFillers<T extends { t: string }>(xs: readonly T[]): T[] {
+export function dropFillers<T extends { t: string }>(xs: readonly T[]): T[] {
   const st = S4V3.startTolerance;
   const one = new Set<string>(st.fillers);
   const out: T[] = [];
@@ -197,7 +197,7 @@ function dropFillers<T extends { t: string }>(xs: readonly T[]): T[] {
 }
 
 /** Best (lowest word edit distance) places of `q` in `toks`, any start and end (approximate matching): every [from, to] token range at that cost. */
-function bestPlaces(q: readonly string[], toks: readonly Tok[]): { cost: number; places: Array<[number, number]> } {
+export function bestPlaces(q: readonly string[], toks: readonly Tok[]): { cost: number; places: Array<[number, number]> } {
   const n = q.length;
   let D = Array.from({ length: n + 1 }, (_, i) => i), S = new Array<number>(n + 1).fill(0);
   let cost = Number.POSITIVE_INFINITY;
@@ -1042,8 +1042,8 @@ export interface StoredReviewItem {
   pair_id: string;
   detail_id_a: number;
   detail_id_b: number;
-  /** 'parts' (step 2) or 'code' (step 3) */
-  source: 'parts' | 'code';
+  /** 'parts' (step 2) or 'code' (step 3); align-v4 (s4/v4-logic.ts): 'lookup' (final by code from the look-up) or 'code' (the code prompt) */
+  source: 'parts' | 'code' | 'lookup';
   contra: ContraAnswer | 'failed' | null;
   contra_subtype: SimilarSubtype | null;
   /** the code the composed row carries after step 4, or UNPAIRED (both details coded as unpaired) */

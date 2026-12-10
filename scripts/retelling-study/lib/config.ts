@@ -475,3 +475,65 @@ export const S4V3 = Object.freeze({
   composeChunkRows: 500,
 });
 export type S4V3Step = keyof typeof S4V3.steps;
+
+/**
+ * S4 align-v4, "look-up" (owner decision 2026-12-10; PROTOCOL §13 row "build S4 align-v4"; research/retelling-study/S4-LOOKUP-DESIGN.md draft 2).
+ * One S4 pair becomes a chain of step runs, each with ONE prompt and ONE model (s4/v4-stage.ts), on the same-event verdicts of a named,
+ * completed align-v3 map run (reused, $0):
+ *
+ *   enrich (enrich-v1, per telling) -> lookup (lookup-v1, both directions) -> code (align-v3, unchanged) -> contra (contra-v1, unchanged) -> compose
+ *
+ * and a code-only composed S4 run (story_part 'v4'). Arm E re-runs the look-up at effort high under its own run id ('-lookupe') and composes
+ * code-only ('-e<n>'), reusing the primary's code and contra answers. The recall check (§8a) runs the look-up only, on RT_MODEL_RECALL,
+ * reusing the primary's enrich run.
+ *
+ *   maxTokens       max_tokens of the FIRST attempt (design §2 table); a truncation retry doubles it up to MAX_TOKENS_CAP.
+ *   expectedOutput  ASSUMED output tokens per request (reasoning included), for the expected cost only (design §4).
+ *   passTag         the custom_id pass of the step (distinct from every align-v3 pass).
+ *   modelEnv        the variable the step's model comes from (no model id in code).
+ */
+export const S4V4 = Object.freeze({
+  steps: Object.freeze({
+    enrich: { promptName: 'enrich', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 6_000, passTag: 's4n', modelEnv: 'RT_MODEL_ALIGN', suffix: 'enrich', effort: 'medium' as const },
+    lookup: { promptName: 'lookup', promptVersion: 'v1', maxTokens: 16_000, expectedOutput: 4_000, passTag: 's4l', modelEnv: 'RT_MODEL_ALIGN', suffix: 'lookup', effort: 'medium' as const },
+    code: { promptName: 'align', promptVersion: 'v3', maxTokens: 16_000, expectedOutput: 1_500, passTag: 's4o', modelEnv: 'RT_MODEL_ALIGN', suffix: 'code', effort: 'medium' as const },
+    contra: { promptName: 'contra', promptVersion: 'v1', maxTokens: 8_000, expectedOutput: 2_000, passTag: 's4x', modelEnv: 'RT_MODEL_CONTRA', suffix: 'contra', effort: 'medium' as const },
+  }),
+  /** Arm E (information only): the look-up at effort high, own run id '<base>-lookupe', own pass tag. */
+  armE: Object.freeze({ suffix: 'lookupe', passTag: 's4h', effort: 'high' as const }),
+  /** The recall check's look-up (Sonnet): max_tokens of the first attempt (design §2 table). */
+  recallLookupMaxTokens: 12_000,
+  /** Details per enrich request (the whole telling is the reference list of every request). */
+  enrichChunk: 80,
+  /** Heads per look-up request. */
+  lookupChunk: 25,
+  /** Proposals per code request (a conflict component is never split). */
+  codeChunk: 10,
+  /** A look-up answer is bad (asked again) only when MORE than this share of its heads fail (quote not placed, shape error, missing). */
+  chunkRetryShare: 0.2,
+  /** Longest self-standing enrich line, in words (counted; never a reason to refuse an answer). */
+  enrichLineMaxWords: 25,
+  /**
+   * The tolerant rule for look-up passages: S4V3.startTolerance's numbers, restated as "the only place within the other telling's
+   * experiencer text" (the align-v3 clause "and the other telling has no place as close" does not apply: a passage is always the other
+   * telling's). Exact match first.
+   */
+  passageTolerance: S4V3.startTolerance,
+  /** Words of experiencer-only context either side of a quote (as align-v3). */
+  contextWords: S4V3.contextWords,
+  /** A pair whose heads answer not_reached more often than this share is flagged in the flow (risk: not_reached hiding misses). */
+  notReachedFlagShare: 0.5,
+  /** Longest run-id base: the step runs add '-<suffix>' (at most 8 characters, '-lookupe'), and a run id is at most 32. */
+  maxBaseLength: 24,
+  /** Default compose version of the primary ('c1') and of arm E ('e1'). */
+  composeVersion: 'c1',
+  armEComposeVersion: 'e1',
+  composeChunkRows: 500,
+  /** supplementary rt_details seq: pair index x this + the head's place in its telling (unique per look-up run and video). */
+  suppSeqStride: 10_000,
+  /** Seeds of the two enrich checks (design §3), drawn from heads only. */
+  seeds: Object.freeze({ enrichLines: 'rt-mark8a-enrich-v1', sameAsLinks: 'rt-mark8a-sameas-v1' }),
+  /** Enrich check sizes and thresholds (design §3; Gate 3 is not scored until both pass). */
+  checks: Object.freeze({ lines: { n: 100, threshold: 0.97 }, links: { n: 100, threshold: 0.95 } }),
+});
+export type S4V4Step = keyof typeof S4V4.steps;

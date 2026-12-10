@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "answer": { "type": "string", "enum": ["same", "changed", "contradicts", "not_said", "not_reached"] },
+          "subtype": { "enum": ["MORE_SPECIFIC", "LESS_SPECIFIC", "OTHER_SHIFT", null] },
+          "quote": { "type": ["string", "null"] },
+          "b_line": { "type": ["string", "null"] }
+        },
+        "required": ["id", "answer", "subtype", "quote", "b_line"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["answers"],
+  "additionalProperties": false
+}

@@ -20,29 +20,63 @@ export const detailKey = (detailIdA: number, detailIdB: number): string => `${de
 
 interface RunLike { id: string; params: Record<string, any> }
 
-export const isV3Run = (run: RunLike): boolean => run.params?.v3 !== undefined && run.params?.v3 !== null;
+/**
+ * align-v4 (s4/v4-stage.ts) records its chain under params.v4 and keeps align-v3's review model: the same StoredReviewItem list in
+ * params.v4.review and the same 'v3cx:<a>:<b>' ruling key. The readers below take either namespace.
+ */
+const alignNs = (run: RunLike): Record<string, any> | null => run.params?.v3 ?? run.params?.v4 ?? null;
+
+/** An align-v3 or align-v4 run (step or composed): its review items are keyed by detail pair. */
+export const isV3Run = (run: RunLike): boolean => alignNs(run) !== null;
+export const isV4Run = (run: RunLike): boolean => (run.params?.v3 === undefined || run.params?.v3 === null) && run.params?.v4 !== undefined && run.params?.v4 !== null;
 
 /**
- * Readers take an align-v3 run only when it is a COMPOSED run: a step run's rows are receipts (story_part 'v3:<key>'), not alignments.
+ * Readers take an align-v3 / v4 run only when it is a COMPOSED run: a step run's rows are receipts (story_part 'v3:<key>'), not alignments.
  * `who` names the reader in the message.
  */
 export function assertComposedIfV3(run: RunLike, who: string): void {
-  if (isV3Run(run) && run.params.v3.step !== 'compose') {
-    throw new Error(`${who}: run ${run.id} is an align-v3 ${String(run.params.v3.step)} step run; give the composed run (<base>-${'c1'} or another compose version) instead`);
+  const ns = alignNs(run);
+  if (ns !== null && ns.step !== 'compose') {
+    const v = isV4Run(run) ? 'align-v4' : 'align-v3';
+    throw new Error(`${who}: run ${run.id} is an ${v} ${String(ns.step)} step run; give the composed run (<base>-${'c1'} or another compose version) instead`);
   }
 }
 
-/** The review items an align-v3 composed run recorded (null: not an align-v3 run). */
+/** The review items an align-v3 / v4 composed run recorded (null: not such a run). */
 export function v3ReviewOf(run: RunLike): StoredReviewItem[] | null {
-  if (!isV3Run(run)) return null;
+  const ns = alignNs(run);
+  if (ns === null) return null;
   assertComposedIfV3(run, 'align-v3 review');
-  const items = run.params.v3.review as StoredReviewItem[] | undefined;
-  if (!Array.isArray(items)) throw new Error(`align-v3 composed run ${run.id} records no review items (params.v3.review)`);
+  const items = ns.review as StoredReviewItem[] | undefined;
+  if (!Array.isArray(items)) throw new Error(`align-v3 composed run ${run.id} records no review items (params.${isV4Run(run) ? 'v4' : 'v3'}.review)`);
   return items;
 }
 
+/** align-v4 composed run: repeat detail id -> its head's detail id (one owner ruling on a head applies to its repeats). Null: not align-v4. */
+export function v4RepeatsOf(run: RunLike): Map<number, number> | null {
+  if (!isV4Run(run)) return null;
+  assertComposedIfV3(run, 'align-v4 repeats');
+  const xs = run.params.v4.repeats as Array<[string, number, number]> | undefined;
+  if (!Array.isArray(xs)) throw new Error(`align-v4 composed run ${run.id} records no repeat links (params.v4.repeats)`);
+  return new Map(xs.map(([, r, h]) => [Number(r), Number(h)]));
+}
+
+/** align-v4 composed run: the ids of the supplementary details its rows name (rt_details rows of its look-up run). Null: not align-v4. */
+export function v4SupplementaryOf(run: RunLike): number[] | null {
+  if (!isV4Run(run)) return null;
+  const xs = run.params.v4.supplementary as Array<{ detail_id: number }> | undefined;
+  if (!Array.isArray(xs)) throw new Error(`align-v4 composed run ${run.id} records no supplementary details (params.v4.supplementary)`);
+  return xs.map((x) => Number(x.detail_id));
+}
+
+/** The ruling key of a row's detail pair, a repeat replaced by its head on either side (align-v4: one ruling per head). */
+export function headPair(a: number | null, b: number | null, repeats: ReadonlyMap<number, number> | null | undefined): [number | null, number | null] {
+  if (!repeats) return [a, b];
+  return [a === null ? null : repeats.get(a) ?? a, b === null ? null : repeats.get(b) ?? b];
+}
+
 export function v3FlagsOf(run: RunLike): V3Flags | null {
-  if (!isV3Run(run)) return null;
+  if (run.params?.v3 === undefined || run.params?.v3 === null) return null;
   return (run.params.v3.flags as V3Flags | undefined) ?? null;
 }
 
@@ -94,4 +128,23 @@ export function withContradictions<T extends ContraRowLike>(rows: ReadonlyArray<
     rejoined++;
   }
   return { rows: out, recoded, rejoined, notApplicable };
+}
+
+/**
+ * align-v4: withContradictions, then the repeats of each chosen item's two heads follow it (a repeat took its head's code and names the
+ * same partner, so it is CONTRADICTORY with that partner again). `heads`: repeat -> head (v4RepeatsOf).
+ */
+export function withContradictionsV4<T extends ContraRowLike>(rows: ReadonlyArray<T>, items: ReadonlyArray<StoredReviewItem>, pick: (it: StoredReviewItem) => boolean, heads: ReadonlyMap<number, number>): WithContradictions<T> {
+  const w = withContradictions(rows, items, pick);
+  let out = w.rows;
+  for (const it of items) {
+    if (!pick(it) || w.notApplicable.includes(it)) continue;
+    out = out.map((r) => {
+      if (r.pair_id !== it.pair_id || !r.valid) return r;
+      if (r.detail_id_a !== null && heads.get(r.detail_id_a) === it.detail_id_a && (r.detail_id_b === null || r.detail_id_b === it.detail_id_b)) return { ...r, detail_id_b: it.detail_id_b, change_code: 'CONTRADICTORY', similar_subtype: null, covered: true };
+      if (r.detail_id_b !== null && heads.get(r.detail_id_b) === it.detail_id_b && (r.detail_id_a === null || r.detail_id_a === it.detail_id_a)) return { ...r, detail_id_a: it.detail_id_a, change_code: 'CONTRADICTORY', similar_subtype: null, covered: true };
+      return r;
+    });
+  }
+  return { ...w, rows: out };
 }

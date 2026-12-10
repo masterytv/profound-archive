@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "details": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "line": { "type": "string" },
+          "kind": { "type": "string", "enum": ["fact", "correction", "aside"] },
+          "corrects": { "type": ["string", "null"] },
+          "same_as": { "type": ["string", "null"] }
+        },
+        "required": ["id", "line", "kind", "corrects", "same_as"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["details"],
+  "additionalProperties": false
+}

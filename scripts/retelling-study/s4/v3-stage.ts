@@ -291,6 +291,18 @@ async function storedRowCount(db: Db, runId: string, rawId: number, error?: stri
 
 export function makeStepStage(i: StepStageInput): StageDef {
   const s = S4V3.steps[i.step];
+  return makeReceiptStage({ ...i, settings: { passTag: s.passTag, maxTokens: s.maxTokens, expectedOutput: s.expectedOutput, effort: STAGE_SETTINGS.S4.effort } });
+}
+
+/** The settings of a receipt-writing step run (align-v3's from S4V3.steps; align-v4 passes its own, s4/v4-stage.ts). */
+export interface ReceiptStageSettings { passTag: string; maxTokens: number; expectedOutput: number; effort: StageDef['effort'] }
+
+/**
+ * A step run that writes one receipt row per stored response (align-v3 and align-v4 share it: the receipts, retries and "not retried"
+ * markers are the same, so readOutcomes reads both). `step` is recorded in each request's metadata only.
+ */
+export function makeReceiptStage(i: Omit<StepStageInput, 'step'> & { step: string; settings: ReceiptStageSettings }): StageDef {
+  const s = i.settings;
   const byKey = new Map(i.work.map((w) => [w.req.key, w]));
   const workOf = (key: string) => { const w = byKey.get(key); if (!w) throw new Error(`key ${key} is not a request of ${i.runId}`); return w; };
   const base = (key: string, attempt: number, rawId: number, modelVersion: string | null) => {
@@ -303,7 +315,7 @@ export function makeStepStage(i: StepStageInput): StageDef {
     };
   };
   const def: StageDef = {
-    stage: 'S4', passTag: s.passTag, runId: i.runId, model: i.model, effort: STAGE_SETTINGS.S4.effort, maxTokens: s.maxTokens, prompt: i.prompt,
+    stage: 'S4', passTag: s.passTag, runId: i.runId, model: i.model, effort: s.effort, maxTokens: s.maxTokens, prompt: i.prompt,
     keys: i.work.map((w) => w.req.key),
     async *build(overrides?: ReadonlyMap<string, Overrides>): AsyncGenerator<BuiltRequest> {
       for (const w of i.work) {
