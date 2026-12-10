@@ -431,8 +431,13 @@ tests pass unchanged).
 - Step 1 reuses a completed align-v3 map run, named with `--same-event-run`; the chain records its hash and refuses a
   changed one. A step with nothing to send records no run.
 - Receipts are `rt_alignments` rows as in align-v3 (`story_part` `v3:<key>`); answers are re-parsed from `rt_raw_responses`.
-- The composed run is code only ($0). `--estimate` records it with a fingerprint of rows, review items and repeat links;
-  `--resume` writes its rows in chunks of 500.
+- The composed run is code only ($0). `--estimate` records only its `rt_runs` row, with a fingerprint of its rows, review
+  items, repeat links and supplementary details. `--resume` writes the supplementary details, then its rows in chunks of 500.
+- A step's `--estimate` (not a dry run) refuses a missing `--budget-usd` before any token count, because a count is an API
+  call.
+- The enrich prompt's rule on context reads: take the who and the where from the words around the quote, and use only what
+  those words actually say, nothing inferred (review of 2026-12-10; nothing had run on the earlier wording). The made-up
+  examples were checked again against the pilot lines and quotes.
 
 **Enrich**
 
@@ -461,15 +466,58 @@ tests pass unchanged).
 
 - Final by code only for two heads that link to each other with the same answer and subtype (provenance: the look-up
   response of direction a). Every other component (a disagreement, a one-direction link, a supplementary passage, a
-  conflict) goes to the code prompt whole; where a head's linked partner has more than one candidate, the code prompt is
-  also offered that head with its own supplementary passage.
-- A head left unpaired is coded by its own answer: `not_said` → OMITTED / NEW; `not_reached` → NOT_COVERED (covered
-  false); an unconfirmed `same` / `changed` / `contradicts` → OMITTED / NEW, counted as overruled (or `code_failed` when
-  the code request failed).
+  conflict) goes to the code prompt whole (keys `p<idx>-q<n>`).
+- **One-to-one conflicts (§2 step 3).** A head is conflicted when the head it links to is linked with more than one head.
+  The conflict goes to the code prompt with only the conflicting proposals. Each conflicted head's own verified passage
+  is a supplementary pair of its own, decided by the code prompt like every supplementary pair.
+  - **Choice: one code step, two kinds of request.** That pair goes in a separate request of the same code step
+    (keys `p<idx>-s<n>`). It is never in the request that holds the head's conflict, because the align-v3 parser drops an
+    answer that uses one detail twice. So the two answers are independent, and the code step stays one round.
+  - **Compose resolves:**
+    - the conflict pairs the head: that pair is used, and its own supplementary pair is ignored (counted);
+    - the conflict was answered and left the head unpaired: its own supplementary pair's answer decides:
+      - paired: a pair with a supplementary detail;
+      - not paired: one-sided (OMITTED / NEW), counted as overruled, as for every supplementary pair the code prompt
+        rejects;
+      - failed: invalid `code_failed`;
+      - arm E with no answer: `arm_e_undecided`;
+    - the conflict request failed, or left the head unaccounted for: invalid `code_failed`, whatever the supplementary
+      answer (the conflict was not decided).
+  - A conflicted head whose own passage is outside NDE / BACKSTORY gets no supplementary request. When the conflict leaves
+    it unpaired it is invalid `lookup_passage_outside_parts` and its pair is flagged; it is never OMITTED / NEW.
+  - The cost: a conflicted head's supplementary request is sent even when the conflict pairs it. Its answer is then unused
+    (counted in the flow).
+  - Two conflicted heads may each get a supplementary detail on nearly the same passage, when the conflict pairs neither.
+- A head left unpaired is coded by its own answer:
+  - `not_said` → OMITTED / NEW;
+  - `not_reached` → NOT_COVERED (covered false);
+  - an unconfirmed `same` / `changed` / `contradicts` → OMITTED / NEW, counted as overruled.
+- **Failure table, "a code-prompt request" (changed in the build, review of 2026-12-10).** A head whose own answer was
+  `same`, `changed` or `contradicts` (a verified passage) becomes an invalid `code_failed` row; it is counted in the
+  flow and its pair is flagged. It never becomes OMITTED / NEW. A head whose own answer was `not_said` or `not_reached`
+  keeps its one-sided code (OMITTED / NEW, or NOT_COVERED). The same applies to the heads a last answer left unaccounted
+  for.
 - Repeats copy their head's row with the head's id swapped for their own; `error` `repeat_of:<head id>`, or the head's
   tag when the head is invalid. Corrections are OTHER with `correction_of:<id>`, asides OTHER with `aside`.
-- Supplementary details are written at compose `--estimate` (not in a dry run), only those used by a final pair or a
-  review item; a second compose writes nothing and refuses a mismatch.
+- **Supplementary details** are the ones used by a final pair or a review item. They are `rt_details` rows of the look-up
+  run, keyed by (video, seq).
+  - `rt_runs` parameters cannot change after `--estimate` (`rt_runs_guard_update`). So the composed run's parameters
+    name each supplementary detail by a **placeholder id**: negative, from its seq and its telling, and never from the
+    database. These parameters are `params.v4.review` and `params.v4.supplementary`, which holds video, seq, placeholder
+    and the row's sha256.
+  - The fingerprint covers the rows, review items and repeat links (with placeholders), and each supplementary detail's
+    video, seq and row content. It never depends on database ids, so `--resume` recomputes the same plan.
+  - **`--estimate` records only the `rt_runs` row.** It reads the look-up run's rows already there and refuses a row at
+    the same (video, seq) whose content differs, before recording anything.
+  - **`--resume`** checks, in order: the run, its status, the fingerprint, the content of every supplementary row already
+    there, and the rows already written. Only then does it insert the missing supplementary rows, then the rows (the
+    placeholders replaced by the `rt_details` ids). So every refusal comes before the first insert, and no refusal can
+    leave orphan rows (tested).
+  - Rows of other compose versions in the look-up run are legitimate and left alone; only the rows this compose needs are
+    checked.
+  - The readers (S7 load, s6 marking) read the run through `resolveV4Run` (`s4/v3-review.ts`, SELECT only). It replaces
+    the placeholders by the `rt_details` ids found by (video, seq) in the look-up run. The plain readers refuse a run with
+    placeholders.
 
 **Arm E**
 
@@ -482,6 +530,8 @@ tests pass unchanged).
   look-up step with `--recall-check --upstream-run <primary composed run> --same-event-run <the Sonnet map run>`.
 - Compared on raw head answers keyed by (pair, head detail id); every head where exactly one run said `contradicts` is
   a recall ruling (target `v4rc:<recall look-up run>:<pair>:<head id>`), and every differing same-event verdict too.
+- The recall chain stops at reconcile: it builds conflicted heads' supplementary candidates but sends no code request and
+  composes nothing.
 
 **Review and S7**
 
@@ -505,6 +555,16 @@ tests pass unchanged).
 - Gate 3 is reported overall and split two-sided / one-sided / supplementary. Arm E (`--arm-e-run`) is scored only where
   arm E has a row for exactly the marked detail pair; the rest are counted as unscorable; exact McNemar on the discordant
   items.
+- **The recall check and arm E are optional** (the recall check runs after Gate 3, PROTOCOL §13 2026-12-10).
+  - Without `--recall-run`, the build has no `recall_ruling` items. The report says `recall: not run (after Gate 3,
+    PROTOCOL §13 2026-12-10)`, and `key.recall` says `run: false`.
+  - **Adding them later without drawing the sample again.** For align-v4, the build id leaves out the recall run, arm E
+    and the recall refs, and no other item depends on them. So a second build of the same runs with `--recall-run`
+    (and/or `--arm-e-run`) gives the same build id, and the same S2, S3, blind S4, enrich-check and review items with the
+    same numbers. Arm E adds fields to the key only; the recall check adds `recall_ruling` items to `items-after.json`.
+  - `main` writes the new files over the old ones without `--allow-new-sample` only in that case (`isRecallAppend`):
+    the same build id, every earlier item and number unchanged, and only recall rulings added to a build that had none.
+  - Marks already made keep their build id and import against the new key.
 
 **Not built**
 
