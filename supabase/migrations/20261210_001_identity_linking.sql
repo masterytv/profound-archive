@@ -25,6 +25,8 @@
 --     inserted and while an event is added, so a freeze cannot interleave with a build.
 --   * Version 0 (imported from bt_effective_person_map) and videos the fingerprint pass could not read
 --     carry the label 'not_read': counted separately, never silently as own.
+--   * Code conventions (not enforced here): 'pair:' keys put the lower reading id first; a failed or
+--     canceled run is never resumed under the same id (a new run is started).
 --   * The table owner can still DROP, ALTER or DISABLE TRIGGER (as for bt_*): append-only protects
 --     against the service role, not the owner.
 --   * Transcript text is never stored. Quotes (a sentence or two) and model outputs are; raw request
@@ -176,7 +178,8 @@ CREATE TABLE public.il_judgments (
     created_at       timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT il_judgments_pair_needs_candidate CHECK (kind = 'persons' OR candidate_id IS NOT NULL)
 );
-CREATE UNIQUE INDEX il_judgments_raw_response_key ON public.il_judgments (raw_response_id) WHERE raw_response_id IS NOT NULL;
+-- One judgment per model answer and code rule, so a later rule can re-rule the same answers.
+CREATE UNIQUE INDEX il_judgments_raw_response_rule_key ON public.il_judgments (raw_response_id, COALESCE(rule_version, '')) WHERE raw_response_id IS NOT NULL;
 CREATE INDEX il_judgments_candidate_idx ON public.il_judgments (candidate_id, id DESC);
 CREATE INDEX il_judgments_run_idx ON public.il_judgments (run_id);
 
@@ -314,7 +317,9 @@ CREATE TABLE public.il_version_tellings (
     FOREIGN KEY (version_id, person_id) REFERENCES public.il_version_persons(version_id, person_id),
     -- the story must belong to the telling's own person (not enforced when story_id is NULL)
     FOREIGN KEY (version_id, story_id, person_id) REFERENCES public.il_version_stories(version_id, story_id, person_id),
-    CONSTRAINT il_version_tellings_key_shape CHECK (telling_key = video_id || '#' || speaker_idx::text)
+    CONSTRAINT il_version_tellings_key_shape CHECK (telling_key = video_id || '#' || speaker_idx::text),
+    -- not_read exactly when there is no reading (version 0, or a video the fingerprint pass could not read)
+    CONSTRAINT il_version_tellings_not_read_shape CHECK ((label = 'not_read') = (reading_id IS NULL))
 );
 CREATE INDEX il_version_tellings_person_idx ON public.il_version_tellings (version_id, person_id);
 CREATE INDEX il_version_tellings_video_idx ON public.il_version_tellings (video_id);
@@ -355,6 +360,10 @@ LANGUAGE plpgsql SET search_path = public, pg_temp AS $fn$
 BEGIN
     -- Waits while a freeze or withdrawal of this version is in progress (FOR UPDATE below), then
     -- checks with a fresh snapshot, so a member row can never land after a committed freeze.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'build link versions under READ COMMITTED (the freeze check needs a fresh snapshot)'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
     PERFORM 1 FROM public.il_link_versions v WHERE v.id = NEW.version_id FOR KEY SHARE;
     IF EXISTS (SELECT 1 FROM public.il_version_events e WHERE e.version_id = NEW.version_id) THEN
         RAISE EXCEPTION 'link version % is frozen or withdrawn: % takes no new rows', NEW.version_id, TG_TABLE_NAME
@@ -442,6 +451,7 @@ SELECT v.id AS version_id,
        count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading'))                                AS witnesses,
        count(DISTINCT t.person_id) FILTER (WHERE t.label = 'own')                                             AS witnesses_own_only,
        count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND t.experience_type = 'nde')  AS witnesses_typed_nde,
+       count(t.telling_key) FILTER (WHERE t.label IN ('own','reading') AND t.experience_type IS NULL)          AS tellings_missing_experience_type,
        count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND p.name_status = 'full')       AS witnesses_full_name,
        count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND p.name_status = 'first_only') AS witnesses_first_name_only,
        count(DISTINCT t.person_id) FILTER (WHERE t.label IN ('own','reading') AND p.name_status = 'unnamed')    AS witnesses_unnamed,

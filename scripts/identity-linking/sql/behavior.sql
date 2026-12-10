@@ -74,6 +74,12 @@ INSERT INTO public.il_judgments (run_id, kind, candidate_id, person_verdict, sto
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_judgments (run_id, kind, person_verdict) VALUES ('cmp1','pair','same')$$, '23514', 'pair judgment needs a candidate');
 INSERT INTO public.il_judgments (run_id, kind, target, person_verdict) VALUES ('cmp1','persons','{"a":[1],"b":[3]}','unsure');
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_judgments (run_id, kind, person_verdict) VALUES ('cmp1','persons','maybe')$$, '23514', 'verdict values');
+INSERT INTO public.il_raw_responses (run_id, custom_id, result_type, response) VALUES ('cmp1','p1','succeeded','{}');
+INSERT INTO public.il_judgments (run_id, kind, candidate_id, raw_response_id, code_verdict, rule_version)
+  SELECT 'cmp1','pair', c.id, r.id, 'unsure','rule-v1' FROM public.il_candidates c, public.il_raw_responses r WHERE c.level='reading' AND r.custom_id='p1';
+INSERT INTO public.il_judgments (run_id, kind, candidate_id, raw_response_id, code_verdict, rule_version)
+  SELECT 'cmp1','pair', c.id, r.id, 'same_person','rule-v2' FROM public.il_candidates c, public.il_raw_responses r WHERE c.level='reading' AND r.custom_id='p1';
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_judgments (run_id, kind, candidate_id, raw_response_id, rule_version) SELECT 'cmp1','pair', c.id, r.id, 'rule-v2' FROM public.il_candidates c, public.il_raw_responses r WHERE c.level='reading' AND r.custom_id='p1'$$, '23505', 'one judgment per answer and rule');
 INSERT INTO public.il_quotes (owner_table, owner_id, field, quote, match, word_edits, rule_version)
   VALUES ('il_readings',1,'start_quote','and then I was in the light','tolerant',1,'quote-v1');
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_quotes (owner_table, owner_id, field, quote, match, rule_version) VALUES ('il_readings',1,'f','q','close','quote-v1')$$, '23514', 'quote match values');
@@ -109,22 +115,25 @@ SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_persons (version_id, 
 INSERT INTO public.il_version_stories (version_id, story_id, person_id, summary) VALUES ('v0','profile:10/s1','profile:10','summary');
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_stories (version_id, story_id, person_id) VALUES ('v0','anon:v3/s1','profile:10')$$, '23514', 'story id must start with its person id');
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_stories (version_id, story_id, person_id) VALUES ('v0','anon:axb/s1','anon:a_b')$$, '23514', 'no LIKE wildcards in the story id check');
-INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, story_id, label, experience_type) VALUES
-  ('v0','v1#0','v1',0,'profile:10','profile:10/s1','own','nde'),
-  ('v0','v4#0','v4',0,'profile:10','profile:10/s1','reading','ste'),
-  ('v0','v3#0','v3',0,'anon:v3',NULL,'mention','obe'),
-  ('v0','v2#0','v2',0,'il:v2#0',NULL,'retelling','nde'),
-  ('v0','v7#0','v7',0,'named:x y',NULL,'not_read','nde');
-SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, story_id, label) VALUES ('v0','v8#0','v8',0,'anon:v3','profile:10/s1','own')$$, '23503', 'a telling cannot point at another person''s story');
-SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v1#0','v1',0,'anon:v3','own')$$, '23505', 'one row per telling per version');
-SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v9-0','v9',0,'anon:v3','own')$$, '23514', 'telling key shape');
-SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v9#0','v9',0,'profile:99','own')$$, '23503', 'telling person must exist in the version');
+-- Synthetic version-0 rows carry reading ids where the label is not not_read, so the shape check holds.
+INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, reading_id, person_id, story_id, label, experience_type) VALUES
+  ('v0','v1#0','v1',0,1,'profile:10','profile:10/s1','own','nde'),
+  ('v0','v4#0','v4',0,3,'profile:10','profile:10/s1','reading',NULL),
+  ('v0','v3#0','v3',0,4,'anon:v3',NULL,'mention','obe'),
+  ('v0','v2#0','v2',0,3,'il:v2#0',NULL,'retelling','nde'),
+  ('v0','v7#0','v7',0,NULL,'named:x y',NULL,'not_read','nde');
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, reading_id, person_id, label) VALUES ('v0','v8#0','v8',0,1,'anon:v3','not_read')$$, '23514', 'not_read means no reading');
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, story_id, label) VALUES ('v0','v8#0','v8',0,'anon:v3','profile:10/s1','not_read')$$, '23503', 'a telling cannot point at another person''s story');
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v1#0','v1',0,'anon:v3','not_read')$$, '23505', 'one row per telling per version');
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v9-0','v9',0,'anon:v3','not_read')$$, '23514', 'telling key shape');
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v9#0','v9',0,'profile:99','not_read')$$, '23503', 'telling person must exist in the version');
 
 SELECT pg_temp.expect((SELECT witnesses FROM public.il_version_counts WHERE version_id='v0')=1, 'own+reading witnesses = 1 (anon mention and retelling do not count)');
 SELECT pg_temp.expect((SELECT witnesses_own_only FROM public.il_version_counts WHERE version_id='v0')=1, 'own-only witnesses = 1');
 SELECT pg_temp.expect((SELECT reading_tellings FROM public.il_version_counts WHERE version_id='v0')=1, 'one reading telling');
 SELECT pg_temp.expect((SELECT witnesses_typed_nde FROM public.il_version_counts WHERE version_id='v0')=1, 'typed-nde witnesses from the stored experience_type');
 SELECT pg_temp.expect((SELECT not_read_tellings FROM public.il_version_counts WHERE version_id='v0')=1, 'not-read tellings kept apart');
+SELECT pg_temp.expect((SELECT tellings_missing_experience_type FROM public.il_version_counts WHERE version_id='v0')=1, 'a missing experience_type shows up');
 SELECT pg_temp.expect((SELECT persons_incl_not_read FROM public.il_version_counts WHERE version_id='v0')=2, 'persons including not-read');
 SELECT pg_temp.expect((SELECT witnesses_full_name FROM public.il_version_counts WHERE version_id='v0')=1, 'witnesses by name status');
 SELECT pg_temp.expect((SELECT NOT frozen FROM public.il_version_counts WHERE version_id='v0'), 'not frozen yet');
@@ -134,7 +143,7 @@ SELECT pg_temp.expect((SELECT jsonb_array_length(tellings_without_story) FROM pu
 
 INSERT INTO public.il_version_events (version_id, event, by) VALUES ('v0','frozen','tom');
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_persons (version_id, person_id, name_status) VALUES ('v0','anon:v5','unnamed')$$, '23001', 'frozen version refuses persons');
-SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v5#0','v5',0,'anon:v3','own')$$, '23001', 'frozen version refuses tellings');
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_tellings (version_id, telling_key, video_id, speaker_idx, person_id, label) VALUES ('v0','v5#0','v5',0,'anon:v3','not_read')$$, '23001', 'frozen version refuses tellings');
 SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_events (version_id, event, by) VALUES ('v0','frozen','tom')$$, '23505', 'freeze once');
 SELECT pg_temp.expect_fail($$DELETE FROM public.il_version_events$$, '23001', 'cannot unfreeze by deleting');
 SELECT pg_temp.expect((SELECT frozen AND NOT withdrawn FROM public.il_version_counts WHERE version_id='v0'), 'counts show the frozen state');
@@ -154,5 +163,10 @@ SELECT pg_temp.expect(NOT has_table_privilege('authenticated','public.il_version
 SELECT pg_temp.expect((SELECT bool_and(relrowsecurity) FROM pg_class WHERE relname LIKE 'il\_%' AND relkind='r'), 'RLS on every il_ table');
 SELECT pg_temp.expect((SELECT count(*) FROM pg_policies WHERE tablename LIKE 'il\_%')=0, 'no policies');
 SELECT pg_temp.expect((SELECT bool_and(coalesce(reloptions::text,'') LIKE '%security_invoker=true%') FROM pg_class WHERE relname LIKE 'il\_%' AND relkind='v'), 'views are security_invoker');
+
+-- A build under REPEATABLE READ is refused (the freeze check needs a fresh snapshot).
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT pg_temp.expect_fail($$INSERT INTO public.il_version_persons (version_id, person_id, name_status) VALUES ('v1','anon:v9','unnamed')$$, '23001', 'builds must run under READ COMMITTED');
+COMMIT;
 
 SELECT 'identity-linking behaviour test: all assertions passed';
