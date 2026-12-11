@@ -45,7 +45,7 @@ describe('el/analyze.ts', () => {
     const fig = JSON.parse(readFileSync(path.join(out, 'figures.json'), 'utf8'));
     expect(fig).toMatchObject({ run_id: RUN, resamples: 100, bootstrap_seed: 'rt-el-bootstrap-v1' });
     expect(fig.analysis.flow).toMatchObject({ tellings: 5, withAnswer: 5 });
-    expect(md).toContain('not shown (fewer than 5 people)');               // 2 people in this world: every cell is suppressed
+    expect(md).toContain('not shown (fewer than 5 people behind it');               // 2 people in this world: every cell is suppressed
     for (const bad of [NDE.slice(0, 40), ASK.slice(0, 20), /\ba[12]\b|\bc[123]\b|P000\d/, /credible|embellish|inconsistent witness/i]) {
       if (typeof bad === 'string') expect(md + JSON.stringify(fig)).not.toContain(bad); else expect(md + JSON.stringify(fig)).not.toMatch(bad);
     }
@@ -161,5 +161,31 @@ describe('a whole-transcript run: interviewer words and the marker\'s view', () 
     await expect(run([m({ item: 'E1-999' })])).rejects.toThrow(/unknown item id/);
     await expect(run([m({ marker_role: 'boss' })])).rejects.toThrow(/unknown marker_role/);
     await expect(run([m({ item: e4, answer: 'cause + age', fields: { f01: 'car crash', f02: '30' } })])).rejects.toThrow(/not in the cause list/);
+  });
+});
+
+describe('el/marking.ts --build --s2-run must be the elements run\'s own world', () => {
+  const S2 = 'rt-s2-pilot-20261207';
+  const s2Row = (t: Awaited<ReturnType<typeof stored>>) => t.w.f.tables.rt_runs.find((r) => r.id === S2)!;
+  it('refuses an S2 run of another snapshot or another mode, naming both', async () => {
+    const s = await stored();
+    const row = s2Row(s) as { params: Record<string, unknown> };
+    const snap = row.params.snapshot_run_id;
+    row.params = { ...row.params, snapshot_run_id: 'rt-snapshot-other' };
+    await expect(marking(['--build', '--run-id', RUN, '--s2-run', S2, '--out', scratch('snap')], { db: s.w.f.db, log: s.log })).rejects.toThrow(/used snapshot rt-snapshot-other, but rt-el-pilot-20261211 used snapshot/);
+    row.params = { ...row.params, snapshot_run_id: snap, mode: 'full' };
+    await expect(marking(['--build', '--run-id', RUN, '--s2-run', S2, '--out', scratch('mode')], { db: s.w.f.db, log: s.log })).rejects.toThrow(/is mode full, but rt-el-pilot-20261211 is mode pilot/);
+  });
+  it('accepts the matching S2 run, and takes the span rule the S2 run records when it records one', async () => {
+    const s = await stored();
+    const out = scratch('rule');
+    await marking(['--build', '--run-id', RUN, '--s2-run', S2, '--out', out], { db: s.w.f.db, log: s.log });
+    expect(s.logs.join('\n')).toMatch(/span rule tiled-v1/);              // the S2 stage records none: the rule the elements run was planned with
+    const row = s2Row(s) as { params: Record<string, unknown> };
+    row.params = { ...row.params, span_rule: 'valid-quotes-v1' };
+    await marking(['--build', '--run-id', RUN, '--s2-run', S2, '--out', scratch('rule2')], { db: s.w.f.db, log: s.log });
+    expect(s.logs.join('\n')).toMatch(/span rule valid-quotes-v1/);
+    row.params = { ...row.params, span_rule: 'nonsense' };
+    await expect(marking(['--build', '--run-id', RUN, '--s2-run', S2, '--out', scratch('rule3')], { db: s.w.f.db, log: s.log })).rejects.toThrow(/span_rule is unknown/);
   });
 });

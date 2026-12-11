@@ -240,6 +240,25 @@ describe('decoys, second checkers, and the transcript the marker sees', () => {
     expect(JSON.stringify(set.items)).not.toContain('decoy');
     expect(flagged.every((k) => k.model.status === 'described')).toBe(true);
   });
+  it('never picks an E1 cell as a decoy: with too few other described cells there are fewer decoys', () => {
+    const small = cellsOf(synthetic(3));
+    const e1 = small.filter((c) => c.status === 'described').slice(0, 5);
+    const d = sampleDecoys(small, e1);
+    const used = new Set(e1.map((c) => `${c.video_id}|${c.code}`));
+    expect(d.every((c) => !used.has(`${c.video_id}|${c.code}`))).toBe(true);
+    const available = small.filter((c) => c.status === 'described' && !used.has(`${c.video_id}|${c.code}`)).length;
+    expect(d).toHaveLength(Math.min(15, available));
+    expect(sampleDecoys(small, small.filter((c) => c.status === 'described'))).toEqual([]);      // every described cell is in E1: none left
+  });
+  it('an age range compares the same with or without spaces around the dash (and with an en dash)', () => {
+    const set = buildMarkingSet(synthetic(4));
+    const [id, entry] = Object.entries(set.key).find(([, k]) => k.check === 'E4')!;
+    entry.model = { ...entry.model, f01: 'accident', f01_valid: true, f02: '30-35', f02_valid: true };
+    const agree = (f02: string) => scoreMarks({ key: set.key, items: set.items, itemsAfter: set.itemsAfter }, [{ item: id, marker_id: 'm', marker_role: 'ai_marker', answer: 'cause + age', fields: { f01: 'accident', f02 } }]).results.find((r) => r.check === 'E4')!.score.agree;
+    for (const f of ['30-35', '30 - 35', ' 30- 35', '30\u201335']) expect(agree(f), f).toBe(2);               // both fields agree
+    expect(agree('30-36')).toBe(1);               // only the cause
+    expect(() => validateMarks(set.key, [{ item: id, marker_id: 'm', marker_role: 'ai_marker', answer: 'cause + age', fields: { f01: 'accident', f02: '30 - 35' } }])).not.toThrow();
+  });
   it('the second-checker share is CHECKS.secondCheckerShare (20%, rounded up) of each kind, seeded', () => {
     const ids = Array.from({ length: 150 }, (_, i) => `E1-${String(i + 1).padStart(3, '0')}`);
     expect(secondChecker(ids, 'E1').size).toBe(30);

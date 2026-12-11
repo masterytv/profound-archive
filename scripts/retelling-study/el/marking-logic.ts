@@ -200,12 +200,11 @@ const Q = {
 const ANS = { E1: ['yes', 'no', 'cannot_tell'], E2: ['yes', 'no', 'cannot_tell'], E3: ['right', 'wrong', 'cannot_tell'], E4: ['cause + age'] };
 export const E4_VOCABULARY = Object.freeze({ F01: [...CAUSES], F02: 'a whole number of years, a range such as "30-35", or "not said"' });
 
-/** Decoys of E2: described cells that are not in the E1 sample (when enough exist), drawn under their own seed. */
+/** Decoys of E2: described cells that are NOT in the E1 sample, drawn under their own seed. Fewer than `n` such cells: fewer decoys (never an E1 cell). */
 export function sampleDecoys(cells: ReadonlyArray<Cell>, e1: ReadonlyArray<Cell>, n: number = CHECKS.E2.decoys, seed: string = CHECKS.E2.decoySeed): Cell[] {
   const used = new Set(e1.map(cellId));
-  const described = cells.filter((c) => c.status === 'described');
-  const fresh = described.filter((c) => !used.has(cellId(c)));
-  return rankSample(fresh.length >= n ? fresh : described, cellId, seed, n);
+  const fresh = cells.filter((c) => c.status === 'described' && !used.has(cellId(c)));
+  return rankSample(fresh, cellId, seed, Math.min(n, fresh.length));
 }
 
 /**
@@ -288,7 +287,8 @@ export const MARKER_ROLES = ['ai_marker', 'owner'] as const;
 
 export class MarksError extends Error { constructor(m: string) { super(m); this.name = 'MarksError'; } }
 
-const norm = (a: string | null | undefined): string => (a ?? NOT_SAID).trim().toLowerCase();
+/** Comparison form of a field: trimmed, lower case, and an age range written "30 - 35" or "30–35" is "30-35". */
+const norm = (a: string | null | undefined): string => (a ?? NOT_SAID).trim().toLowerCase().replace(/^([0-9]{1,3})\s*[-\u2013]\s*([0-9]{1,3})$/, '$1-$2');
 export const isCause = (v: string | null | undefined): boolean => (CAUSES as readonly string[]).includes(norm(v));
 export const isAge = (v: string | null | undefined): boolean => norm(v) === NOT_SAID || AGE_PATTERN.test(norm(v));
 

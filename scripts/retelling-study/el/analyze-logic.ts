@@ -131,22 +131,24 @@ export interface Measure extends Proportion {
   boot: Interval | null;
   /** People who contribute to this measure's denominator. */
   people: number;
-  /** True when fewer than ANALYSIS.minPeople people contribute to the denominator: the figures are then blanked (k, n, p and the intervals are empty). */
-  suppressed: boolean;
 }
 export interface Figures {
   /** People with at least one pair in the cell. */
   people: number;
   pairs: number;
-  /** The pooled counts; null when any of the three measures is suppressed (the counts would give the suppressed figures away). */
-  counts: Counts | null;
+  counts: Counts;
   retention: Measure;
   /** Share of the later telling's described elements that were not described in the earlier one. */
   additionShare: Measure;
   overlap: Measure;
-  /** Elements described in the later telling and not in the earlier one, per pair (mean); null when additionShare is suppressed. */
+  /** Elements described in the later telling and not in the earlier one, per pair (mean). */
   additionsPerPair: number | null;
 }
+/**
+ * A cell is shown whole or not at all (see `blankFor` and `complementary` below): when ANY of its three measures has 1 to 4 people behind its
+ * denominator the whole cell is blanked, because the three measures give each other away (overlap = DD / (DD+DN+ND), additions = ND / (DD+ND),
+ * retention = DD / (DD+DN)); and a cell is also blanked when it would be the one blanked row of a partition whose total is shown.
+ */
 export type Cell = { suppressed: true; people: number; pairs: number } | ({ suppressed: false } & Figures);
 
 const ratio = (num: (c: Counts) => number, den: (c: Counts) => number) => (cs: ReadonlyArray<Counts>): number | null => {
@@ -156,21 +158,29 @@ const ratio = (num: (c: Counts) => number, den: (c: Counts) => number) => (cs: R
 };
 const MIN_VALID_SHARE = 0.95;
 
+/** One measure of a cell, and the people behind its denominator. */
 function measure(k: number, n: number, people: ReadonlyArray<{ code: string; c: Counts }>, num: (c: Counts) => number, den: (c: Counts) => number, label: string, resamples: number): Measure {
-  // SUPPRESSION is on the people behind THIS measure's denominator, not on the people who have a pair: a cell of 30 people in which one person
-  // has described elements shows the retention of that one person.
   const contributing = people.filter((x) => den(x.c) > 0).length;
-  if (contributing > 0 && contributing < ANALYSIS.minPeople) return { k: 0, n: 0, p: null, lo: null, hi: null, boot: null, people: contributing, suppressed: true };
   const w = wilson(k, n);
-  if (n === 0) return { ...w, boot: null, people: 0, suppressed: false };
+  if (n === 0) return { ...w, boot: null, people: 0 };
   const units = [...people].sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)).map((x) => x.c);
   const b = bootstrapStat(units, ratio(num, den), { label, seed: ANALYSIS.bootstrapSeed, resamples });
   const ok = b.validResamples >= MIN_VALID_SHARE * resamples;
-  return { ...w, boot: ok ? { lo: b.lo, hi: b.hi } : null, people: contributing, suppressed: false };
+  return { ...w, boot: ok ? { lo: b.lo, hi: b.hi } : null, people: contributing };
 }
 
-/** Figures of a set of pairs over some elements. Never per person: the per-person counts only feed the bootstrap. */
-export function figuresOf(pairs: ReadonlyArray<PairData>, codes: readonly string[], label: string, opts: { volunteeredOnly?: boolean; resamples?: number } = {}): Cell {
+/** A computed cell with what the suppression passes need: the people behind it (the union of those behind its measures) and whether it must be blanked. */
+export interface RawCell {
+  cell: Cell;
+  /** People behind the cell's denominators (all people with a pair when the cell has too few people to compute). */
+  who: ReadonlySet<string>;
+  people: number;
+  pairs: number;
+  blank: boolean;
+}
+
+/** Figures of a set of pairs over some elements, before the complementary pass. Never per person: the per-person counts only feed the bootstrap. */
+export function figuresRaw(pairs: ReadonlyArray<PairData>, codes: readonly string[], label: string, opts: { volunteeredOnly?: boolean; resamples?: number } = {}): RawCell {
   const resamples = opts.resamples ?? ANALYSIS.bootstrapResamples;
   const per = new Map<string, Counts>();
   let total = zeroCounts();
@@ -180,17 +190,52 @@ export function figuresOf(pairs: ReadonlyArray<PairData>, codes: readonly string
     per.set(p.person_code, addCounts(per.get(p.person_code) ?? zeroCounts(), c));
   }
   const people = [...per].map(([code, c]) => ({ code, c }));
-  if (people.length < ANALYSIS.minPeople) return { suppressed: true, people: people.length, pairs: pairs.length };
+  const blankCell: Cell = { suppressed: true, people: people.length, pairs: pairs.length };
+  if (people.length < ANALYSIS.minPeople) return { cell: blankCell, who: new Set(per.keys()), people: people.length, pairs: pairs.length, blank: true };
   const t = total;
   const retention = measure(t.DD, t.DD + t.DN, people, (c) => c.DD, (c) => c.DD + c.DN, `${label}|retention`, resamples);
   const additionShare = measure(t.ND, t.DD + t.ND, people, (c) => c.ND, (c) => c.DD + c.ND, `${label}|additions`, resamples);
   const overlap = measure(t.DD, t.DD + t.DN + t.ND, people, (c) => c.DD, (c) => c.DD + c.DN + c.ND, `${label}|overlap`, resamples);
-  const anySuppressed = retention.suppressed || additionShare.suppressed || overlap.suppressed;
+  const who = new Set(people.filter((x) => x.c.DD + x.c.DN + x.c.ND > 0).map((x) => x.code));
+  // SUPPRESSION is on the people behind each measure's denominator (not on the people who have a pair), and one blanked measure blanks the cell
+  const few = [retention, additionShare, overlap].some((m) => m.people > 0 && m.people < ANALYSIS.minPeople);
   return {
-    suppressed: false, people: people.length, pairs: pairs.length, counts: anySuppressed ? null : t, retention, additionShare, overlap,
-    additionsPerPair: pairs.length && !additionShare.suppressed ? t.ND / pairs.length : null,
+    cell: few ? blankCell : { suppressed: false, people: people.length, pairs: pairs.length, counts: t, retention, additionShare, overlap, additionsPerPair: pairs.length ? t.ND / pairs.length : null },
+    who, people: people.length, pairs: pairs.length, blank: few,
   };
 }
+
+/** Figures of a set of pairs over some elements (a cell that has too few people behind a measure is blanked). */
+export function figuresOf(pairs: ReadonlyArray<PairData>, codes: readonly string[], label: string, opts: { volunteeredOnly?: boolean; resamples?: number } = {}): Cell {
+  return figuresRaw(pairs, codes, label, opts).cell;
+}
+
+/** What the complementary pass needs of one row of a partition: the people behind it and whether it is blanked. */
+export interface Slot { who: ReadonlySet<string>; blank: boolean }
+
+/**
+ * COMPLEMENTARY SUPPRESSION for one partition (rows whose figures add up to a total that is shown, or can be rebuilt from another partition's
+ * shown rows, so the total is always treated as known). A blanked row is the total minus its shown siblings when it is the only blanked one, and
+ * the SUM of the blanked rows is known when several are blanked. So, until stable:
+ *   - exactly one row blanked: also blank the next-smallest shown sibling (fewest people behind its denominator; ties to the earlier row);
+ *   - several rows blanked but the people behind them together fewer than minPeople: blank the next-smallest shown sibling again.
+ * A shown row with nobody behind it (an empty row) is not a sibling worth blanking. When no sibling is left, the blanked rows hold every person of
+ * the total, which is then itself too small and blanked by its own rule.
+ */
+export function complementary(rows: ReadonlyArray<Slot>, minPeople: number = ANALYSIS.minPeople): void {
+  for (;;) {
+    const blanked = rows.filter((r) => r.blank && r.who.size > 0);          // a row nobody is behind hides nothing
+    if (blanked.length === 0) return;
+    const behind = new Set<string>();
+    for (const r of blanked) for (const w of r.who) behind.add(w);
+    if (blanked.length > 1 && behind.size >= minPeople) return;
+    const next = rows.map((r, i) => ({ r, i })).filter((x) => !x.r.blank && x.r.who.size > 0).sort((a, b) => a.r.who.size - b.r.who.size || a.i - b.i)[0];
+    if (!next) return;
+    next.r.blank = true;
+  }
+}
+
+const finalCell = (r: RawCell): Cell => (r.blank ? { suppressed: true, people: r.people, pairs: r.pairs } : r.cell);
 
 // ---- the whole analysis ---------------------------------------------------------------------------------------------------
 
@@ -206,8 +251,9 @@ export interface Flow {
   withAnswer: number;
   withoutAnswer: Record<string, number>;
   /** Item answers over the usable tellings, by what the analysis made of them. */
-  items: { described: number; not_described: number; unclear: number; invalid: number };
-  askedOfDescribed: { k: number; n: number };
+  /** Null when fewer than minPeople people have an answer to show or described anything (an element-level total of a handful of people). */
+  items: { described: number; not_described: number; unclear: number; invalid: number } | null;
+  askedOfDescribed: { k: number; n: number } | null;
   people: number;
   pairs: Record<PairKind, number>;
   dateBasis: Record<'stated' | 'upload', number>;
@@ -221,7 +267,7 @@ export interface Analysis {
   byLength: Record<PairKind, { matched: Cell; other: Cell }>;
   volunteered: Record<PairKind, Cell>;
   /** Share of described answers that were `asked` (overall, by element group). */
-  askedShare: Record<string, Proportion>;
+  askedShare: Record<string, Proportion | { suppressed: true; people: number }>;
   /** Element-level contradiction candidates: counts of pairs, to be reviewed by a person (at least N). */
   contradictionCandidates: Record<PairKind, ContradictionCounts>;
 }
@@ -260,22 +306,27 @@ export function contradictionCandidates(pairs: ReadonlyArray<PairData>): Contrad
 export function analyse(tellings: ReadonlyArray<TellingData>, opts: { resamples?: number } = {}): Analysis {
   const resamples = opts.resamples ?? ANALYSIS.bootstrapResamples;
   const pairsAll = buildPairs(tellings);
+  const items = { described: 0, not_described: 0, unclear: 0, invalid: 0 };
   const flow: Flow = {
-    tellings: tellings.length, withAnswer: 0, withoutAnswer: {}, items: { described: 0, not_described: 0, unclear: 0, invalid: 0 }, askedOfDescribed: { k: 0, n: 0 },
+    tellings: tellings.length, withAnswer: 0, withoutAnswer: {}, items, askedOfDescribed: { k: 0, n: 0 },
     people: new Set(tellings.map((t) => t.person_code)).size, pairs: { consecutive: 0, first_last: 0 }, dateBasis: { stated: 0, upload: 0 }, lengthBasis: { experiencer: 0, transcript: 0 },
   };
   const askedBy: Record<string, { k: number; n: number }> = {};
+  const describedBy: Record<string, Set<string>> = {};          // people with a described answer, by element group (the people behind each askedShare)
+  const describedAny = new Set<string>();
   for (const t of tellings) {
     if (!t.answer || !t.answer.ok) { const why = t.answer && !t.answer.ok ? t.answer.reason : 'no_answer'; flow.withoutAnswer[why] = (flow.withoutAnswer[why] ?? 0) + 1; continue; }
     flow.withAnswer++;
     for (const code of NDE_ELEMENT_CODES) {
       const el = t.answer.elements.get(code);
-      if (!el || !el.valid) { flow.items.invalid++; continue; }
-      flow.items[el.status]++;
+      if (!el || !el.valid) { items.invalid++; continue; }
+      items[el.status]++;
       if (el.status === 'described') {
-        flow.askedOfDescribed.n++; if (el.asked) flow.askedOfDescribed.k++;
+        flow.askedOfDescribed!.n++; if (el.asked) flow.askedOfDescribed!.k++;
         const g = groupOf(code);
         const a = (askedBy[g] ??= { k: 0, n: 0 }); a.n++; if (el.asked) a.k++;
+        (describedBy[g] ??= new Set()).add(t.person_code);
+        describedAny.add(t.person_code);
       }
     }
   }
@@ -286,17 +337,39 @@ export function analyse(tellings: ReadonlyArray<TellingData>, opts: { resamples?
   const all = NDE_ELEMENT_CODES;
   for (const kind of PAIR_KINDS) {
     const ps = pairsAll.filter((p) => p.kind === kind);
-    byKindAndSet[kind] = Object.fromEntries(SETS.map((s) => [s.id, figuresOf(ps, s.codes, `${kind}|${s.id}`, { resamples })]));
-    byYears[kind] = Object.fromEntries(ANALYSIS.yearBands.map((b) => [b.label, figuresOf(ps.filter((p) => yearBandOf(p.years) === b.label), all, `${kind}|years|${b.label}`, { resamples })]));
-    byLength[kind] = {
-      matched: figuresOf(ps.filter((p) => lengthMatched(p)), all, `${kind}|length|matched`, { resamples }),
-      other: figuresOf(ps.filter((p) => !lengthMatched(p)), all, `${kind}|length|other`, { resamples }),
-    };
+    // Three partitions of the "all elements" cell: the element groups, the year bands, length-matched or not. Each is made complementary.
+    const sets = SETS.map((s) => ({ id: s.id, raw: figuresRaw(ps, s.codes, `${kind}|${s.id}`, { resamples }) }));
+    complementary(sets.filter((x) => x.id !== 'all').map((x) => x.raw));
+    const years = ANALYSIS.yearBands.map((b) => ({ id: b.label, raw: figuresRaw(ps.filter((p) => yearBandOf(p.years) === b.label), all, `${kind}|years|${b.label}`, { resamples }) }));
+    complementary(years.map((x) => x.raw));
+    const matched = figuresRaw(ps.filter((p) => lengthMatched(p)), all, `${kind}|length|matched`, { resamples });
+    const other = figuresRaw(ps.filter((p) => !lengthMatched(p)), all, `${kind}|length|other`, { resamples });
+    complementary([matched, other]);
+    byKindAndSet[kind] = Object.fromEntries(sets.map((x) => [x.id, finalCell(x.raw)]));
+    byYears[kind] = Object.fromEntries(years.map((x) => [x.id, finalCell(x.raw)]));
+    byLength[kind] = { matched: finalCell(matched), other: finalCell(other) };
     volunteered[kind] = figuresOf(ps, all, `${kind}|volunteered`, { volunteeredOnly: true, resamples });
     contra[kind] = contradictionCandidates(ps);
   }
-  const askedShare: Record<string, Proportion> = { all: wilson(flow.askedOfDescribed.k, flow.askedOfDescribed.n) };
-  for (const g of Object.keys(askedBy)) askedShare[g] = wilson(askedBy[g].k, askedBy[g].n);
+
+  // The element-level totals of the flow and the asked share: shown only when at least minPeople people stand behind them; the group shares are
+  // a partition of the overall share and get the same complementary pass.
+  const enough = flow.people >= ANALYSIS.minPeople && !(describedAny.size > 0 && describedAny.size < ANALYSIS.minPeople);
+  const groups = ['greyson', 'other', 'distressing'];
+  const slots = groups.map((g) => ({ who: describedBy[g] ?? new Set<string>(), blank: (describedBy[g]?.size ?? 0) > 0 && describedBy[g].size < ANALYSIS.minPeople }));
+  complementary(slots);
+  const askedShare: Analysis['askedShare'] = {};
+  if (enough) {
+    askedShare.all = wilson(flow.askedOfDescribed!.k, flow.askedOfDescribed!.n);
+    groups.forEach((g, i) => {
+      if (slots[i].blank) askedShare[g] = { suppressed: true, people: slots[i].who.size };
+      else if (askedBy[g]) askedShare[g] = wilson(askedBy[g].k, askedBy[g].n);
+    });
+  } else {
+    askedShare.all = { suppressed: true, people: describedAny.size };
+    flow.items = null;
+    flow.askedOfDescribed = null;
+  }
   return { flow, byKindAndSet, byYears, byLength, volunteered, askedShare, contradictionCandidates: contra };
 }
 

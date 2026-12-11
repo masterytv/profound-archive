@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { chunk } from '../lib/stage-common';
+import { spanRuleOfRun } from '../lib/config';
 import { fetchRun } from '../lib/engine';
 import { prepareTranscript, verifyQuote } from '../lib/quotes';
 import { fetchVerifiedTranscripts } from '../lib/snapshot';
@@ -93,9 +94,18 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
   const db = deps.db ?? createRtServiceClient();
   const loaded = await loadRun(db, runId, { log });
   const s2Id = str(v['s2-run']) ?? loaded.plan.s2_run_id;
+  // the S2 run whose spans are marked must be the elements run's own world: same snapshot and mode, and the span rule is the S2 run's own
+  let spanRule = loaded.plan.span_rule;
   if (s2Id) {
     const s2 = await fetchRun(db, s2Id);
     if (!s2 || s2.stage !== 'S2' || s2.status !== 'completed') throw new CliError(`${s2Id} is not a completed S2 run`);
+    const snap = String(loaded.run.params.snapshot_run_id), mode = String(loaded.run.params.mode);
+    if (String(s2.params.snapshot_run_id) !== snap) throw new CliError(`S2 run ${s2Id} used snapshot ${String(s2.params.snapshot_run_id)}, but ${runId} used snapshot ${snap}: its spans do not belong to this run's transcripts`);
+    if (String(s2.params.mode) !== mode) throw new CliError(`S2 run ${s2Id} is mode ${String(s2.params.mode)}, but ${runId} is mode ${mode}`);
+    // the S2 run's own recorded rule wins; an S2 run that records none (the S2 stage does not) leaves the rule the elements run was planned with
+    if (s2.params.span_rule !== undefined && s2.params.span_rule !== null) {
+      try { spanRule = spanRuleOfRun(s2.params); } catch (e) { throw new CliError(`S2 run ${s2Id}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
   }
   const tellings = tellingsOf(loaded, new Map());
   const answers = tellings.map((t) => ({ person_code: t.person_code, answer: t.answer! }));
@@ -115,7 +125,7 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
       for await (const ts of fetchVerifiedTranscripts(db, page.map((x) => byId.get(x)!), { pageSize: 20 })) {
         for (const t of ts) {
           const rows = segs.get(t.videoId) ?? [];
-          const spans: Span[] | null = rows.length > 0 ? mergeSpans(experiencerSpans(rows, loaded.plan.span_rule, t.text)) : null;
+          const spans: Span[] | null = rows.length > 0 ? mergeSpans(experiencerSpans(rows, spanRule, t.text)) : null;
           transcripts[refs.get(t.videoId)!] = markedTranscript(t.text, spans);
           if (spans && spans.length > 0) marked++; else unmarked++;
           const view = buildView(t.text), nt = prepareTranscript(t.text);
@@ -128,7 +138,7 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
         }
       }
     }
-    log(`transcripts: ${marked} with the experiencer's passages marked (S2 run ${s2Id ?? '-'}), ${unmarked} unmarked (no S2 segments: the marker judges who is speaking)`);
+    log(`transcripts: ${marked} with the experiencer's passages marked (S2 run ${s2Id ?? '-'}, span rule ${s2Id ? spanRule : '-'}), ${unmarked} unmarked (no S2 segments: the marker judges who is speaking)`);
   }
   const meta = { format: set.format, run_id: runId };                  // the seeds are in key.json only (a seed name such as the decoy one must not reach the marker)
   const keyMeta = { ...meta, seeds: set.seeds };
@@ -137,6 +147,7 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
   writeFileSync(path.join(out, 'items-after.json'), JSON.stringify({ ...meta, checks: neutralChecks(['E3']), items: set.itemsAfter, second_checker_ids: sec(set.itemsAfter) }, null, 2) + '\n');
   writeFileSync(path.join(out, 'key.json'), JSON.stringify({ ...keyMeta, checks: Object.fromEntries(CHECK_IDS.map((c) => [c, CHECKS[c]])), allocation: set.allocation, sizes: set.sizes, decoys: set.decoys, key: set.key }, null, 2) + '\n');
   log(`marking sets for ${runId}: E1 ${set.sizes.E1}, E2 ${set.sizes.E2} (${set.decoys} of them decoys), E3 ${set.sizes.E3}, E4 ${set.sizes.E4} items (second checker: ${CHECKS.secondCheckerShare * 100}% of each)`);
+  if (set.decoys < CHECKS.E2.decoys) log(`NOTE: only ${set.decoys} of the ${CHECKS.E2.decoys} wanted E2 decoys could be drawn (too few described cells outside the E1 sample); the E2 set has ${set.decoys}`);
   const cand = candidateRows(buildPairs(tellings));
   writeFileSync(path.join(out, 'contradiction-candidates.csv'), csv(cand as unknown as Array<Record<string, string>>));
   log(`element-level contradiction candidates written for review: ${cand.length}`);

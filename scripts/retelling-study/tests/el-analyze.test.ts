@@ -105,8 +105,8 @@ describe('figures: retention, additions, overlap with Wilson intervals', () => {
   it('the flow counts tellings, items and the share of described elements that were asked', () => {
     const f = analyse(many(5, () => ({ a: { described: ['G01', 'X01'], asked: ['X01'], invalid: ['G02'], unclear: ['G03'] }, b: A })), { resamples: 100 }).flow;
     expect(f).toMatchObject({ tellings: 10, withAnswer: 10, people: 5, pairs: { consecutive: 5, first_last: 0 } });
-    expect(f.items.invalid).toBe(5);
-    expect(f.items.unclear).toBe(5);
+    expect(f.items!.invalid).toBe(5);
+    expect(f.items!.unclear).toBe(5);
     expect(f.askedOfDescribed).toEqual({ k: 5, n: 5 * 2 + 5 * 4 });
   });
 });
@@ -186,58 +186,6 @@ describe('volunteered only', () => {
   });
 });
 
-describe('small cells are suppressed on the people behind each measure', () => {
-  // 30 people have pairs; only one of them described anything, so the retention, additions and overlap of the cell all rest on that one person
-  const t = [...many(29, () => ({ a: {}, b: {} }), 'N'), ...person('ONLY', { a: A, b: B })];
-  const a = analyse(t, { resamples: 100 });
-  it('blanks every measure of the cell and withholds the pooled counts', () => {
-    const c = shown(a.byKindAndSet.consecutive.all);
-    expect(c.people).toBe(30);
-    for (const m of [c.retention, c.additionShare, c.overlap]) {
-      expect(m).toMatchObject({ suppressed: true, people: 1, k: 0, n: 0, p: null, lo: null, hi: null, boot: null });
-    }
-    expect(c.counts).toBeNull();
-    expect(c.additionsPerPair).toBeNull();
-    const md = reportMarkdown(a, { runId: 'r', model: null, promptSha256: null, scope: null, s2RunId: null });
-    expect(md).toContain('not shown (fewer than 5 people behind it)');
-    expect(md).not.toMatch(/\(2\/4;|\(1\/3;|\(2\/5;/);                  // the one person's 2 of 4 retained, 1 of 3 added, 2 of 5 overlap
-    expect(JSON.stringify(a.byKindAndSet.consecutive.all)).not.toMatch(/"DD":2|"k":2/);
-  });
-  it('shows a measure once 5 people stand behind its denominator, and each measure on its own count', () => {
-    // 5 people have an earlier-described element (retention), but only 2 of them have a later one that is new (additions)
-    const t2 = [
-      ...many(3, () => ({ a: { described: ['G01'] }, b: { described: ['G01'] } }), 'R'),
-      ...many(2, () => ({ a: { described: ['G01'] }, b: { described: ['G01', 'G05'] } }), 'S'),
-      ...many(25, () => ({ a: {}, b: {} }), 'Z'),
-    ];
-    const c = shown(analyse(t2, { resamples: 100 }).byKindAndSet.consecutive.all);
-    expect(c.people).toBe(30);
-    expect(c.retention).toMatchObject({ suppressed: false, people: 5, k: 5, n: 5 });
-    expect(c.additionShare).toMatchObject({ suppressed: false, people: 5 });     // the denominator is DD + ND: all 5 people have a DD
-    expect(c.additionShare.k).toBe(2);
-    // additions where ND exists for 2 people but DD for none of the others: the denominator people are those with DD or ND
-    const t3 = [...many(2, () => ({ a: {}, b: { described: ['G05'] } }), 'N'), ...many(28, () => ({ a: {}, b: {} }), 'Z')];
-    const d = shown(analyse(t3, { resamples: 100 }).byKindAndSet.consecutive.all);
-    expect(d.additionShare).toMatchObject({ suppressed: true, people: 2 });
-    expect(d.retention).toMatchObject({ suppressed: false, n: 0, people: 0 });
-  });
-  it('contradiction candidate counts are withheld when fewer than 5 people are in the compared pairs', () => {
-    const base = (i: number) => ({ a: { described: ['F01'], values: { F01: 'accident' } }, b: { described: ['F01'], values: { F01: i === 0 ? 'illness' : 'accident' } } });
-    const few = [...many(4, (i) => base(i), 'C'), ...many(26, () => ({ a: {}, b: {} }), 'Z')];
-    const c4 = contradictionCandidates(buildPairs(few));
-    expect(c4.people.F01).toBe(4);
-    expect(c4.pairsCompared.F01).toBeNull();
-    expect(c4.candidates.F01).toBeNull();
-    expect(c4.pairsCompared.F02).toBe(0);                                          // nobody compared: 0 is shown, not hidden
-    const five = [...many(5, (i) => base(i), 'C'), ...many(25, () => ({ a: {}, b: {} }), 'Z')];
-    const c5 = contradictionCandidates(buildPairs(five));
-    expect(c5.pairsCompared.F01).toBe(5);
-    expect(c5.candidates.F01).toBe(1);
-    const md = reportMarkdown(analyse(few, { resamples: 100 }), { runId: 'r', model: null, promptSha256: null, scope: null, s2RunId: null });
-    expect(md).toContain('- F01: not shown (fewer than 5 people behind it)');
-  });
-});
-
 describe('suppression and reporting rules', () => {
   it('a cell with fewer than 5 people is not computed', () => {
     const c = figuresOf(buildPairs(many(4, () => ({ a: A, b: B }))), NDE_ELEMENT_CODES, 'x', { resamples: 10 });
@@ -260,7 +208,7 @@ describe('suppression and reporting rules', () => {
     expect(md).toContain('described again');
     expect(md).toContain('Wilson');
     const small = reportMarkdown(analyse(many(3, () => ({ a: A, b: B })), { resamples: 10 }), { runId: 'r', model: null, promptSha256: null, scope: null, s2RunId: null });
-    expect(small).toContain('not shown (fewer than 5 people)');
+    expect(small).toContain('not shown (fewer than 5 people behind it');
   });
 });
 

@@ -185,7 +185,9 @@ describe('estimate, run, store', () => {
     const words = await experiencerWords(l);
     const a = analyse(tellingsOf(l, words), { resamples: 10 });
     expect(a.flow.withAnswer).toBe(5);
-    expect(a.flow.items.invalid).toBe(1);                                // the one faulty element of c1 is left out, not counted either way
+    expect(a.flow.items).toBeNull();                                     // 2 people: the element-level totals are not shown
+    const c1Answer = tellingsOf(l, words).find((t) => t.video_id === 'c1')!.answer!;
+    expect(c1Answer.ok && c1Answer.faulty).toBe(1);                      // the one faulty element of c1 is left out of the pairs, not counted either way
   });
 
   it('when two tellings fail and the allowance (10% of 5 requests, rounded up = 1) covers one, the other gets a "not retried" marker, written once', async () => {

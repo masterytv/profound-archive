@@ -17,13 +17,15 @@ export interface ReportMeta {
 const pct = (x: number | null): string => (x === null ? 'n/a' : `${(x * 100).toFixed(1)}%`);
 const interval = (lo: number | null, hi: number | null): string => (lo === null || hi === null ? 'n/a' : `${pct(lo)} to ${pct(hi)}`);
 const prop = (p: Proportion): string => (p.n === 0 ? 'n/a (no elements)' : `${pct(p.p)} (${p.k}/${p.n}; Wilson ${interval(p.lo, p.hi)})`);
-const meas = (m: Measure): string => (m.suppressed ? `not shown (fewer than ${ANALYSIS.minPeople} people behind it)` : m.n === 0 ? 'n/a (no elements)' : `${pct(m.p)} (${m.k}/${m.n}; Wilson ${interval(m.lo, m.hi)}; people-bootstrap ${m.boot ? interval(m.boot.lo, m.boot.hi) : 'n/a'})`);
+const meas = (m: Measure): string => (m.n === 0 ? 'n/a (no elements)' : `${pct(m.p)} (${m.k}/${m.n}; Wilson ${interval(m.lo, m.hi)}; people-bootstrap ${m.boot ? interval(m.boot.lo, m.boot.hi) : 'n/a'})`);
 
 function cellRows(label: string, c: Cell): string[] {
-  if (c.suppressed) return [`| ${label} | ${c.people} | ${c.pairs} | not shown (fewer than ${ANALYSIS.minPeople} people) | | |`];
+  if (c.suppressed) return [`| ${label} | ${c.people} | ${c.pairs} | not shown (${HIDDEN}) | | |`];
   return [`| ${label} | ${c.people} | ${c.pairs} | ${meas(c.retention)} | ${meas(c.additionShare)} | ${meas(c.overlap)} |`];
 }
 
+/** Why a cell or figure is not shown. */
+const HIDDEN = `fewer than ${ANALYSIS.minPeople} people behind it, or withheld so that a hidden figure cannot be worked out from the totals and the other rows`;
 const HEAD = ['| group | people | pairs | described again (retention) | added (share of the later telling\'s described elements) | overlap (shared / either) |', '|---|---|---|---|---|---|'];
 
 export function reportMarkdown(a: Analysis, meta: ReportMeta): string {
@@ -36,9 +38,12 @@ export function reportMarkdown(a: Analysis, meta: ReportMeta): string {
   L.push(`- tellings in the plan: ${f.tellings}; with a usable answer: ${f.withAnswer}`);
   for (const [why, n] of Object.entries(f.withoutAnswer).sort()) L.push(`  - without a usable answer, ${why}: ${n}`);
   L.push(`- people: ${f.people}; pairs: ${f.pairs.consecutive} consecutive, ${f.pairs.first_last} first-to-last (never pooled with each other)`);
-  L.push(`- item answers of the usable tellings (33 NDE elements each): described ${f.items.described}, not described ${f.items.not_described}, unclear ${f.items.unclear}, invalid (left out of the pairs) ${f.items.invalid}`);
+  L.push(f.items ? `- item answers of the usable tellings (33 NDE elements each): described ${f.items.described}, not described ${f.items.not_described}, unclear ${f.items.unclear}, invalid (left out of the pairs) ${f.items.invalid}` : `- item answers of the usable tellings: not shown (${HIDDEN})`);
   L.push(`- years between tellings from: stated recording dates ${f.dateBasis.stated} pairs, upload dates ${f.dateBasis.upload} pairs; story length from: experiencer words ${f.lengthBasis.experiencer} pairs, transcript words ${f.lengthBasis.transcript} pairs`, '');
-  L.push(`Described answers that were only given in answer to a question that names the element: ${prop(a.askedShare.all)}.`, '');
+  const asked = (x: Analysis['askedShare'][string] | undefined): string => (x === undefined ? 'n/a (none described)' : 'suppressed' in x ? `not shown (${HIDDEN})` : prop(x));
+  L.push(`Described answers that were only given in answer to a question that names the element: ${asked(a.askedShare.all)}.`);
+  for (const [g, name] of [['greyson', 'Greyson topics'], ['other', 'other features'], ['distressing', 'distressing features']] as const) L.push(`- ${name}: ${asked(a.askedShare[g])}`);
+  L.push('');
   for (const kind of PAIR_KINDS) {
     const name = kind === 'consecutive' ? 'consecutive pairs' : 'first-to-last pairs';
     L.push(`## ${name}`, '', '### By element group', '', ...HEAD);
@@ -51,7 +56,7 @@ export function reportMarkdown(a: Analysis, meta: ReportMeta): string {
     const cc = a.contradictionCandidates[kind];
     L.push('### Element-level contradiction candidates (counts of pairs; each is to be reviewed by a person before it counts; "at least")', '');
     for (const k of Object.keys(cc.pairsCompared)) {
-      L.push(cc.pairsCompared[k] === null ? `- ${k}: not shown (fewer than ${ANALYSIS.minPeople} people behind it)` : `- ${k}: ${cc.candidates[k]} candidate pair(s) of ${cc.pairsCompared[k]} compared`);
+      L.push(cc.pairsCompared[k] === null ? `- ${k}: not shown (${HIDDEN})` : `- ${k}: ${cc.candidates[k]} candidate pair(s) of ${cc.pairsCompared[k]} compared`);
     }
     L.push('');
   }

@@ -1036,14 +1036,20 @@ the S1 to S7 stages are untouched.
   person-level bootstrap interval. Consecutive and first-last pairs are never pooled. By element group (Greyson 16, other, distressing), by years
   between (stated dates when both tellings have one, else upload dates), length-matched (within 20%, experiencer words when both have them) against
   the rest, and volunteered-only (an element the earlier telling gave only when asked leaves the pair; a later mention counts as retained whether or
-  not it was asked). A cell, and each of its three measures, is shown only when at least 5 people stand behind it (for a measure: behind its
-  denominator); otherwise it is blanked, with the pooled counts. Contradiction candidate counts follow the same rule. Element-level contradiction candidates (F01, F02, X09 / X10) are only
+  not it was asked). **Small cells (shown whole or not at all).** A cell is blanked whole (all three measures, the pooled counts and additions per pair)
+  when ANY of its measures has 1 to 4 people behind its denominator (the three measures give each other away). Then **complementary suppression**
+  per pair kind and per partition of the "all elements" cell (element groups G / X / D; year bands; length-matched / other): while a blanked row
+  has people behind it and either it is the only blanked row, or the blanked rows have fewer than 5 people between them, the next-smallest shown
+  sibling (fewest people behind its denominator, ties to the earlier row) is blanked too; repeat until stable. The total is treated as always
+  known (it is derivable from any fully shown partition). The asked share per element group gets the same distinct-people test and pass; the
+  overall asked share and the flow's item totals are shown only with at least 5 people. Contradiction candidate counts: 1 to 4 people, blanked. Element-level contradiction candidates (F01, F02, X09 / X10) are only
   counted; the pairs with their quotes go to a review file under `out/`.
 - **Marking** (`el/marking.ts`): builds the pilot checks E1 to E4 under `out/el/<run>/marking/` (gitignored): `items.json` (E1, E2, E4; E2 and E4 carry
   nothing of the model's answers; neutral labels; E1 shows the quote with the words around it; E2 also holds 15 described cells as decoys; E4 lists
   the cause vocabulary and the age format), `items-after.json` (E3, to be shown after E1), `key.json` (never given to a marker), `transcripts.json`
   (the WHOLE transcript by opaque telling reference, the experiencer's S2 passages between `<<` and `>>`; `--s2-run` names the S2 run when the
-  plan used none). Fixed seeds in `CHECKS`. `--out` of `analyze.ts` and `marking.ts` must lie inside `scripts/retelling-study/out/`. `--score --marks <file>` scores a marks file (JSON array of
+  plan used none, and is refused unless its snapshot and mode are the elements run's; the span rule is the one the S2 run records, else the plan's).
+  E2 decoys are never E1 cells: with fewer than 15 other described cells there are fewer decoys, and the build says so. Fixed seeds in `CHECKS`. `--out` of `analyze.ts` and `marking.ts` must lie inside `scripts/retelling-study/out/`. `--score --marks <file>` scores a marks file (JSON array of
   `{item, marker_id, marker_role: 'ai_marker'|'owner', answer, fields?}`) against the key with Wilson intervals, the thresholds and the
   agreement and kappa of the second checker on their 20% (for E4, between the two markers' own readings). A marks file with an unknown item, a
   second mark of one role for an item, an unknown role or an invalid answer is refused. A model F01 / F02 value outside the vocabulary counts as not
