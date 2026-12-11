@@ -51,6 +51,8 @@ export interface RunMeta {
   confirmatory: boolean;
   /** Why not, when it does not. */
   notConfirmatoryReason: string | null;
+  /** align-v4: steps answered in session instead of the Batch API (PROTOCOL §13 2026-12-11), with the run and the model recorded; absent otherwise. */
+  answered_in_session?: Record<string, { run: string; model: string | null }>;
 }
 
 /** Words in the experiencer's spans of one telling (PROTOCOL 4.4: the unit of length). Null when S2 left no usable segment. */
@@ -178,6 +180,7 @@ export async function loadS7(dbIn: Db, s4RunId: string, log: (line: string) => v
     model: run.model, model_version: run.model_version, prompt_sha256: (run.params.prompt as { sha256?: string } | undefined)?.sha256 ?? null,
     span_rule: spanRule, cutoff_ts: cutoff, git_sha: run.git_sha,
     confirmatory: notConfirmatoryReason === null, notConfirmatoryReason,
+    ...(isV4Run(run) && run.params.v4.answered_in_session ? { answered_in_session: run.params.v4.answered_in_session as Record<string, { run: string; model: string | null }> } : {}),
   };
   return { raw, meta };
 }

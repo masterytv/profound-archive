@@ -84,6 +84,48 @@ export function stepRunIdV4(base: string, step: V4Step, arm: Arm = 'primary'): s
   return id;
 }
 
+/**
+ * In-session answers (PROTOCOL §13 2026-12-11; s4/v4-insession.ts): a step answered by Claude Code subagents instead of the Batch API is its
+ * own run '<base>-<step>i' (at most 32 characters: the base is at most 24, '-contrai' is 8), marked params.v4.answers 'in_session'. The chain
+ * takes it in place of '<base>-<step>' (resolveStepRunV4). The steps that may be answered in session (enrich and look-up would also need
+ * chainStateV4's enrich / look-up reads to go through the resolver).
+ */
+export const V4_IN_SESSION_STEPS: readonly V4Step[] = ['code', 'contra'];
+export const IN_SESSION_MARK = 'in_session';
+
+export function inSessionRunIdV4(base: string, step: V4Step): string {
+  const id = `${stepRunIdV4(base, step)}i`;
+  assertRunId(id);
+  return id;
+}
+
+export const isInSessionRun = (run: Pick<RunRow, 'params'>): boolean => run.params?.v4?.answers === IN_SESSION_MARK;
+
+/** An API step run has (or may have) answers: a batch id or pending marker recorded, or a raw response stored. An 'estimated' row that was never submitted has none. */
+export async function apiRunHasAnswers(ctx: Pick<EngineCtx, 'db'>, run: RunRow): Promise<boolean> {
+  if ((run.batch_ids ?? []).length > 0) return true;
+  const { count, error } = await ctx.db.from('rt_raw_responses').select('id', { count: 'exact', head: true }).eq('run_id', run.id);
+  if (error) throw new Error(`read rt_raw_responses failed: ${error.message}`);
+  return (count ?? 0) > 0;
+}
+
+/**
+ * The run that answers a step of a chain: the in-session run '<base>-<step>i' when it is recorded, else the API run '<base>-<step>'; null when
+ * neither is. Refuses a run under the in-session id that is not marked in session, and a step that has answers from BOTH (an API run with a
+ * batch or a raw response, and an in-session run). An API run that was only estimated (never submitted) does not count.
+ */
+export async function resolveStepRunV4(ctx: Pick<EngineCtx, 'db'>, chain: Pick<V4Chain, 'base'>, step: V4Step): Promise<{ id: string; run: RunRow; inSession: boolean } | null> {
+  const apiId = stepRunIdV4(chain.base, step);
+  const api = await fetchRun(ctx.db, apiId);
+  if (!V4_IN_SESSION_STEPS.includes(step)) return api ? { id: apiId, run: api, inSession: false } : null;
+  const insId = inSessionRunIdV4(chain.base, step);
+  const ins = await fetchRun(ctx.db, insId);
+  if (!ins) return api ? { id: apiId, run: api, inSession: false } : null;
+  if (!isInSessionRun(ins)) throw new Error(`run ${insId} is not marked as answered in session (params.v4.answers); refusing`);
+  if (api && await apiRunHasAnswers(ctx, api)) throw new Error(`step ${step} of chain ${chain.base} has answers from both the Batch API (${apiId}) and in session (${insId}); refusing: one run answers a step (tell a human)`);
+  return { id: insId, run: ins, inSession: true };
+}
+
 /** The composed run: '<base>-c<n>' (primary) or '<base>-e<n>' (arm E). */
 export function composedRunIdV4(base: string, version: string | undefined, arm: Arm = 'primary'): string {
   const v = version ?? (arm === 'e' ? S4V4.armEComposeVersion : S4V4.composeVersion);
@@ -94,7 +136,7 @@ export function composedRunIdV4(base: string, version: string | undefined, arm: 
   return id;
 }
 
-const promptOfStep = (step: V4Step): StagePrompt => loadStagePrompt(S4V4.steps[step].promptName, S4V4.steps[step].promptVersion);
+export const promptOfStep = (step: V4Step): StagePrompt => loadStagePrompt(S4V4.steps[step].promptName, S4V4.steps[step].promptVersion);
 
 // ---- loading the pairs ----------------------------------------------------------------------------------------------------
 
@@ -197,23 +239,27 @@ export async function chainStateV4(ctx: EngineCtx, chain: V4Chain, upTo: V4Step 
   return st;
 }
 
-/** The answers of the code or contra step: its own run (none when it had nothing to send); arm E: the primary's for identical requests. */
+/**
+ * The answers of the code or contra step: its own run (none when it had nothing to send), the in-session run in place of the API run when
+ * there is one (resolveStepRunV4); arm E: the primary's for identical requests.
+ */
 async function stepOutcomes(ctx: EngineCtx, chain: V4Chain, st: V4State, step: 'code' | 'contra', arm: Arm): Promise<ReadonlyMap<string, Outcome>> {
+  const runIdOf = async () => (await resolveStepRunV4(ctx, chain, step))?.id ?? stepRunIdV4(chain.base, step);
   if (arm === 'primary') {
     if (requestsForV4(step, st).length === 0) return NONE;
-    return readOutcomes(ctx.db, (await completedRun(ctx, stepRunIdV4(chain.base, step), step, chain)).id);
+    return readOutcomes(ctx.db, (await completedRun(ctx, await runIdOf(), step, chain)).id);
   }
   const primary = await chainStateV4(ctx, chain, step, 'primary');
   const prim = requestsForV4(step, primary);
   if (prim.length === 0) return NONE;
-  const outs = await readOutcomes(ctx.db, (await completedRun(ctx, stepRunIdV4(chain.base, step), step, chain)).id);
+  const outs = await readOutcomes(ctx.db, (await completedRun(ctx, await runIdOf(), step, chain)).id);
   const byUser = new Map(prim.map((w) => [sha256Hex(w.req.user), outs.get(w.req.key)]));
   const mine = new Map<string, Outcome>();
   for (const w of requestsForV4(step, st)) { const o = byUser.get(sha256Hex(w.req.user)); if (o) mine.set(w.req.key, o); }
   return mine;
 }
 
-function stepParamsV4(chain: V4Chain, step: V4Step, arm: Arm, prompt: StagePrompt, work: ReadonlyArray<StepWork>): Record<string, unknown> {
+export function stepParamsV4(chain: V4Chain, step: V4Step, arm: Arm, prompt: StagePrompt, work: ReadonlyArray<StepWork>): Record<string, unknown> {
   const s = S4V4.steps[step];
   const maxTokens = maxTokensOf(chain, step);
   return stageParams({
@@ -343,6 +389,7 @@ export async function planV4Step(ctx: EngineCtx, o: PlanV4Options): Promise<V4Pl
   if ((chain.role === 'recall_check') !== o.recall) throw new Error(`chain ${o.base} is ${chain.role === 'recall_check' ? 'a recall check: add --recall-check' : 'not a recall check'}`);
   if (chain.mode !== o.mode) throw new Error(`chain ${o.base} is mode ${chain.mode}, not ${o.mode}`);
   if (!chain.steps.includes(o.step)) throw new Error(`chain ${o.base} has no ${o.step} step (it runs ${chain.steps.join(', ')})`);
+  await assertNotInSession(ctx, o.base, o.step, arm);
   const model = stepModelV4(chain, o.step, o.env);
   if (chain.recall && model === chain.recall.primary_model) throw new RecallCheckError('the recall model is the model the primary look-up used; the recall check needs a different one');
   const prompt = promptOfStep(o.step);
@@ -359,12 +406,21 @@ export async function planV4Step(ctx: EngineCtx, o: PlanV4Options): Promise<V4Pl
   };
 }
 
+/** The Batch API path of a step refuses once the step is answered in session (its in-session run is recorded). */
+async function assertNotInSession(ctx: EngineCtx, base: string, step: V4Step, arm: Arm): Promise<void> {
+  if (arm !== 'primary' || !V4_IN_SESSION_STEPS.includes(step)) return;
+  const id = inSessionRunIdV4(base, step);
+  if (await fetchRun(ctx.db, id)) throw new Error(`step ${step} of chain ${base} is answered in session (run ${id}); its Batch API run is not estimated, submitted or collected (PROTOCOL §13 2026-12-11)`);
+}
+
 /** A recorded step run, rebuilt for --submit / --resume. Refuses when the chain before it no longer gives the recorded requests. */
 export async function v4StepFromRun(ctx: EngineCtx, run: RunRow): Promise<StageDef> {
   assertPlanIntact(run);
   const v4 = run.params.v4 as { step?: V4Step | 'compose'; arm?: 'e'; chain?: V4Chain; keys_sha256?: string } | undefined;
   if (!v4?.step || v4.step === 'compose' || !v4.chain) throw new Error(`run ${run.id} is not an align-v4 step run`);
   const step = v4.step;
+  if (isInSessionRun(run)) throw new Error(`run ${run.id} was answered in session: it has no batches and is never submitted or collected (s4/v4-insession.ts)`);
+  await assertNotInSession(ctx, v4.chain.base, step, v4.arm === 'e' ? 'e' : 'primary');
   const prompt = promptOfRun(run, S4V4.steps[step].promptName);
   if (!run.model) throw new Error(`run ${run.id} has no model recorded`);
   const st = await chainStateV4(ctx, v4.chain, step);
@@ -455,14 +511,24 @@ export async function planComposeV4(ctx: EngineCtx, o: { mode: StudyMode; base: 
   const repeats = st.vps.flatMap((vp) => repeatLinks(vp).map(([r, h]) => [vp.cp.data.pair.pair_id, r, h] as [string, number, number]));
   const supplementary = suppRows.map((w) => ({ video_id: w.supp.video, seq: w.supp.seq, placeholder_id: w.supp.placeholderId, row_sha256: sha256Hex(suppCheck(w.row)) }));
   const stepRuns: Record<string, string | null> = { same_event: chain.same_event_run, enrich: chain.enrich_run };
-  for (const s of ['lookup', 'code', 'contra'] as const) { const id = stepRunIdV4(o.base, s, s === 'lookup' ? arm : 'primary'); stepRuns[s] = (await fetchRun(ctx.db, id)) ? id : null; }
+  stepRuns.lookup = (await fetchRun(ctx.db, lookupRunId)) ? lookupRunId : null;
+  // code and contra: the in-session run in place of the API run when there is one (PROTOCOL §13 2026-12-11), recorded with its model
+  const answeredInSession: Record<string, { run: string; model: string | null }> = {};
+  for (const s of ['code', 'contra'] as const) {
+    const r = await resolveStepRunV4(ctx, chain, s);
+    stepRuns[s] = r?.id ?? null;
+    if (r?.inSession) answeredInSession[s] = { run: r.id, model: r.run.model };
+  }
   const prompt = promptOfStep('lookup');
   const params = stageParams({
     stage: 'S4', mode: chain.mode, prompt, maxTokens: S4V4.steps.lookup.maxTokens, effort: effortOf('lookup', arm), snapshotRunId: chain.snapshot_run_id, s1RunId: chain.s1_run_id, plan: chain.plan,
     extra: {
       model_env: chain.model_env.lookup, span_rule: chain.span_rule, order_seed: chain.order_seed, upstream_run_id: chain.upstream_run_id, upstream_plan_sha256: chain.upstream_plan_sha256,
       ...(chain.pilot_sample_sha256 ? { pilot_sample_sha256: chain.pilot_sample_sha256 } : {}),
-      v4: { step: 'compose', compose_version: version, ...(arm === 'e' ? { arm: 'e' } : {}), chain, step_runs: stepRuns, rows: rows.length, review, flags: flagsOfV4(st.vps), repeats, supplementary },
+      v4: {
+        step: 'compose', compose_version: version, ...(arm === 'e' ? { arm: 'e' } : {}), chain, step_runs: stepRuns, rows: rows.length, review, flags: flagsOfV4(st.vps), repeats, supplementary,
+        ...(Object.keys(answeredInSession).length ? { answered_in_session: answeredInSession } : {}),
+      },
     },
   });
   return {
@@ -516,7 +582,16 @@ export async function composeReportV4(ctx: EngineCtx, c: ComposePlanV4): Promise
   const f = flagsOfV4(c.st.vps);
   L.push(`  flagged pairs (ids in params.v4.flags of ${c.runId}): enrich failed ${f.enrich_failed.length}, look-up failed ${f.lookup_failed.length}, passage ambiguous ${f.passage_ambiguous.length}, outside the parts ${f.passage_outside_parts.length}, on an unusable detail ${f.passage_unusable.length}, code failed ${f.code_failed.length}, not_reached over ${Math.round(S4V4.notReachedFlagShare * 100)}% ${f.not_reached_high.length}, contexts not located ${f.context_unlocated.length}${c.arm === 'e' ? `, arm E undecided ${f.arm_e_undecided.length}` : ''}`);
   L.push(`  supplementary detail rows (rt_details of ${stepRunIdV4(c.chain.base, 'lookup', c.arm)}): ${c.supp.total} (written now ${c.supp.written}, already there ${c.supp.present})`);
+  L.push(...inSessionLinesV4(c.params));
   return L;
+}
+
+/** The composed run's steps that were answered in session (params.v4.answered_in_session), as report lines; none for an all-API chain. */
+export function inSessionLinesV4(params: Record<string, any>): string[] {
+  const a = (params?.v4?.answered_in_session ?? {}) as Record<string, { run: string; model: string | null }>;
+  const steps = Object.entries(a);
+  if (!steps.length) return [];
+  return [`  steps answered in session (Claude Code subagents, not the Batch API; PROTOCOL §13 2026-12-11): ${steps.map(([s, x]) => `${s} ${x.run} (model ${x.model ?? 'not recorded'})`).join('; ')}`];
 }
 
 const COMPOSE_CHECK_COLS = 'id, pair_id, detail_id_a, detail_id_b, change_code, similar_subtype, story_part, valid, error, raw_response_id';

@@ -252,6 +252,7 @@ export function buildReport(r: S7Results, meta: ReportMeta, flow: FlowRow[]): st
     ['Snapshot run / cutoff', `\`${meta.run.snapshot_run_id}\` / ${meta.run.cutoff_ts ?? 'n/a'}`],
     ['S2 run / S3 run / span rule', `\`${meta.run.s2_run_id}\` / \`${meta.run.s3_run_id}\` / ${meta.run.span_rule}`],
     ['S4 model as recorded on the run / version the API reported', `${meta.run.model ?? 'n/a'} / ${meta.run.model_version ?? 'n/a'}`],
+    ...(meta.run.answered_in_session ? [['S4 steps answered in session (Claude Code, not the Batch API; PROTOCOL §13 2026-12-11)', Object.entries(meta.run.answered_in_session).map(([s, x]) => `${s} \`${x.run}\` (${x.model ?? 'model not recorded'})`).join('; ')]] : []),
     ['S4 prompt SHA-256', meta.run.prompt_sha256 ? `\`${meta.run.prompt_sha256}\`` : 'n/a'],
     ['Analysis code revision', meta.codeGitSha ? `\`${meta.codeGitSha}\`` : 'n/a'],
     ['Intervals', `95% percentile bootstrap, resampling people, ${meta.resamples.toLocaleString('en-US')} resamples, seed \`${meta.seed}\` (each analysis draws its own stream: seed plus the analysis name). An interval is shown only when at least ${Math.round(MIN_VALID_RESAMPLE_SHARE * meta.resamples).toLocaleString('en-US')} resamples gave a defined statistic`],

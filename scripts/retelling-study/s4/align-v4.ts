@@ -19,6 +19,9 @@
  * look-up's --estimate --upstream-run <the completed primary composed run> --same-event-run <the recall check's align-v3 map run>. When
  * it completes, --resume prints the comparison of the raw head answers (s6 builds the recall rulings from it).
  *
+ * Steps code and contra may instead be answered in session (PROTOCOL §13 2026-12-11): s4/v4-insession.ts, run '<base>-<step>i', which the
+ * chain then takes in place of '<base>-<step>'; this command refuses that step's API path from then on.
+ *
  * --estimate counts input tokens with the free countTokens endpoint (an API call, no spend) and records an 'estimated' rt_runs row; with
  * --dry-run it makes no API call and writes nothing (characters / 3.5). Models come from RT_MODEL_ALIGN (enrich, lookup, code),
  * RT_MODEL_CONTRA (contra) and RT_MODEL_RECALL (recall check): no model id is written in code.

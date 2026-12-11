@@ -60,7 +60,7 @@ import { readS2SegmentsFor, spansOfTelling } from '../s3/stage';
 import type { StoredSegment } from '../s2/logic';
 import { compareRecall, primaryRowsForRecall, type AlignRowLite } from '../s4/recall';
 import { assertComposedIfV3, isV4Run, resolveV4Run, reviewTargetId, v3ReviewOf, v4SupplementaryOf } from '../s4/v3-review';
-import { chainStateV4, readV4RecallComparison, type V4Chain } from '../s4/v4-stage';
+import { chainStateV4, inSessionLinesV4, readV4RecallComparison, type V4Chain } from '../s4/v4-stage';
 import { REPEAT_PREFIX, headsOf } from '../s4/v4-logic';
 import type { StoredReviewItem } from '../s4/v3-logic';
 import { pairStates, judgementOf, type PairVerdict } from '../s4/flow';
@@ -212,6 +212,9 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   for (const p of s3Plan.people) for (const v of p.videos) personOf.set(v, p.person_code);
   const videos = [...personOf.keys()].sort(compareStr);
   report.push(`runs: S2 ${s2.id}, S3 ${s3.id}, S4 ${s4.id} (${s4.model ?? 'model not recorded'}), recall ${rc ? rc.id : v4Recall ? `chain ${v4Recall.chain.base} (align-v4 look-up)` : 'not run'}; snapshot ${snapshotRunId}; ${videos.length} tellings of ${s3Plan.people.length} people${armE ? `; arm E ${armE.id}` : ''}`);
+  // align-v4: steps answered in session (PROTOCOL §13 2026-12-11) are named in the report and in key.align_v4.answered_in_session
+  const answeredInSession = v4 ? (s4.params.v4.answered_in_session as Record<string, { run: string; model: string | null }> | undefined) ?? null : null;
+  if (answeredInSession) report.push(...inSessionLinesV4(s4.params).map((l) => l.trim()));
 
   // ---- transcripts (verified against the frozen hashes, as every stage does), views and caption times
   const snapshot = await readSnapshot(db, snapshotRunId);
@@ -544,7 +547,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
         : { align_v4: true, run: false, note: V4_RECALL_NOT_RUN },
     ...(v4Ids ? {
       align_v4: {
-        ...v4Ids, repeats_left_out_of_blind_pool: aTop.filter((r) => isCoded(r) && isRepeat(r)).length,
+        ...v4Ids, ...(answeredInSession ? { answered_in_session: answeredInSession } : {}), repeats_left_out_of_blind_pool: aTop.filter((r) => isCoded(r) && isRepeat(r)).length,
         blind_supplementary: s4F.filter((x) => keyItems[x.ref].supplementary === true).length,
         arm_e_scorable: armE ? s4F.filter((x) => keyItems[x.ref].arm_e != null).length : null,
         enrich_checks: { lines: elF.length, links: slF.length, pools: enrich!.pools, thresholds: S4V4.checks },
