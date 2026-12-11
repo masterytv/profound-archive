@@ -1,17 +1,17 @@
 # Graph Report - profound-archive  (2026-12-11)
 
 ## Corpus Check
-- 1354 files · ~1,770,152 words
+- 1355 files · ~1,773,790 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 15 file(s) not represented in the graph (top: (none) 9, .csv 2, .nix 1)
 
 ## Summary
-- 12226 nodes · 30977 edges · 434 communities (350 shown, 84 thin omitted)
-- Extraction: 97% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 769 edges (avg confidence: 0.86)
+- 12245 nodes · 31037 edges · 415 communities (355 shown, 60 thin omitted)
+- Extraction: 97% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 771 edges (avg confidence: 0.86)
 - Token cost: 2,268,391 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `bc8977cb`
+- Built from commit: `4439a6ac`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -22,20 +22,20 @@
 - [channelId]/page.tsx
 - Video Topic Research (TOPICS.md)
 - job2/rollup.ts
-- s4/logic.ts
+- lib/config.ts
 - @supabase/supabase-js
-- publicUrl
+- book-tally/lib/supabase.ts
 - Corpus Atlas Stats Aggregation
 - Bundled Stream/HTTP Runtime
 - UAP Entity Detail Pages
 - contacts.ts
 - app/video/[id]/page.tsx
 - Bundled HTTP Client Internals
-- ref_path
+- score-pilot.ts
 - app/questions/page.tsx
 - app/page.tsx
 - experiencer/route.tsx
-- v4-insession.ts
+- shortmaker/types.ts
 - uap-reanalyze-all.ts
 - Corpus Atlas Batch Digests
 - blog-generate-panel.tsx
@@ -43,11 +43,11 @@
 - [handle]/page.tsx
 - UAP Knowledge-Base Directories
 - usage-tracker.ts
-- book-tally/lib/supabase.ts
+- export-review.ts
 - weekly-draft/route.ts
 - Retelling Study: protocol
 - build-pilot-marking.ts
-- job2-haiku.test.ts
+- flags.ts
 - admin-guard.ts
 - UAP Contact Depth Scale (UAP-CDS, 0-32)
 - DashboardView.tsx
@@ -56,8 +56,8 @@
 - 03-mine-phrases.mjs
 - Bundled tslib Helpers
 - unified-site-header.tsx
-- job2-haiku.test.ts
-- v3-stage.ts
+- s4/logic.ts
+- v4-stage.ts
 - cost.ts
 - _addCheck()
 - merge-digests.mjs
@@ -69,9 +69,9 @@
 - subtitles-brightdata.ts
 - PRD UAP Route Architecture
 - _objectSpread22()
-- nde-batch-analysis.ts
+- retelling-study/lib/supabase.ts
 - mkEl
-- quiz-lead/route.ts
+- resend.ts
 - nde_vids table
 - app/questions/[slug]/page.tsx
 - confirmatory.ts
@@ -84,20 +84,20 @@
 - entity-sync.ts
 - uap-knowledge.ts
 - Deployment Guide
-- shortmaker/types.ts
-- emails.ts
-- pipeline.ts
+- build-case.ts
+- channels.ts
+- admin/analytics/route.ts
 - batch.ts
 - stats.ts
 - AfterlifeScene
-- marking-logic.ts
+- job2-haiku.test.ts
 - Triad Analysis Pipeline (src/lib/ai/uap-triad/)
 - language-cap-pairs.test.ts
 - isShareEnabled
 - uap.ts
 - uap-program-intel.ts
 - Frontend Route Map (Next.js App Router)
-- hasValidCronSecret
+- getBudgetStatus
 - sites.ts
 - share-youtube.yml
 - UapPhenomenologyResult (complete output schema)
@@ -105,8 +105,8 @@
 - my-experiences/[id]/page.tsx
 - 81 Curated NDE Big Questions
 - NDE book direction 5: Who Owns the Light
-- isDebugBypass
-- pipeline.test.ts
+- nde-batch-analysis.ts
+- shortmaker-research.test.ts
 - checkRateLimit
 - pilot-report.ts
 - Production-Hardening Improvement Plan
@@ -117,13 +117,13 @@
 - env (3)
 - env (4)
 - env (5)
-- punctuate-uap.ts
+- openai
 - retrieve.mjs
 - Top 25: Repeat Experiencers (2+ videos)
 - Top 25: UAP Encounters by Contact Depth
 - Top 25: UAP Videos by Views
-- score-pilot.ts
-- AllTypesClient.tsx
+- ChatbotEditor
+- archetypes.ts
 - job1/logic.ts
 - intake-uap.ts
 - cross-domain-data.ts
@@ -135,18 +135,18 @@
 - compute-channel-scores.ts
 - components.tsx
 - ExperienceShell.tsx
-- extract-names.ts
+- CliError
 - share-maintenance.yml
 - CLAUDE.md Agent Working Rules
 - use-toast.ts
-- dedup.ts
+- uap-batch-triad.ts
 - hynek-space-graph.tsx
 - Top 25: NDE by Veridical (rvnde) Score
 - rapid-process.ts
 - rebuild-viz-caches.ts
 - Short Maker research API (read-only)
 - generate
-- analyze-logic.ts
+- chat-compassionate/route.ts
 - uap-phenomenology.ts
 - ChannelUniverseMap.tsx
 - Db
@@ -155,11 +155,11 @@
 - uap-batch-knowledge.ts
 - pull.mjs
 - fix-chase-demayo-profile.mjs
-- next
+- audience.ts
 - Unified UAP Intake Pipeline (intake-uap.ts / processUapVideoIntake)
 - report.ts
 - youtube_job.py
-- Recorder
+- app/share/actions.ts
 - UAP Evidence Strength Scale (UAP-ESS)
 - 04-merge-verify.mjs
 - steps (3)
@@ -170,18 +170,18 @@
 - Questions Nobody Has Asked Yet
 - chat-ui.tsx
 - digest.mjs
-- NderfAnalysisSection.tsx
+- buildFingerprint
 - compilerOptions
 - components.json
 - NDE experiencer profiles (2,820)
 - Phase 1 - Hardening Task Checklist
-- createClient
+- next
 - experience/[slug]/page.tsx
-- el-analyze.test.ts
-- runPrepare
+- marking-logic.ts
+- createClient
 - docs/LEARNINGS.md Active Rules
 - UAP Intake Orchestrator (uap-intake.ts)
-- el/logic.ts
+- el-pipeline.test.ts
 - experiencer-profile.ts
 - System Architecture
 - generate (2)
@@ -202,7 +202,7 @@
 - videos_per_tick (2)
 - UapScannerAdminPage
 - UAP theme: disclosure, secrecy and insti
-- usage-dashboard.tsx
+- detail-rule.test.ts
 - afterlife-map.tsx
 - People worth a deeper look
 - NDE Intake Pipeline (13 steps)
@@ -214,7 +214,7 @@
 - Cross-Domain Comparison Engine
 - Channel Focus Chart (4-Axis Diamond)
 - json
-- dependencies
+- package.json
 - uap/blog/[slug]/page.tsx
 - GEMINI.md AI Context & Routing File
 - uap-contactee-dedup.ts
@@ -222,37 +222,37 @@
 - UAP narrative atlas (8,394 videos, 7,017
 - EmailCrmClient
 - 07-corpus-bias.mjs
-- detail-rule.test.ts
+- NderfAnalysisSection.tsx
 - experience/types.ts
 - plan.ts
 - import-pilot-marks.ts
 - 3-Pass Analysis Pipeline
-- admin/share/actions.ts
+- share/channels/page.tsx
 - generate-penny-audio.mjs
 - Cross-domain direction 7: Proof by Slipp
 - retrieve.mjs (pgvector semantic search)
 - uap/video/[id]/page.tsx
 - split-stage.ts
-- NDE elements study: design (draft for the owner's review)
+- analyzeUapPhenomenology (src/lib/ai/uap-phenomenology.ts)
 - Sprint V1: Foundation + NDE Element Netw
 - Appendix: What the Corpus Already Says About Itself
 - blog-story.ts
 - send-emails
 - send-digest
 - maintenance
-- checklist.ts
+- ref_path
 - uap-build-canonical-persons.mjs
 - "node_modules/@supabase/supabase-js/node (2)
 - compilerOptions (2)
-- confirmatory.ts
+- extractUapKnowledge
 - Using the research data on the website: plan
 - Consciousness Convergence Thesis
 - PRD: Share Your Experience (Project Profound)
-- package.json
+- uap.ts
 - UAP-CET Contact Experience Triad
 - execute.ts
 - scripts
-- events/page.tsx
+- uap-tick.ts
 - 2. Design
 - Corpus Atlas Appendix: Top-25 Lists
 - inner_stringify()
@@ -262,24 +262,24 @@
 - Gap: Veridical Evidence (127 profiles with avg_veridical_score >= 20)
 - env
 - lib/snapshot.ts
-- lib/config.ts
-- timeline/page.tsx
-- segInfos
-- app/uap/channels/page.tsx
-- search3/route.ts
+- pipeline.test.ts
+- publicUrl
+- admin/scanner/pending/page.tsx
+- el-suppression.test.ts
+- admin/blog/[id]/route.ts
 - scanner-discover.yml
 - uap-scanner-discover.yml
-- ChatbotEditor
+- @supabase/ssr
 - Book-tally pipeline — design spec (lead-authored; agents implement against this)
 - greeter_stats.py (read-only PostgREST stats)
-- [token]/page.tsx
+- analyze-logic.ts
 - make_difflib_fixtures.py
 - uap-blog-article.ts
 - uap-knowledge-batch.ts
-- logo-preview/page.tsx
+- AdminContacteesPage
 - The 81 questions
 - core.ts
-- resources/page.tsx
+- logQuota
 - env (6)
 - uap-timeline-graph.tsx
 - ARCHITECTURE: Share Your Experience
@@ -288,28 +288,28 @@
 - serializeJsonLd
 - The Accidental Mystic (book manuscript)
 - with
-- logQuota
-- ElementStatus
+- hasValidCronSecret
+- uap-encounter-context.ts
 - VizPageShell
 - builder
-- devDependencies
+- Advisory AI Review Integration
 - verify_clips.py clip verification
 - Cross-domain direction 3: The Clock and 
 - Hand-off: where the book-tally run stands (2026-11-18)
 - rate-limit.ts
 - score.py
 - namespaceToPath2()
-- difflib.ts
+- uap/scanner/pending/page.tsx
 - "node_modules/@supabase/supabase-js/node (5)
-- randomPair
+- useAudioCrossfade.ts
 - admin/intake/page.tsx
-- @google-analytics/data@^5.2.1
+- s7-pipeline.test.ts
 - generate-penny-audio.ts
-- patch-package@^8.0.1
+- admin/uap/blog/page.tsx
 - draft
-- claudeChat
+- greyson.ts
 - domains.ts
-- assemble
+- assemble.ts
 - NDE Experience Engine
 - uap-phenomenology-graph.tsx
 - env (7)
@@ -323,23 +323,23 @@
 - nde-element-graph.tsx
 - ces-feedback-widget.tsx
 - [slug]/route.ts
-- @radix-ui/react-accordion
-- lucide-react
+- Recorder
+- MusicVideoBanner.tsx
 - S3 model test: which cheap model splits details best (design, 2026-12-09)
 - builder
 - Retelling Study: code (S0 snapshot, S1 prepare, S2 segment, S3 extract, S4 align)
-- @radix-ui/react-collapsible
+- checklist.ts
 - Book 1: You Do Not Have to Die to Know Me
 - wf-audit.mjs
 - LLM error characteristics (inflation, interviewer confusion, paraphrased quotes)
 - uap-intelligence-graph.tsx
-- dotenv
+- @supabase/supabase-js
 - Sensitivity and accuracy checklist
-- @radix-ui/react-popover
+- Environment Variables
 - answers.ts
 - S4 fix: design and estimate (draft 2, after independent review, 2026-12-09)
 - corpus-atlas CLI tools
-- blog-research.ts
+- NDE elements study: design (draft for the owner's review)
 - Shareable OG Stats Card & SVG Badge
 - verify_clips.py
 - AdminClassifierReview
@@ -348,50 +348,42 @@
 - getBytes()
 - hasNextPage()
 - "node_modules/@supabase/supabase-js/node (6)
-- ChannelScorecard.tsx
+- el-analyze.test.ts
 - uap/intake/page.tsx
 - admin/scanner/page.tsx
-- Environment Variables
+- uap-event-backfill.ts
 - people/[slug]/page.tsx
 - Duplicate-check rounds 1 and 2: how the pairs were chosen, and how to rerun it
 - wrapAiClient
-- s7/model.ts
-- UnsubscribeContent
-- @radix-ui/react-progress
+- exploratory.ts
+- seed-questions-bulk.ts
+- viz-compute-uap-phenomenology.ts
 - Project Profound
-- jobs.ts
+- warm-questions.ts
 - "node_modules/@supabase/supabase-js/node (7)
-- @radix-ui/react-slider
+- search3/route.ts
 - Contact Experience Triad (CET)
-- operations-dashboard.tsx
+- 05-audit-packets.mjs
 - NdeScannerQueuePage
 - llms.txt/route.ts
 - ContentDNA.tsx
 - SearchResultCard
-- @radix-ui/react-switch
+- seed-questions-v2.ts
 - postcss.config.mjs
-- @radix-ui/react-tabs
+- uap-seed-questions.ts
 - placeholder-data.ts
 - placeholder-images.ts
 - UapScannerQueuePage
-- @radix-ui/react-toast
+- clear-next-cache.js
 - POST /api/cron/channel-score-snapshot
 - Guest Prominence Index (GPI)
-- @radix-ui/react-tooltip
 - ces/page.tsx
-- react-day-picker
-- dates.ts
-- react-is@^19.2.4
 - countries/route.ts
 - Discovery: Project Profound Expansion (Gemini)
-- tus-js-client
 - run-row-shapes.sh
-- unpdf
-- 00-dump-corpus.mjs
 - ctxFor
-- sanitizeMarkdownLinks
 - retelling-study/tests/sql/run-local-pg.sh
-- seed-questions-bulk.ts
+- uap-seed-events.ts
 - job2/README.md
 - uap-reanalyze-batch.mjs
 - ctxFor
@@ -404,23 +396,12 @@
 - deploy-oracle.sh
 - fix-multi-encounters.sh
 - rapid-process.sh script
-- tailwindcss
 - run-local-pg.sh
 - Newsletter Separation & CRM Broadcast (e
 - Sprint 12 Security Audit
 - precog_trials table
 - HeroSearchBar
-- @gsap/react@^2.1.2
-- @hookform/resolvers
-- howler@^2.2.4
-- @radix-ui/react-alert-dialog
-- @radix-ui/react-avatar
-- @radix-ui/react-checkbox
-- @radix-ui/react-radio-group
-- react-dom@^19.2.3
-- react-globe.gl
 - NDE Radio with Lee Witting (channel)
-- @supabase/auth-ui-shared
 - "node_modules/@supabase/supabase-js/node_modules/@supabase/auth-js/dist/main/GoTrueClient.js"
 
 ## God Nodes (most connected - your core abstractions)
@@ -429,7 +410,7 @@
 3. `cn()` - 220 edges
 4. `@supabase/supabase-js` - 220 edges
 5. `react` - 205 edges
-6. `vitest` - 136 edges
+6. `vitest` - 137 edges
 7. `CliError` - 100 edges
 8. `Db` - 89 edges
 9. `createClient()` - 75 edges
@@ -440,12 +421,12 @@
   directives/ARCHITECTURE-SHARE-YOUR-EXPERIENCE.md → src/lib/auth/cron-auth.ts
 - `Read-only corpus access (RPC POST and GET selects only)` --semantically_similar_to--> `Sensitivity and accuracy checklist`  [INFERRED] [semantically similar]
   scripts/corpus-atlas/README.md → research/video-scripts/who-meets-you-script.md
-- `Build notes (in-session answers)` --references--> `chainStateV4()`  [INFERRED]
-  research/retelling-study/S4-LOOKUP-DESIGN.md → scripts/retelling-study/s4/v4-stage.ts
-- `Build notes (in-session answers)` --references--> `resolveStepRunV4()`  [INFERRED]
-  research/retelling-study/S4-LOOKUP-DESIGN.md → scripts/retelling-study/s4/v4-stage.ts
 - `Known follow-ups` --references--> `cleanUapLinks()`  [INFERRED]
   docs/UFO_SITE.md → src/lib/site/sites.ts
+- `How it works` --references--> `useSiteId()`  [INFERRED]
+  docs/UFO_SITE.md → src/components/site/use-site.ts
+- `Build notes (in-session answers)` --references--> `chainStateV4()`  [INFERRED]
+  research/retelling-study/S4-LOOKUP-DESIGN.md → scripts/retelling-study/s4/v4-stage.ts
 
 ## Import Cycles
 - None detected.
@@ -485,7 +466,7 @@
 - **Secret rotation flow across Secret Manager, apphosting.yaml and Oracle VM** — docs_deployment_setup_steps_secret_rotation_procedure, docs_learnings_pinned_secret_versions, docs_learnings_key_rotation_three_consumers, docs_secrets_inventory_rotate_additively, docs_environment_google_secret_manager [INFERRED 0.85]
 - **Channel Analytics Suite on uap_channel_scores** — directives_sprint_uap_channel_scores, directives_sprint_channel_universe_map, directives_sprint_channel_scorecard, directives_sprint_channel_archetypes, directives_sprint_channel_personality_code, directives_sprint_encounter_diversity_index, directives_sprint_channel_score_history [INFERRED 0.85]
 
-## Communities (434 total, 84 thin omitted)
+## Communities (415 total, 60 thin omitted)
 
 ### Community 0 - "Bundled Phenomenology Batch Script"
 Cohesion: 0.01
@@ -493,15 +474,15 @@ Nodes (24): RFC-6749, [(_AbstractPage_client = /* @__PURE__ */ new WeakMap(), Sy
 
 ### Community 1 - "cn"
 Cohesion: 0.03
-Nodes (107): class-variance-authority, ExperienceType, InteractiveBadges(), InteractiveBadgesProps, OverallTone, TONE_CONFIG, TRIGGER_LABELS, TriggerCategory (+99 more)
+Nodes (99): class-variance-authority@^0.7.1, class-variance-authority, Alert, AlertDescription, AlertTitle, alertVariants, Calendar(), CalendarProps (+91 more)
 
 ### Community 2 - "react"
 Cohesion: 0.03
-Nodes (108): react, @supabase/supabase-js, ARCHETYPE_ENTRIES, EmailProfilesPage(), handleRestoreDefault(), update(), ProfileData, SEED_PROFILES (+100 more)
+Nodes (111): react, ARCHETYPE_ENTRIES, EmailProfilesPage(), handleRestoreDefault(), update(), ProfileData, SEED_PROFILES, ARCHETYPE_ENTRIES (+103 more)
 
 ### Community 3 - "[channelId]/page.tsx"
-Cohesion: 0.06
-Nodes (44): ChannelDetailPage(), formatDate(), formatNumber(), generateMetadata(), PageProps, revalidate, SORT_OPTIONS, FILTER_OPTIONS (+36 more)
+Cohesion: 0.05
+Nodes (50): ChannelDetailPage(), formatDate(), formatNumber(), generateMetadata(), PageProps, revalidate, SORT_OPTIONS, FILTER_OPTIONS (+42 more)
 
 ### Community 4 - "Video Topic Research (TOPICS.md)"
 Cohesion: 0.07
@@ -509,19 +490,19 @@ Nodes (74): Project Profound Video Topics: Research and Ranking, Afterlife Exper
 
 ### Community 5 - "job2/rollup.ts"
 Cohesion: 0.08
-Nodes (70): CliError, Ctx, Deps, ensureOutDir(), helpText(), intOpt(), isDirectRun(), loadDotenv() (+62 more)
+Nodes (71): CliError, Ctx, Deps, ensureOutDir(), helpText(), intOpt(), isDirectRun(), loadDotenv() (+63 more)
 
-### Community 6 - "s4/logic.ts"
-Cohesion: 0.04
-Nodes (79): readEnv(), requireEnv(), QuoteVerification, EXCLUSION_LABELS, CUTOFF_TS, getModels(), Models, cleanDisplayName() (+71 more)
+### Community 6 - "lib/config.ts"
+Cohesion: 0.02
+Nodes (197): LoadedRun, InputKind, applyS2(), ElPlan, ElPlanned, ElStageDef, ElStageInput, MIGRATION_HINT (+189 more)
 
 ### Community 7 - "@supabase/supabase-js"
-Cohesion: 0.06
-Nodes (45): base64url(), formatDate(), GARow, GET(), getAccessToken(), metric(), runReport(), DELETE() (+37 more)
+Cohesion: 0.08
+Nodes (31): DELETE(), maxDuration, DELETE(), EDITABLE_FIELDS, getServiceClient(), PUT(), POST(), supabase (+23 more)
 
-### Community 8 - "publicUrl"
-Cohesion: 0.06
-Nodes (19): metadata, site, getUapStats(), metadata, revalidate, UapLandingPage(), metadata, metadata (+11 more)
+### Community 8 - "book-tally/lib/supabase.ts"
+Cohesion: 0.05
+Nodes (50): CollectedRow, alignTimestamp(), QUOTE_MAP, QuoteFailure, TIMESTAMP_MATCH_TOKENS, assertAllExist(), assertBtTable(), assertProfileIdsExist() (+42 more)
 
 ### Community 9 - "Corpus Atlas Stats Aggregation"
 Cohesion: 0.10
@@ -778,132 +759,132 @@ Nodes (55): abort(), aborted(), _addChatCompletion(), _addMessage(), _addRun(), 
   }, Symbol.asyncIterator)](), __classPrivateFieldGet2() (+47 more)
 
 ### Community 11 - "UAP Entity Detail Pages"
-Cohesion: 0.09
-Nodes (49): buildClient(), EVENT_TYPE_CONFIG, EventDetailPage(), generateMetadata(), getEvent(), getLinkedContactees(), getLinkedVideos(), getRelatedEvents() (+41 more)
+Cohesion: 0.07
+Nodes (62): buildClient(), EVENT_TYPE_CONFIG, EventDetailPage(), generateMetadata(), getEvent(), getLinkedContactees(), getLinkedVideos(), getRelatedEvents() (+54 more)
 
 ### Community 12 - "contacts.ts"
 Cohesion: 0.09
-Nodes (41): addChannelAction(), deleteContactAction(), fail(), importContactsAction(), Result, saveContactAction(), ChannelContactsPage(), dynamic (+33 more)
+Nodes (42): addChannelAction(), deleteContactAction(), fail(), importContactsAction(), Result, saveContactAction(), ChannelContactsPage(), dynamic (+34 more)
 
 ### Community 13 - "app/video/[id]/page.tsx"
-Cohesion: 0.06
-Nodes (75): ContactForm, ContactSection(), CvndePage(), GreysonScalePage(), metadata, TransformationScalePage(), formatDate(), formatViewCount() (+67 more)
+Cohesion: 0.05
+Nodes (84): ContactForm, ContactSection(), CvndePage(), GreysonScalePage(), metadata, TransformationScalePage(), formatDate(), formatViewCount() (+76 more)
 
 ### Community 14 - "Bundled HTTP Client Internals"
 Cohesion: 0.06
 Nodes (48): addOutputText(), authHeaders(), buildBody(), buildHeaders(), buildRequest(), cancel(), cloneRequestState(), complete() (+40 more)
 
-### Community 15 - "ref_path"
-Cohesion: 0.02
-Nodes (118): counts, lines, probes, ROOT, samples, env, vitest, main() (+110 more)
+### Community 15 - "score-pilot.ts"
+Cohesion: 0.07
+Nodes (62): GoldStats, Proportion, wilson(), selectAllKeyset(), Measure, Key, parseKey(), isEnrichCheck() (+54 more)
 
 ### Community 16 - "app/questions/page.tsx"
-Cohesion: 0.11
-Nodes (18): CATEGORY_META, CATEGORY_ORDER, metadata, NdeQuestion, PART_ANCHORS, PartDivider(), PartNavCard(), PARTS (+10 more)
+Cohesion: 0.12
+Nodes (17): CATEGORY_META, CATEGORY_ORDER, metadata, NdeQuestion, PART_ANCHORS, PartDivider(), PartNavCard(), PARTS (+9 more)
 
 ### Community 17 - "app/page.tsx"
-Cohesion: 0.15
-Nodes (23): AnimatedNumber(), ConsciousnessStats(), Props, StatItem, CrossDomainPreview(), anonClient(), BlogPostPreview, fetchHomepageStats() (+15 more)
+Cohesion: 0.12
+Nodes (27): AnimatedNumber(), ConsciousnessStats(), Props, StatItem, CrossDomainPreview(), anonClient(), BlogPostPreview, fetchHomepageStats() (+19 more)
 
 ### Community 18 - "experiencer/route.tsx"
 Cohesion: 0.23
 Nodes (13): buildClient(), Font, GET(), loadFonts(), logoSrc(), photo(), runtime, cardQuote() (+5 more)
 
-### Community 19 - "v4-insession.ts"
-Cohesion: 0.05
-Nodes (79): Build notes (in-session answers), EXCLUDED_CHANNEL, PERSON_MAP_VIEW, RETRY_ALLOWANCE_EXHAUSTED, BuiltRequest, allocateRetries(), retryAllowanceFor(), assignPersonCodes() (+71 more)
+### Community 19 - "shortmaker/types.ts"
+Cohesion: 0.06
+Nodes (37): cache, clearCountsCache(), countArchive(), fmt(), monthYear(), PageQuery, readAllPages(), CaseFilters (+29 more)
 
 ### Community 20 - "uap-reanalyze-all.ts"
-Cohesion: 0.04
-Nodes (92): main(), supabase, TRIAL_IDS, main(), VIDEO_IDS, main(), supabase, main() (+84 more)
+Cohesion: 0.07
+Nodes (50): main(), supabase, TRIAL_IDS, main(), VIDEO_IDS, main(), supabase, main() (+42 more)
 
 ### Community 21 - "Corpus Atlas Batch Digests"
 Cohesion: 0.08
 Nodes (45): ApiError, asJson(), buildCards(), clip(), compareIds(), completeDigest(), completeWithModel(), DEFAULTS (+37 more)
 
 ### Community 22 - "blog-generate-panel.tsx"
-Cohesion: 0.06
-Nodes (41): AdminBlogPage(), BlogRow, CATEGORY_COLORS, CATEGORY_LABELS, dynamic, metadata, PublishToggleButton(), AdminUapBlogPage() (+33 more)
+Cohesion: 0.12
+Nodes (25): AdminBlogPage(), BlogRow, CATEGORY_COLORS, CATEGORY_LABELS, dynamic, metadata, PublishToggleButton(), AUTHORS (+17 more)
 
 ### Community 23 - "uap-explore/types.ts"
 Cohesion: 0.07
-Nodes (42): metadata, PageProps, parseArrayParam(), parseBoolParam(), revalidate, UapVideoExplorePage(), UfoIcon(), CONTENT_TYPE_LABELS (+34 more)
+Nodes (41): metadata, PageProps, parseArrayParam(), parseBoolParam(), revalidate, UapVideoExplorePage(), CONTENT_TYPE_LABELS, DECADE_LABELS (+33 more)
 
 ### Community 24 - "[handle]/page.tsx"
-Cohesion: 0.05
-Nodes (62): recharts@^3.5.1, recharts, buildClient(), ChannelRow, formatCount(), generateMetadata(), getAllChannelScoresForMap(), getChannel() (+54 more)
+Cohesion: 0.04
+Nodes (72): recharts@^3.5.1, recharts, buildClient(), ChannelRow, formatCount(), generateMetadata(), getAllChannelScoresForMap(), getChannel() (+64 more)
 
 ### Community 25 - "UAP Knowledge-Base Directories"
-Cohesion: 0.10
-Nodes (27): buildUrl(), getOrgs(), metadata, OrganizationsPage(), revalidate, SORT_OPTIONS, SortValue, buildUrl() (+19 more)
+Cohesion: 0.08
+Nodes (38): buildClient(), buildUrl(), EVENT_TYPE_CONFIG, EventCard(), EventsPage(), getEvents(), metadata, revalidate (+30 more)
 
 ### Community 26 - "usage-tracker.ts"
-Cohesion: 0.08
-Nodes (33): geminiJson(), GeminiJsonResult, geminiModel(), GeminiResponse, CACHE_READ_FACTOR, CACHE_WRITE_FACTOR, CostEstimate, estimateCost() (+25 more)
+Cohesion: 0.15
+Nodes (20): fetchFacets(), getOpenAIClient(), getSupabaseClient(), handleKeywordSearch(), handleSemanticSearch(), POST(), RATE_LIMIT, estimateQuotaCost() (+12 more)
 
-### Community 27 - "book-tally/lib/supabase.ts"
-Cohesion: 0.03
-Nodes (126): linkKey(), main(), OPTIONS, Deps, finishRun(), makeCtx(), newRunId(), Parsed (+118 more)
+### Community 27 - "export-review.ts"
+Cohesion: 0.05
+Nodes (108): linkKey(), main(), OPTIONS, Deps, finishRun(), gitSha(), helpText(), isDirectRun() (+100 more)
 
 ### Community 28 - "weekly-draft/route.ts"
-Cohesion: 0.13
-Nodes (32): channel(), easternTime(), fetchText(), POST(), tellTom(), todaysStory(), StoryOfTheDay(), StoryVideo (+24 more)
+Cohesion: 0.12
+Nodes (33): @react-email/render, channel(), easternTime(), fetchText(), POST(), tellTom(), todaysStory(), StoryOfTheDay() (+25 more)
 
 ### Community 29 - "Retelling Study: protocol"
 Cohesion: 0.04
 Nodes (43): Commitments, Confirmatory predictions (only these two), Expected direction for the exploratory results (not tests), Retelling Study: predictions, written before the data is coded, Why write this first, 10. Build, budget and approvals, 11. Ethics and how results are presented, 12. Freezing and publication (+35 more)
 
 ### Community 30 - "build-pilot-marking.ts"
-Cohesion: 0.02
-Nodes (182): Build notes (align-v4), ParseContext, prepareTranscript(), selectAllKeyset(), TimestampedSegment, EL_OUT_ROOT, main(), OPTIONS (+174 more)
+Cohesion: 0.03
+Nodes (138): Build notes (align-v4), tellingRefs(), EXCLUSION_LABELS, ALIGN_ORDER_SEED, RECALL_PAIRS, RECALL_SEED, S4_INCOMPLETE_SHARE, compareStr() (+130 more)
 
-### Community 31 - "job2-haiku.test.ts"
-Cohesion: 0.09
-Nodes (6): FakeDb, getPath(), Query, harness(), run(), world()
+### Community 31 - "flags.ts"
+Cohesion: 0.06
+Nodes (25): AnswerRecord, AnswerLite, buildDisputes(), CONFIDENCE_THRESHOLD, DisputeEntry, DisputeInput, FinalStatus, isOk() (+17 more)
 
 ### Community 32 - "admin-guard.ts"
-Cohesion: 0.14
-Nodes (21): dynamic, GET(), POST(), ProcessView, startOfUtcDay(), startOfUtcMonth(), UsageRow, getCurrentAdminEmail() (+13 more)
+Cohesion: 0.09
+Nodes (31): fmtNum(), fmtUsd(), OperationsDashboard(), ProcessCard(), QuotaBar(), StatCard(), metadata, OperationsPage() (+23 more)
 
 ### Community 33 - "UAP Contact Depth Scale (UAP-CDS, 0-32)"
 Cohesion: 0.03
 Nodes (75): GreysonScoreCard, /scale/cvnde, NDE-TI AI Prompt Template (JSON output), Domain 1: Appreciation for Life (AL), Domain 7: Attitude Toward Death (AD), Atwater (1988, 2007) aftereffects and childhood NDE research, Bush (2012) distressing NDEs, Childhood NDEs (special consideration) (+67 more)
 
 ### Community 34 - "DashboardView.tsx"
-Cohesion: 0.12
-Nodes (23): UfoDashboardPage(), Collection, DashboardView(), Domain, DOMAIN_CONFIG, DomainSection(), route(), Favorite (+15 more)
+Cohesion: 0.13
+Nodes (21): DashboardPage(), UfoDashboardPage(), Collection, DashboardView(), Domain, DOMAIN_CONFIG, DomainSection(), Favorite (+13 more)
 
 ### Community 35 - "share/config.ts"
-Cohesion: 0.08
-Nodes (23): metadata, dynamic, metadata, SharePage(), ShareWizardLoader(), AGREEMENT_VERSION, AUDIO_MIME, ExperienceType (+15 more)
+Cohesion: 0.06
+Nodes (38): zod, POST(), schema, metadata, AGREEMENT_VERSION, AUDIO_MIME, ExperienceType, INTRO_FROM (+30 more)
 
 ### Community 36 - "parse"
 Cohesion: 0.10
 Nodes (22): asResponse(), brand(), catch(), createZodEnum(), default(), execute(), exists(), finally() (+14 more)
 
 ### Community 37 - "03-mine-phrases.mjs"
-Cohesion: 0.08
-Nodes (20): counts, headCounts, INTRO, introRe, lines, ROOT, STOP, dir (+12 more)
+Cohesion: 0.07
+Nodes (22): byId, env, ids, outPath, ROOT, sb, ws, counts (+14 more)
 
 ### Community 38 - "Bundled tslib Helpers"
 Cohesion: 0.06
 Nodes (44): __addDisposableResource(), __asyncDelegator(), verb(), __asyncGenerator(), awaitReturn(), fulfill(), reject(), resume() (+36 more)
 
 ### Community 39 - "unified-site-header.tsx"
-Cohesion: 0.04
-Nodes (60): dynamic, HeaderPreviewPage(), metadata, RootLayout(), ChatPopup(), handleKeyDown(), handleSend(), sendMessage() (+52 more)
-
-### Community 40 - "job2-haiku.test.ts"
-Cohesion: 0.05
-Nodes (64): Stance, csvCell(), parseCsv(), parseCsvRows(), RFC-4180, fetchAnswersByIds(), ReaderView, CONFIDENCE_BANDS (+56 more)
-
-### Community 41 - "v3-stage.ts"
 Cohesion: 0.03
-Nodes (165): validateSchema(), createAnthropicClient(), PILOT_SHA_RELATIVE_PATH, S4V3, S4V3Step, cap(), logNext(), main() (+157 more)
+Nodes (60): next-themes@^0.4.6, next-themes, ContactForm(), AboutNewPage(), metadata, PLATFORM_FEATURES, RESEARCH_DOMAINS, VALUES (+52 more)
+
+### Community 40 - "s4/logic.ts"
+Cohesion: 0.07
+Nodes (33): QuoteVerification, RECALL_ORDER_SEED, AlignDetail, alignmentRows(), AlignParse, AlignRowContext, blank(), CHANGE_CODES (+25 more)
+
+### Community 41 - "v4-stage.ts"
+Cohesion: 0.03
+Nodes (156): S4V4, customIdFor(), canonicalJson(), sameJson(), sha256Hex(), sortKeysDeep(), assertRunId(), planSha256() (+148 more)
 
 ### Community 42 - "cost.ts"
-Cohesion: 0.10
-Nodes (33): spentUsd(), pc(), renderPilotMarkdown(), retryLine(), usageTable(), thinkingOf(), usageStats(), addUsage() (+25 more)
+Cohesion: 0.08
+Nodes (50): applyBudget(), CeilingParams, estimateExact(), estimateStratified(), FingerprintParts, GateArgs, itemCeiling(), itemCost() (+42 more)
 
 ### Community 43 - "_addCheck()"
 Cohesion: 0.06
@@ -914,20 +895,20 @@ Cohesion: 0.10
 Nodes (35): ATLAS-narrative.md (narrative atlas), merged-openai section digests (gpt-5.6-luna), Merged section digests (18, Claude subagents), ApiError, checkQuotes(), completeSection(), completeWithModel(), DEFAULTS (+27 more)
 
 ### Community 45 - "engine.ts"
-Cohesion: 0.04
-Nodes (139): gitSha(), BatchRequest, customIdsSha12(), makePendingMarker(), MessageBatch, parsePendingMarker(), PendingMarker, PollOptions (+131 more)
+Cohesion: 0.03
+Nodes (207): @anthropic-ai/sdk, Build notes (in-session answers), assertValidCustomId(), makePendingMarker(), parseCustomId(), parsePendingMarker(), PendingMarker, pollBatch() (+199 more)
 
 ### Community 46 - "blog-article.ts"
-Cohesion: 0.10
-Nodes (35): maxDuration, POST(), streamResponse(), ArticleContext, ArticleStep, ArticleStepStatus, assembleContext(), assembleGuideContext() (+27 more)
+Cohesion: 0.06
+Nodes (56): BLOG_CLAUDE_MODEL, claudeChat(), ClaudeChatArgs, ClaudeChatResult, getClient(), withPrefix(), ArticleContext, ArticleStepStatus (+48 more)
 
 ### Community 47 - "channels.ts"
-Cohesion: 0.08
-Nodes (51): acceptConductAction(), fail(), member(), requestIntroAction(), Result, ConductPage(), dynamic, metadata (+43 more)
+Cohesion: 0.07
+Nodes (47): acceptConductAction(), fail(), member(), requestIntroAction(), Result, ConductPage(), dynamic, metadata (+39 more)
 
 ### Community 48 - "job3/gold-sheet.ts"
 Cohesion: 0.03
-Nodes (150): MergeConflict, bookRows(), EXCLUDED_CHANNELS, EXPECTED, OPTIONS, allItems(), checkCodebook(), Choice (+142 more)
+Nodes (125): MergeConflict, Codebook, CodeItem, ItemType, OTHER, Subgroup, Band, BANDS (+117 more)
 
 ### Community 49 - "Corpus atlas: statistical half"
 Cohesion: 0.09
@@ -945,37 +926,37 @@ Nodes (27): uap_channels Table, Knowledge Extraction Pipeline (uap-knowledge.ts)
 Cohesion: 0.06
 Nodes (40): copy(), createBucket(), createFetchApi(), createIndex(), createSignedUploadUrl(), createSignedUrl(), createSignedUrls(), _defineProperty2() (+32 more)
 
-### Community 53 - "nde-batch-analysis.ts"
-Cohesion: 0.07
-Nodes (38): runBatchAnalysis(), supabase, main(), parseArgs(), PipelineConfig, PIPELINES, runBatch(), saveCoreElements() (+30 more)
+### Community 53 - "retelling-study/lib/supabase.ts"
+Cohesion: 0.05
+Nodes (83): prepareTranscript(), EL_OUT_ROOT, main(), OPTIONS, ElLoadError, experiencerWords(), loadRun(), tellingsOf() (+75 more)
 
 ### Community 54 - "mkEl"
 Cohesion: 0.20
 Nodes (4): run(), mkEl(), open(), settle()
 
-### Community 55 - "quiz-lead/route.ts"
-Cohesion: 0.07
-Nodes (45): runTools(), BodySchema, EMAIL_LIMIT, IP_LIMIT, POST(), GET(), getServiceClient(), adminClient() (+37 more)
+### Community 55 - "resend.ts"
+Cohesion: 0.08
+Nodes (38): @react-email/components, adminClient(), computeNextSend(), GET(), GET(), getServiceClient(), dynamic, GET() (+30 more)
 
 ### Community 56 - "nde_vids table"
 Cohesion: 0.06
 Nodes (43): Channel Archetype Classification, Diversity Index (Shannon), uap_vids (content_type, engagement), clean_subtitles() / clean_subtitle_data(), Database Functions, get_all_subtitles_text(), get_unanalyzed_greyson_videos(), match_nde_moments_semantic() (+35 more)
 
 ### Community 57 - "app/questions/[slug]/page.tsx"
-Cohesion: 0.04
-Nodes (53): BlogPost, BlogPostPage(), CATEGORY_COLORS, generateMetadata(), getPost(), Ref, REF_TYPE_LABEL, revalidate (+45 more)
+Cohesion: 0.05
+Nodes (46): buildClient(), ChannelAppearance, ExperiencerProfile, ExperiencerProfilePage(), generateMetadata(), generateStaticParams(), getProfile(), HighlightElement (+38 more)
 
 ### Community 58 - "confirmatory.ts"
-Cohesion: 0.15
-Nodes (26): analyse(), codeShares(), Covariate, COVARIATES, newByOrigin(), OUTCOMES, PairNum, partsOf() (+18 more)
+Cohesion: 0.18
+Nodes (19): BOOTSTRAP_RESAMPLES, BOOTSTRAP_SEED, ConfResult, decideC1(), decideC2(), Decision, meanInterval, one() (+11 more)
 
 ### Community 59 - "06-build-map.mjs"
 Cohesion: 0.07
 Nodes (28): audit, auditDir, candidates, CANONICAL_IDS, docIndex, docs, edges, ELEMENT_TO_PLACE (+20 more)
 
 ### Community 60 - "phenomenology-entities.ts"
-Cohesion: 0.09
-Nodes (23): dynamic, GET(), maxDuration, supabase, analyzePhenomenologyEntities(), CommunicationMethod, EmotionalQuality, EmotionEntry (+15 more)
+Cohesion: 0.05
+Nodes (56): checkAuth(), dynamic, getSupabaseAdmin(), maxDuration, POST(), checkAuth(), dynamic, GET() (+48 more)
 
 ### Community 61 - "Active Project Rules & Constraints (LEAR"
 Cohesion: 0.07
@@ -1005,21 +986,21 @@ Nodes (21): bool, ClaimSchema, ConsciousnessConnectionSchema, ContentSafetySchem
 Cohesion: 0.10
 Nodes (26): Oracle VM Worker (profound-worker), rapid-process.ts pm2 UAP batch processor, Deployment Guide, apphosting.staging.yaml overrides (NOINDEX_SITE), apphosting.yaml base config, CI workflow (.github/workflows/ci.yml), Console rollback (emergency only), Oracle VM deploy (git pull main + pm2 restart) (+18 more)
 
-### Community 68 - "shortmaker/types.ts"
-Cohesion: 0.03
-Nodes (90): TimestampedSegment, AnalysisRow, buildCase(), CaseRows, ChannelRow, channelUrl(), clipText(), clipWords() (+82 more)
+### Community 68 - "build-case.ts"
+Cohesion: 0.08
+Nodes (36): AnalysisRow, buildCase(), buildCaseDetail(), CaseRows, ChannelRow, clipText(), clipWords(), ELEMENT_MIN_CONFIDENCE (+28 more)
 
-### Community 69 - "emails.ts"
-Cohesion: 0.28
-Nodes (16): siteUrl(), button(), channelInviteEmail(), Email, escapeHtml(), introAcceptedEmail(), introDeclinedEmail(), introRequestEmail() (+8 more)
+### Community 69 - "channels.ts"
+Cohesion: 0.14
+Nodes (40): activeMemberships(), ChannelOption, createInvite(), db(), DirectoryRow, expireOldIntros(), getIntroByToken(), IntroForResponse (+32 more)
 
-### Community 70 - "pipeline.ts"
-Cohesion: 0.15
-Nodes (16): PILOT_PER_GROUP, PilotGroup, DupGroup, DupRemoval, DupRule, ScoredPair, GroupProjection, DUP_PAIRS_HEADER (+8 more)
+### Community 70 - "admin/analytics/route.ts"
+Cohesion: 0.17
+Nodes (15): AnalyticsDashboard(), COLORS, fmtNum(), fmtSeconds(), StatCard(), AnalyticsPage(), metadata, AnalyticsData (+7 more)
 
 ### Community 71 - "batch.ts"
 Cohesion: 0.05
-Nodes (66): processCollected(), submitRun(), AnswerRow, fetchRawRefs(), collectBatches(), MadePlan, PassKind, BuildRowsInput (+58 more)
+Nodes (72): assertNoUnresolved(), DriverBase, processCollected(), recoverSubmitting(), SubmitInput, submitRun(), unresolvedInstructions(), Ctx (+64 more)
 
 ### Community 72 - "stats.ts"
 Cohesion: 0.12
@@ -1029,9 +1010,9 @@ Nodes (23): fontSerif, FounderPage(), metadata, revalidate, GET(), getPageConfig
 Cohesion: 0.12
 Nodes (4): AfterlifeMap(), AfterlifeScene, minGap(), StratumKey
 
-### Community 74 - "marking-logic.ts"
-Cohesion: 0.08
-Nodes (36): CheckScore, markerAgreement(), scoreCheck(), allocateWeighted(), ANS, buildMarkingSet(), shuffled(), CandidateRow (+28 more)
+### Community 74 - "job2-haiku.test.ts"
+Cohesion: 0.05
+Nodes (59): Stance, parseCsv(), parseCsvRows(), isFlagged(), CONFIDENCE_BANDS, ConfidenceBand, confidenceBand(), FinalCell (+51 more)
 
 ### Community 75 - "Triad Analysis Pipeline (src/lib/ai/uap-triad/)"
 Cohesion: 0.11
@@ -1039,47 +1020,47 @@ Nodes (18): uap_analysis Table, UAP RLS Policies (public read, service_role writ
 
 ### Community 76 - "language-cap-pairs.test.ts"
 Cohesion: 0.19
-Nodes (11): selectCapped(), rank(), CAP_PER_PERSON, checkLanguage(), ENGLISH_STOP_WORDS, LanguageCheck, STOPWORD_BORDERLINE_BAND, STOPWORD_RATIO_MIN (+3 more)
+Nodes (12): buildPairs(), selectCapped(), rank(), ENGLISH_STOP_WORDS, LanguageCheck, STOPWORD_BORDERLINE_BAND, STOPWORD_RATIO_MIN, byTime() (+4 more)
 
 ### Community 77 - "isShareEnabled"
-Cohesion: 0.10
-Nodes (32): AdminSharePage(), dynamic, FILTERS, POST(), dynamic, ExperiencesPage(), metadata, TABS (+24 more)
+Cohesion: 0.11
+Nodes (25): POST(), dynamic, ExperiencesPage(), metadata, TABS, typeLabel(), dynamic, ExperienceStoryPage() (+17 more)
 
 ### Community 78 - "uap.ts"
-Cohesion: 0.06
-Nodes (53): ExperiencerSchema, TranscriptSegmentSchema, buildUapCase(), chunks(), encounterFrom(), experiencersFrom(), FIRSTHAND, listUapExperiencers() (+45 more)
+Cohesion: 0.07
+Nodes (28): ExperiencerSchema, TranscriptSegmentSchema, UAP_PERMISSION_NOTE, UapCase, UapCaseDetail, UapCaseDetailSchema, UapCaseResponseSchema, UapCaseSchema (+20 more)
 
 ### Community 79 - "uap-program-intel.ts"
-Cohesion: 0.05
-Nodes (63): ClaimsSection(), cleanText(), EmptySectionMessage(), LegislativeSection(), LocationsSection(), OrganizationsSection(), PersonsSection(), ProgramsSection() (+55 more)
+Cohesion: 0.06
+Nodes (58): ClaimsSection(), cleanText(), EmptySectionMessage(), LegislativeSection(), LocationsSection(), OrganizationsSection(), PersonsSection(), ProgramsSection() (+50 more)
 
 ### Community 80 - "Frontend Route Map (Next.js App Router)"
 Cohesion: 0.06
 Nodes (35): Admin Layout (role-based sidebar), ChannelAnalysisSummary, ChannelCard, ChannelSearch, /api/chat-compassionate, ChatPopup, CuratedVideoColumn, ExpandableDescription (+27 more)
 
-### Community 81 - "hasValidCronSecret"
-Cohesion: 0.05
-Nodes (64): @react-email/render, zod, dynamic, GET(), Row, UsageSummary, POST(), supabase (+56 more)
+### Community 81 - "getBudgetStatus"
+Cohesion: 0.10
+Nodes (23): metadata, UsagePage(), BreakdownTable(), COLORS, fetchUsage(), fmtUsd(), StatCard(), UsageDashboard() (+15 more)
 
 ### Community 82 - "sites.ts"
 Cohesion: 0.08
-Nodes (31): AboutPage(), DashboardPage(), robots(), sitemap(), metadata, UfoAboutPage(), sitemap(), ContactMessageForm() (+23 more)
+Nodes (30): AboutPage(), robots(), sitemap(), metadata, UfoAboutPage(), sitemap(), ContactMessageForm(), AI_BOTS (+22 more)
 
 ### Community 83 - "share-youtube.yml"
 Cohesion: 0.10
 Nodes (20): default, description, required, concurrency, cancel-in-progress, group, app_url, jobs (+12 more)
 
 ### Community 84 - "UapPhenomenologyResult (complete output schema)"
-Cohesion: 0.10
-Nodes (29): Argus UFO AI Data (NUFORC reports), NDE<->UAP Cross-Domain Comparison, Epic 6.1 Phenomenology Pipeline, Epic 6.2 Research Breakdown UI (UapResearchBreakdown, UapEncounterContextCard), Unified Consciousness Homepage, Video Explore Filter Sidebar (UapFilterSidebar, uap_explore_facets), Video Tone Backfill (technical debt), Advisory AI Review Integration (+21 more)
+Cohesion: 0.12
+Nodes (24): Argus UFO AI Data (NUFORC reports), NDE<->UAP Cross-Domain Comparison, Epic 6.1 Phenomenology Pipeline, Epic 6.2 Research Breakdown UI (UapResearchBreakdown, UapEncounterContextCard), Unified Consciousness Homepage, Video Explore Filter Sidebar (UapFilterSidebar, uap_explore_facets), Video Tone Backfill (technical debt), Bullard's Abduction Sequence (+16 more)
 
 ### Community 85 - "steps (2)"
 Cohesion: 0.08
 Nodes (24): NEXT_PUBLIC_SUPABASE_URL, OPENROUTER_API_KEY, SUPABASE_SERVICE_ROLE_KEY, limit, jobs, knowledge-batch, name, runs-on (+16 more)
 
 ### Community 86 - "my-experiences/[id]/page.tsx"
-Cohesion: 0.11
-Nodes (24): dynamic, metadata, geminiConfigured(), CRISIS_PATTERNS, isCrisisTopic(), MEDIA_BUCKET, storyNeedsCrisisHold(), SUPPORT_RESOURCES (+16 more)
+Cohesion: 0.09
+Nodes (32): dynamic, metadata, MyStoryPage(), ChannelChoice, IntroPrefs, PromoteSection(), save(), geminiConfigured() (+24 more)
 
 ### Community 87 - "81 Curated NDE Big Questions"
 Cohesion: 0.09
@@ -1089,21 +1070,21 @@ Nodes (20): Link Anchor Text Captured as Questions (u51-u85), Anne Bayford Video
 Cohesion: 0.14
 Nodes (25): NDE book direction 8: Two at the Threshold (shared death), NDE book direction 5: Who Owns the Light (one light, many names), UAP book direction 11: One Anomalous Ecology, UAP book direction 10: Where the Light Meets the Craft, Cross-domain direction 5: Strangers and Relatives, NDE theme: belief reversal, NDE theme: deceased relatives, guides, angels and religious figures, NDE theme: nonhuman, extraterrestrial and machine beings (+17 more)
 
-### Community 89 - "isDebugBypass"
-Cohesion: 0.06
-Nodes (43): @supabase/ssr@^0.7.0, @supabase/ssr, checkAuth(), dynamic, GET(), getSupabaseAdmin(), POST(), dynamic (+35 more)
+### Community 89 - "nde-batch-analysis.ts"
+Cohesion: 0.07
+Nodes (38): main(), parseArgs(), PipelineConfig, PIPELINES, runBatch(), saveCoreElements(), saveGreyson(), saveJourneyFlow() (+30 more)
 
-### Community 90 - "pipeline.test.ts"
-Cohesion: 0.04
-Nodes (56): OUT_ROOT, segmentRows(), base(), empty(), cli(), run(), root, GOOD (+48 more)
+### Community 90 - "shortmaker-research.test.ts"
+Cohesion: 0.11
+Nodes (16): CaseResponseSchema, CountsResponseSchema, ExperiencersResponseSchema, SearchResponseSchema, ANALYSES, AUTH, builder(), b (+8 more)
 
 ### Community 91 - "checkRateLimit"
-Cohesion: 0.11
-Nodes (46): dynamic, GET(), RATE_LIMIT, dynamic, GET(), RATE_LIMIT, dynamic, GET() (+38 more)
+Cohesion: 0.16
+Nodes (35): dynamic, GET(), RATE_LIMIT, dynamic, GET(), RATE_LIMIT, dynamic, GET() (+27 more)
 
 ### Community 92 - "pilot-report.ts"
-Cohesion: 0.06
-Nodes (57): RunOutcome, AnswerRecord, fetchRawSummaries(), ProjectionInput, readerMapping(), AnswerLite, buildDisputes(), CONFIDENCE_THRESHOLD (+49 more)
+Cohesion: 0.08
+Nodes (44): RunOutcome, fetchRawSummaries(), RunRow, DEFAULT_OUTPUT_ASSUMPTION, RunCtx, answersOf(), assumptionFrom(), loadPilot() (+36 more)
 
 ### Community 93 - "Production-Hardening Improvement Plan"
 Cohesion: 0.08
@@ -1137,9 +1118,9 @@ Nodes (23): BATCH_LIMIT, CRON_SECRET, LOOP_COUNT, SITE_URL, limit, loops, jobs, 
 Cohesion: 0.08
 Nodes (23): BATCH_LIMIT, CRON_SECRET, LOOP_COUNT, SITE_URL, limit, loops, jobs, run-batch (+15 more)
 
-### Community 101 - "punctuate-uap.ts"
-Cohesion: 0.17
-Nodes (19): ChatChunk, createChatChunks(), main(), main(), main(), batchEmbed(), EmbedUapResult, embedUapVideo() (+11 more)
+### Community 101 - "openai"
+Cohesion: 0.07
+Nodes (29): { createClient }, { OpenAI }, supabase, openai, supabase, openai@^6.17.0, dotenv, openai (+21 more)
 
 ### Community 102 - "retrieve.mjs"
 Cohesion: 0.17
@@ -1157,21 +1138,21 @@ Nodes (19): Area52 / DEBRIEFED (channel), Carrie Kohan, Top 25: CE-4 / CE-5 Enco
 Cohesion: 0.12
 Nodes (23): RAF Bentwaters / Rendlesham Incident (1980), Bob Lazar, David Grusch, Dr. Steven Greer, George Knapp, HISTORY / Ancient Aliens (channel), Jeremy Corbell (WEAPONIZED), Jesse Michels (channel) (+15 more)
 
-### Community 106 - "score-pilot.ts"
-Cohesion: 0.07
-Nodes (49): Marks in `rt_marks`, PILOT_MARKING_DIR, isEnrichCheck(), ORIGIN_SPEAKER, THRESHOLDS, ArmEScore, ct(), Deps (+41 more)
+### Community 106 - "ChatbotEditor"
+Cohesion: 0.31
+Nodes (11): checkSuperAdmin(), getAdminSupabase(), getChatbotConfig(), publishPrompt(), saveStagingPrompt(), ChatbotEditor(), handlePublish(), handleSave() (+3 more)
 
-### Community 107 - "AllTypesClient.tsx"
-Cohesion: 0.04
-Nodes (57): @react-email/components@^1.0.9, @react-email/components, email(), ARCHETYPE_ENTRIES, EmailTemplatesPage(), EXTRA_TEMPLATES, SEED_PROFILES, Template (+49 more)
+### Community 107 - "archetypes.ts"
+Cohesion: 0.07
+Nodes (35): email(), CompassPage(), metadata, AllTypesPage(), metadata, handleSubmit(), handleSubmit(), accentMap (+27 more)
 
 ### Community 108 - "job1/logic.ts"
-Cohesion: 0.05
-Nodes (64): checkExtraction(), createSelfNameLinks(), isUsableSelfName(), AUTO_BY, buildPairInput(), buildPersons(), channelsAndTitles(), classifySelfName() (+56 more)
+Cohesion: 0.03
+Nodes (115): ensurePrompt(), loadNdeIds, loadProfiles(), loadVideoMeta(), buildNameItems(), Checked, checkExtraction(), createSelfNameLinks() (+107 more)
 
 ### Community 109 - "intake-uap.ts"
-Cohesion: 0.08
-Nodes (37): openai, main(), main(), processVideo(), clearVideoData(), getSupabase(), main(), runVideo() (+29 more)
+Cohesion: 0.07
+Nodes (40): main(), main(), processVideo(), EXCLUDED_VIDEOS, main(), supabase, clearVideoData(), getSupabase() (+32 more)
 
 ### Community 110 - "cross-domain-data.ts"
 Cohesion: 0.14
@@ -1182,36 +1163,36 @@ Cohesion: 0.08
 Nodes (27): Domain AL: Appreciation for Life, Transformation Breadth & Depth metrics, UAP-CTI Comparable Score (0-50), Domain CC: Compassion & Concern for Others, Domain CO: Cosmological Orientation (adapted from NDE-TI RO), Direction Indicators (up/down/mixed/shifted/new), Domain DA: Disclosure & Advocacy (UAP-specific), NDE-TI to UAP-CTI Domain Mapping (+19 more)
 
 ### Community 112 - "Afterlife Map structured-stats report (6"
-Cohesion: 0.09
-Nodes (24): 07-corpus-bias.mjs (standing bias report), Journey position by mean first-appearance rank, Measurement method: ai-extraction (13 places), Entity communication method distribution (verbal, telepathy, presence_only), Core element prevalence (feelings_of_peace 93%, out_of_body 83.7%, tunnel 23.9%), Entity census (11,885 encounters; religious_figure 48.1%, deceased_relative 41.3%), Journey NDE type (positive 79.5%, distressing 3.9%), Journey transition graph (40,441 transitions; choice_to_return>sudden_return 38.3%) (+16 more)
+Cohesion: 0.10
+Nodes (21): 07-corpus-bias.mjs (standing bias report), Journey position by mean first-appearance rank, Measurement method: ai-extraction (13 places), Entity communication method distribution (verbal, telepathy, presence_only), Core element prevalence (feelings_of_peace 93%, out_of_body 83.7%, tunnel 23.9%), Entity census (11,885 encounters; religious_figure 48.1%, deceased_relative 41.3%), Journey NDE type (positive 79.5%, distressing 3.9%), Journey transition graph (40,441 transitions; choice_to_return>sudden_return 38.3%) (+13 more)
 
 ### Community 113 - "uap/experiencer/page.tsx"
-Cohesion: 0.09
-Nodes (30): buildUrl(), getLastName(), metadata, revalidate, SORT_OPTIONS, SortValue, UapExperiencerPage(), ENTITY_LABELS (+22 more)
+Cohesion: 0.14
+Nodes (19): buildUrl(), getLastName(), metadata, revalidate, SORT_OPTIONS, SortValue, UapExperiencerPage(), formatViews() (+11 more)
 
 ### Community 114 - "111 NDE Story Posts"
 Cohesion: 0.10
 Nodes (22): Angie Fenimore, Anita Moorjani (also filed under dean-radin), Category: Hell and Judgment (6), Category: The Life Review (7), Contradiction: Hell Self-Made vs Literal and Eternal, Distressing NDEs at 10 to 20 Percent, Eben Alexander, 108 Experiencers With Stories (do not re-propose) (+14 more)
 
 ### Community 115 - "app/share/actions.ts"
-Cohesion: 0.07
-Nodes (74): acceptAgreementAction(), ActionResult, attachMediaAction(), changeDisplayModeAction(), createDraftAction(), deleteStoryAction(), editStoryAction(), fail() (+66 more)
+Cohesion: 0.11
+Nodes (46): adminDeleteAction(), fail(), releaseHeldAction(), Result, retryProcessingAction(), setRemovedAction(), AdminSharePage(), dynamic (+38 more)
 
 ### Community 116 - "compute-channel-scores.ts"
 Cohesion: 0.13
 Nodes (20): main(), parseArgs(), runStep(), maxDuration, POST(), ArchetypeScore, ChannelScoreRow, classifyArchetypes() (+12 more)
 
 ### Community 117 - "components.tsx"
-Cohesion: 0.11
-Nodes (26): ClaimDistribution(), DailyFactCard(), EFFECT_ICONS, EncounterStats(), GREENS, HeroStats(), HeroStatsData, HYNEK_COLORS (+18 more)
+Cohesion: 0.09
+Nodes (30): GET(), revalidate, ClaimDistribution(), DailyFactCard(), EFFECT_ICONS, EncounterStats(), GREENS, HeroStats() (+22 more)
 
 ### Community 118 - "ExperienceShell.tsx"
 Cohesion: 0.11
-Nodes (18): assets, resolveAsset(), ExperienceShell(), ExperienceShellProps, ShellState, CueConfig, useAudioCrossfade(), VoiceLineConfig (+10 more)
+Nodes (19): experienceConfigs, ExperiencePage(), generateMetadata(), PageProps, assets, resolveAsset(), ExperienceShell(), ExperienceShellProps (+11 more)
 
-### Community 119 - "extract-names.ts"
-Cohesion: 0.04
-Nodes (126): approvedBudget(), assertNoUnresolved(), CollectedRow, confirmGate(), DriverBase, prepareResume(), recoverSubmitting(), resumeRun() (+118 more)
+### Community 119 - "CliError"
+Cohesion: 0.05
+Nodes (88): approvedBudget(), confirmGate(), prepareResume(), resumeRun(), usageSummary(), voidPendingCommand(), CliError, getRun() (+80 more)
 
 ### Community 120 - "share-maintenance.yml"
 Cohesion: 0.11
@@ -1225,9 +1206,9 @@ Nodes (20): CLAUDE.md Agent Working Rules, Firebase App Hosting Auto-Deploy, gra
 Cohesion: 0.11
 Nodes (25): Toast, ToastActionElement, ToastClose, ToastDescription, ToastProps, ToastTitle, toastVariants, ToastViewport (+17 more)
 
-### Community 123 - "dedup.ts"
-Cohesion: 0.14
-Nodes (20): DUP_COVERAGE_MIN, DUP_LONG_RUN_MIN, DUP_MIN_BLOCK, DUP_PREFILTER_NGRAM, DUP_SKIP_WORDS, MIN_TELLING_WORDS, Alignment, alignSkipped() (+12 more)
+### Community 123 - "uap-batch-triad.ts"
+Cohesion: 0.06
+Nodes (42): analyzeOneVideo(), args, BATCH_LIMIT, CONCURRENCY, DRY_RUN, processWithConcurrency(), worker(), runBatchTriadAnalysis() (+34 more)
 
 ### Community 124 - "hynek-space-graph.tsx"
 Cohesion: 0.11
@@ -1253,25 +1234,25 @@ Nodes (17): GET /api/research/cases/{videoId}, GET /api/research/cases (hybrid r
 Cohesion: 0.10
 Nodes (20): default, description, required, name, runs-on, steps, timeout-minutes, count (+12 more)
 
-### Community 130 - "analyze-logic.ts"
-Cohesion: 0.19
-Nodes (15): Analysis, Cell, Measure, PAIR_KINDS, PairKind, SETS, ANALYSIS, cellRows() (+7 more)
+### Community 130 - "chat-compassionate/route.ts"
+Cohesion: 0.22
+Nodes (12): nde_chat_logs table, OpenAI text-embedding-3-small, Infrastructure (Next.js, Supabase pgvector, OpenAI), BodySchema, createChatCompletion(), describeError(), getOpenAIClient(), getServiceClient() (+4 more)
 
 ### Community 131 - "uap-phenomenology.ts"
 Cohesion: 0.05
-Nodes (57): cleanText(), ConsciousnessPanel(), CraftPanel(), CRITERIA_LABELS, EmotionalProgressionBar(), EncounterFlowTimeline(), EntityList(), EvidenceBreakdown (+49 more)
+Nodes (61): cleanText(), ConsciousnessPanel(), CraftPanel(), CRITERIA_LABELS, EmotionalProgressionBar(), EncounterFlowTimeline(), EntityList(), EvidencePanel() (+53 more)
 
 ### Community 132 - "ChannelUniverseMap.tsx"
 Cohesion: 0.18
 Nodes (18): buildClient(), ChannelUniversePage(), getAllChannelScores(), getAllChannelTrajectories(), metadata, revalidate, ChannelScorePoint, ChannelUniverseMap() (+10 more)
 
 ### Community 133 - "Db"
-Cohesion: 0.06
-Nodes (83): helpText(), isDirectRun(), OptDef, parseCli(), runCli(), str(), main(), Env (+75 more)
+Cohesion: 0.04
+Nodes (116): Env, Db, main(), VoidPendingInput, asPerson(), CAP_SEED, DEFAULT_S0_RUN_ID, DUP_BORDERLINE_PER_GROUP (+108 more)
 
 ### Community 134 - "NderfAnalysisSection.tsx"
-Cohesion: 0.06
-Nodes (37): getSmartTagConditions(), metadata, PageProps, revalidate, VideoExplorePage(), ExperienceBadges(), ExperienceBadgesProps, ExperienceType (+29 more)
+Cohesion: 0.05
+Nodes (41): getSmartTagConditions(), metadata, PageProps, revalidate, VideoExplorePage(), ExperienceBadges(), ExperienceBadgesProps, ExperienceType (+33 more)
 
 ### Community 135 - "normalize-entities.ts"
 Cohesion: 0.15
@@ -1289,25 +1270,25 @@ Nodes (16): args, __dirname, ENV, fetchPage(), HEADERS, log(), manifestFile, opt
 Cohesion: 0.11
 Nodes (15): backup, backupPath, caseLike(), DUPES, fixAny(), fixNames(), HEADERS, here (+7 more)
 
-### Community 139 - "next"
-Cohesion: 0.02
-Nodes (53): nextConfig, next, AdminSidebar(), NavItem, NavSection, NDE_NAV, UAP_NAV, AdminLayout() (+45 more)
+### Community 139 - "audience.ts"
+Cohesion: 0.16
+Nodes (19): runTools(), adminClient(), GET(), POST(), PostSchema, POST(), POST(), addToNewsletter() (+11 more)
 
 ### Community 140 - "Unified UAP Intake Pipeline (intake-uap.ts / processUapVideoIntake)"
-Cohesion: 0.09
-Nodes (24): Caption Fetch Failure Differentiation (caption_fetch_failed, quota_exceeded), classify-uap.ts Content Classifier, DomainConfig / getDomainConfig (src/lib/config/domains.ts), Unified UAP Intake Pipeline (intake-uap.ts / processUapVideoIntake), Keyword-Monitored Channels (uap_keyword_monitors), KnowledgePanel component, NDE -> UAP Term Map, NDE Vertical (Reference Implementation) (+16 more)
+Cohesion: 0.14
+Nodes (18): Caption Fetch Failure Differentiation (caption_fetch_failed, quota_exceeded), classify-uap.ts Content Classifier, Unified UAP Intake Pipeline (intake-uap.ts / processUapVideoIntake), Keyword-Monitored Channels (uap_keyword_monitors), KnowledgePanel component, Punctuation & Embedding Pipelines (punctuate-uap.ts, embed-uap.ts), Queue Priority System (priority, source_type, source_id), Triad Batch Orchestrator (uap-batch-triad.ts) (+10 more)
 
 ### Community 141 - "report.ts"
-Cohesion: 0.09
-Nodes (48): BOOTSTRAP_RESAMPLES, BOOTSTRAP_SEED, DEFAULT_S7_OUT, FROZEN_PLAN_COMMIT, MARGIN_C1, MARGIN_C2, MIN_PEOPLE, MIN_VALID_RESAMPLE_SHARE (+40 more)
+Cohesion: 0.10
+Nodes (45): DEFAULT_S7_OUT, FROZEN_PLAN_COMMIT, MARGIN_C1, MARGIN_C2, MIN_PEOPLE, MIN_VALID_RESAMPLE_SHARE, REPORT_LABEL, RESEARCH_DIR (+37 more)
 
 ### Community 142 - "youtube_job.py"
 Cohesion: 0.18
 Nodes (15): app_get(), app_post(), download(), ffmpeg(), log(), main(), narrate(), process() (+7 more)
 
-### Community 143 - "Recorder"
-Cohesion: 0.19
-Nodes (17): AUDIO_TYPES, fmt(), pickMimeType(), Recorder(), pause(), record(), releaseDevices(), resume() (+9 more)
+### Community 143 - "app/share/actions.ts"
+Cohesion: 0.10
+Nodes (37): acceptAgreementAction(), ActionResult, attachMediaAction(), changeDisplayModeAction(), createDraftAction(), deleteStoryAction(), editStoryAction(), fail() (+29 more)
 
 ### Community 144 - "UAP Evidence Strength Scale (UAP-ESS)"
 Cohesion: 0.10
@@ -1342,16 +1323,16 @@ Cohesion: 0.20
 Nodes (11): Category: Why We're Here (6), Contradiction: Pre-Birth Planning vs Flexible Plan and Mistakes, Questions Nobody Has Asked Yet, Gap: Aftermath on Marriage, Job and Faith, Gap: Combat NDEs (18 profiles), Gap: Deathbed Visions vs Returner Reports, Gap: Accounts That Disagree With the Consensus (188 low-score profiles), Gap: Free Will Inside Pre-Birth Planning (+3 more)
 
 ### Community 152 - "chat-ui.tsx"
-Cohesion: 0.18
-Nodes (10): UapChatResponse, ChatSource, Message, UapChatUI(), handleKeyDown(), sendMessage(), metadata, UapChatPage() (+2 more)
+Cohesion: 0.20
+Nodes (9): ChatSource, Message, UapChatUI(), handleKeyDown(), sendMessage(), metadata, UapChatPage(), ContentSafetyBanner() (+1 more)
 
 ### Community 153 - "digest.mjs"
 Cohesion: 0.26
 Nodes (18): args, clip(), cmdBlog(), cmdCategories(), cmdFacts(), cmdProfiles(), cmdQuestions(), cmdThemes() (+10 more)
 
-### Community 154 - "NderfAnalysisSection.tsx"
-Cohesion: 0.09
-Nodes (37): CoreElementsGrid(), CoreElementsGridProps, ELEMENT_META, ElementDetection, getConfidenceColor(), getConfidenceDot(), EntitiesWrapper, EntityEncounter (+29 more)
+### Community 154 - "buildFingerprint"
+Cohesion: 0.29
+Nodes (9): main(), processBatch(), supabase, buildFingerprint(), ELEMENT_NAMES, FingerprintInput, toneVector(), triggerVector() (+1 more)
 
 ### Community 155 - "compilerOptions"
 Cohesion: 0.11
@@ -1369,21 +1350,21 @@ Nodes (14): Contribution labels (Courageous Storyteller, Bridge Builder, ...), E
 Cohesion: 0.14
 Nodes (17): IS_DEBUG_MODE, AI-6 Malformed blog link constructs (112 of 174 rows), Phase 1 - Security hardening, S-13 Public questions/[slug] Claude auto-generation cost abuse, S-1 Public AI endpoints without rate limit, S-2 email/manage-subs IDOR, S-4 IS_DEBUG_MODE auth bypass, S-5 CRON_SECRET accepted as query param (+9 more)
 
-### Community 159 - "createClient"
-Cohesion: 0.03
-Nodes (80): POST(), GET(), CATEGORY_LABELS, GET(), runtime, GET(), BlogPost, BlogSeriesPage() (+72 more)
+### Community 159 - "next"
+Cohesion: 0.02
+Nodes (91): nextConfig, lucide-react, next, BlogEditPage(), BlogPost, FieldBlock(), AdminUserQuestionsPage(), formatDate() (+83 more)
 
 ### Community 160 - "experience/[slug]/page.tsx"
-Cohesion: 0.14
-Nodes (15): experienceConfigs, ExperiencePage(), generateMetadata(), PageProps, audioCueSchema, backgroundSchema, experienceConfigSchema, experienceMetaSchema (+7 more)
+Cohesion: 0.20
+Nodes (9): audioCueSchema, backgroundSchema, experienceConfigSchema, experienceMetaSchema, foregroundLayerSchema, memoryCardSchema, narrativeSchema, phaseConfigSchema (+1 more)
 
-### Community 161 - "el-analyze.test.ts"
-Cohesion: 0.10
-Nodes (32): addCounts(), analyse(), buildPairs(), contradictionCandidates(), ContradictionCounts, Counts, Figures, figuresOf() (+24 more)
+### Community 161 - "marking-logic.ts"
+Cohesion: 0.08
+Nodes (38): CheckScore, markerAgreement(), scoreCheck(), CHECKS, NDE_ELEMENT_CODES, allocateWeighted(), ANS, buildMarkingSet() (+30 more)
 
-### Community 162 - "runPrepare"
-Cohesion: 0.21
-Nodes (8): FlowRow, FlowTable, applyEligibilitySteps(), byId(), PreTranscriptResult, asTelling(), runPrepare(), buildFlow()
+### Community 162 - "createClient"
+Cohesion: 0.05
+Nodes (49): POST(), POST(), GET(), CATEGORY_LABELS, GET(), runtime, GET(), BlogCategoryPage() (+41 more)
 
 ### Community 163 - "docs/LEARNINGS.md Active Rules"
 Cohesion: 0.13
@@ -1393,13 +1374,13 @@ Nodes (12): Clickable Relevant Moment Timestamps, graphify, New UAP Components (
 Cohesion: 0.08
 Nodes (24): Admin UAP APIs and Routes (/admin/uap/), UAP Batch Processing Scripts, DomainConfig (src/lib/config/domains.ts), getUapChatResponse Server Action, isAdminUser() Guard, keyword_search_uap_videos RPC, search_uap_punctuated_embeddings RPC, UAP Security Model (+16 more)
 
-### Community 165 - "el/logic.ts"
-Cohesion: 0.07
-Nodes (45): ELEMENTS, RETRY, answerError(), base(), checkItem(), checkQuote(), ElementRowContext, elementRows() (+37 more)
+### Community 165 - "el-pipeline.test.ts"
+Cohesion: 0.04
+Nodes (70): JsonSchema, ELEMENT_CODES, ELEMENTS, RETRY, answerError(), base(), checkItem(), checkQuote() (+62 more)
 
 ### Community 166 - "experiencer-profile.ts"
-Cohesion: 0.08
-Nodes (33): main(), parseArgs(), toSlug(), BATCH_SIZE, main(), ONLY_NEW, main(), main() (+25 more)
+Cohesion: 0.11
+Nodes (25): main(), parseArgs(), toSlug(), BATCH_SIZE, main(), ONLY_NEW, main(), main() (+17 more)
 
 ### Community 167 - "System Architecture"
 Cohesion: 0.09
@@ -1414,8 +1395,8 @@ Cohesion: 0.12
 Nodes (16): default, description, required, name, runs-on, steps, timeout-minutes, count (+8 more)
 
 ### Community 170 - "index.ts"
-Cohesion: 0.32
-Nodes (9): gsap, MemoryPhase(), dissolve(), elevate(), fade(), transitionRegistry, pushThrough(), safeDuration() (+1 more)
+Cohesion: 0.34
+Nodes (8): gsap@^3.14.2, gsap, dissolve(), elevate(), fade(), transitionRegistry, pushThrough(), safeDuration()
 
 ### Community 171 - "Top 25: UAP Encounters by Evidence Score"
 Cohesion: 0.18
@@ -1427,31 +1408,31 @@ Nodes (17): accept(), __awaiter(), adopt(), fulfilled(), rejected(), step(), "no
 
 ### Community 173 - "v4-logic.ts"
 Cohesion: 0.02
-Nodes (204): S4V4, S4V4Step, assertRunId(), armOf(), cap(), logNext(), main(), OPTIONS (+196 more)
+Nodes (275): validateSchema(), S4V3, sameEventFlowLines(), ParsedAlignment, SameEvent, SimilarSubtype, Span, storedCode() (+267 more)
 
 ### Community 174 - "cross-domain/page.tsx"
 Cohesion: 0.23
 Nodes (15): GET(), getSupabase(), revalidate, CrossDomainPage(), DomainLegend(), DualBar(), getCrossDomainData(), getSupabase() (+7 more)
 
 ### Community 175 - "contact-form.tsx"
-Cohesion: 0.15
-Nodes (19): @radix-ui/react-slot@^1.2.3, @radix-ui/react-slot, ContactForm(), onSubmit(), formSchema, contactFormSchema, sendContactMessage(), FormControl (+11 more)
+Cohesion: 0.17
+Nodes (18): react-hook-form, ContactForm(), onSubmit(), formSchema, contactFormSchema, sendContactMessage(), FormControl, FormDescription (+10 more)
 
 ### Community 176 - "Architecture: UAP Vertical"
 Cohesion: 0.13
 Nodes (15): Architecture: UAP Vertical, Verification Plan (incl. NDE Regression), Discovery: Multi-Domain Consciousness Platform (Claude), Dual-Track UAP Content Strategy, Multi-Domain Consciousness Exploration Platform, Track 1: First-Person Encounters, Track 2: Disclosure & Consciousness Research, Track 2 Knowledge Extraction Analysis (+7 more)
 
 ### Community 177 - "s7-review.test.ts"
-Cohesion: 0.22
-Nodes (16): S7Results, Assembled, ConfirmatoryResults, NewByOrigin, RelationRow, ShareRow, TemplateLater, TrendRow (+8 more)
+Cohesion: 0.10
+Nodes (20): AnalyseOptions, Assembled, RawDetail, GateInput, gateOf(), NOT_CONFIRMATORY_LABEL, preregisteredSeedLabel(), provisionalLabel() (+12 more)
 
 ### Community 178 - "Full Entity Resolution (uap_canonical_pe"
 Cohesion: 0.13
 Nodes (15): Full Entity Resolution (uap_canonical_persons/programs/orgs), Channel Score History & Trajectory Arrow (uap_channel_score_history), Channel Universe Map, ContentSafetyBanner, Encounter Context Pipeline (analyzeUapEncounterContext), Cross-Entity Links (uap-entity-links.ts, array overlap), Entity Name Normalization Pipeline (normalize-entities.ts), Speaker Rolodex & Guest Network (+7 more)
 
 ### Community 179 - "ref_crypto"
-Cohesion: 0.22
-Nodes (9): secret, csv(), INPUTS, main(), pick(), Pair, rank(), OUT (+1 more)
+Cohesion: 0.33
+Nodes (4): secret, maxDuration, POST(), validSecret()
 
 ### Community 180 - "Documentation Index"
 Cohesion: 0.05
@@ -1469,13 +1450,17 @@ Nodes (15): videos_per_tick, jobs, scanner-process, name, on, workflow_dispatch,
 Cohesion: 0.12
 Nodes (15): videos_per_tick, jobs, uap-scanner-process, name, on, workflow_dispatch, name, run (+7 more)
 
+### Community 184 - "UapScannerAdminPage"
+Cohesion: 0.10
+Nodes (5): Channel, KeywordMonitor, Playlist, QueueStats, UapScannerAdminPage()
+
 ### Community 185 - "UAP theme: disclosure, secrecy and insti"
 Cohesion: 0.22
 Nodes (16): UAP book direction 1: The Nuclear Perimeter, UAP book direction 2: The Silence Order, Cross-domain direction 2: Tell Them, Tell No One, UAP theme: crash retrieval and nonhuman biologics, UAP theme: disclosure, secrecy and institutional control, UAP theme: Brazilian and international case ecologies, UAP theme: Men in Black, intimidation and silence orders, UAP theme: nuclear weapons and missile-site incidents (+8 more)
 
-### Community 186 - "usage-dashboard.tsx"
-Cohesion: 0.33
-Nodes (9): metadata, UsagePage(), BreakdownTable(), COLORS, fetchUsage(), fmtUsd(), StatCard(), UsageDashboard() (+1 more)
+### Community 186 - "detail-rule.test.ts"
+Cohesion: 0.08
+Nodes (36): DETAIL_RULE_DEFAULT, main(), detailBase(), detailRows(), ExtractParse, Cell, cellsOf(), COMPARED (+28 more)
 
 ### Community 187 - "afterlife-map.tsx"
 Cohesion: 0.10
@@ -1486,8 +1471,8 @@ Cohesion: 0.07
 Nodes (34): Appendix: the experiencers, Bob Lazar, Brazilian AFINAL experiencer cluster, Dr. Bruce Greyson (as experiencer), Chris Bledsoe, UAP contactee profiles (3,440), 15 core theme vocabulary (experiencer profiles), Herbert Schirmer (+26 more)
 
 ### Community 189 - "NDE Intake Pipeline (13 steps)"
-Cohesion: 0.08
-Nodes (30): NDE Compassionate Chatbot (/chat-compassionate), nde_chatbot_chunks table, Supabase vector search, scripts/nde-batch-analysis.ts (batch analysis driver), NDE Research Chatbot (never implemented), NDE Video Verification (no native replacement), Oracle VM crontab scheduling, Retired external automation platform (webhooks, /api/search proxy) (+22 more)
+Cohesion: 0.07
+Nodes (33): NDE Compassionate Chatbot (/chat-compassionate), nde_chatbot_chunks table, Supabase vector search, scripts/nde-batch-analysis.ts (batch analysis driver), NDE Research Chatbot (never implemented), NDE Video Verification (no native replacement), Oracle VM crontab scheduling, Retired external automation platform (webhooks, /api/search proxy) (+25 more)
 
 ### Community 190 - "NDE narrative atlas (6,304 confirmed NDE"
 Cohesion: 0.21
@@ -1506,8 +1491,8 @@ Cohesion: 0.16
 Nodes (15): args, DRY_RUN, limitArg, main(), toSlug(), DRY_RUN, main(), ChannelAppearance (+7 more)
 
 ### Community 194 - "experience/registry.ts"
-Cohesion: 0.25
-Nodes (11): ParallaxTarget, usePointerParallax(), phaseRegistry, RendererProps, CanvasPhase(), CanvasPhaseProps, MemoryPhaseProps, ScenePhase() (+3 more)
+Cohesion: 0.22
+Nodes (13): ParallaxTarget, usePointerParallax(), phaseRegistry, RendererProps, CanvasPhase(), CanvasPhaseProps, MemoryPhase(), MemoryPhaseProps (+5 more)
 
 ### Community 195 - "Cross-Domain Comparison Engine"
 Cohesion: 0.15
@@ -1521,13 +1506,13 @@ Nodes (11): Channel Focus Chart (4-Axis Diamond), Channel Personality Code (3-le
 Cohesion: 0.12
 Nodes (4): mmss(), win(), get_all(), J()
 
-### Community 198 - "dependencies"
-Cohesion: 0.07
-Nodes (30): dependencies, @anthropic-ai/sdk@^0.115.0, class-variance-authority@^0.7.1, date-fns@^4.1.0, dotenv@^17.2.3, gsap@^3.14.2, lucide-react@^0.561.0, next@^16.0.10 (+22 more)
+### Community 198 - "package.json"
+Cohesion: 0.02
+Nodes (128): dependencies, @anthropic-ai/sdk@^0.115.0, clsx@^2.1.1, date-fns@^4.1.0, dotenv@^17.2.3, embla-carousel-react@^8.6.0, @google-analytics/data@^5.2.1, @gsap/react@^2.1.2 (+120 more)
 
 ### Community 199 - "uap/blog/[slug]/page.tsx"
-Cohesion: 0.09
-Nodes (25): Environment, How it works, Known follow-ups, One-time setup (done in consoles, not code), Production cut-over, Profound UFO (profoundufo.com): two sites, one app, Rolling back, BlogPost (+17 more)
+Cohesion: 0.06
+Nodes (36): Environment, How it works, Known follow-ups, One-time setup (done in consoles, not code), Production cut-over, Profound UFO (profoundufo.com): two sites, one app, Rolling back, BlogPost (+28 more)
 
 ### Community 200 - "GEMINI.md AI Context & Routing File"
 Cohesion: 0.18
@@ -1546,36 +1531,36 @@ Cohesion: 0.20
 Nodes (14): UAP book direction 4: The Body as Archive, UAP book direction 7: Missing Time, UAP book direction 12: The Negative Case, UAP theme: evidence disputes, skepticism and conventional explanations, UAP theme: historical cases and archival reconstruction, UAP theme: implants and monitoring devices, UAP theme: research, commentary and mediated formats, UAP narrative atlas (8,394 videos, 7,017 encounters) (+6 more)
 
 ### Community 204 - "EmailCrmClient"
-Cohesion: 0.15
-Nodes (12): CrmStats, EmailCrmClient(), handleBroadcast(), loadCampaigns(), FREQ_LABELS, Lead, NEWSLETTER_ENTRIES, StatCard() (+4 more)
+Cohesion: 0.08
+Nodes (21): CrmStats, EmailCrmClient(), handleBroadcast(), loadCampaigns(), FREQ_LABELS, Lead, NEWSLETTER_ENTRIES, StatCard() (+13 more)
 
 ### Community 205 - "07-corpus-bias.mjs"
 Cohesion: 0.17
 Nodes (10): byChannel, byName, docs, dupAccounts, dupes, lens, ranked, ROOT (+2 more)
 
-### Community 206 - "detail-rule.test.ts"
-Cohesion: 0.05
-Nodes (48): DETAIL_RULE_REASSIGN, detailSegmentRuleOfRun(), EngineCtx, RunRow, StageDef, Planned, StageHooks, S3 floor 64,000 and a recorded output model (owner decision 2026-12-08) (+40 more)
+### Community 206 - "NderfAnalysisSection.tsx"
+Cohesion: 0.09
+Nodes (37): CoreElementsGrid(), CoreElementsGridProps, ELEMENT_META, ElementDetection, getConfidenceColor(), getConfidenceDot(), EntitiesWrapper, EntityEncounter (+29 more)
 
 ### Community 207 - "experience/types.ts"
-Cohesion: 0.23
-Nodes (9): ExperienceMeta, ForegroundLayer, MemoryCard, NarrativePosition, PhaseType, TransitionFn, TransitionType, ContentWarningProps (+1 more)
+Cohesion: 0.19
+Nodes (11): ExperienceMeta, ForegroundLayer, MemoryCard, NarrativePosition, PhaseType, TransitionFn, TransitionType, ContentWarning() (+3 more)
 
 ### Community 208 - "plan.ts"
-Cohesion: 0.10
-Nodes (35): countCells(), fetchPendingCells(), NON_TERMINAL, PendingCell, RawSummary, videosWithFirstPass(), VIEW_VIDEO_CHUNK, completeVideos() (+27 more)
+Cohesion: 0.12
+Nodes (28): countCells(), fetchPendingCells(), videosWithFirstPass(), coveredKeys(), Eligible, findOverlap(), groupCells(), HaikuGoldPlan (+20 more)
 
 ### Community 209 - "import-pilot-marks.ts"
 Cohesion: 0.02
-Nodes (134): §8b full-run hand check, the "audit" (S8b), Commands, in order, Scoring (`s8b/score-audit.ts`), The samples (PROTOCOL 13 row to be committed before any audit mark is made), What the owner sees, ALLOWED_ANSWERS, assertNoMarkerUids(), Conflicts (+126 more)
+Nodes (140): Marks in `rt_marks`, ALLOWED_ANSWERS, assertNoMarkerUids(), Conflicts, findConflicts(), ImportPlan, isIso(), MARK_KIND (+132 more)
 
 ### Community 210 - "3-Pass Analysis Pipeline"
 Cohesion: 0.18
 Nodes (11): UAP Program Mega-Analysis Proposal, Consciousness Interface (consciousness-assisted technology), Five Core Extraction Domains (Network, Geography, Technology, Psi, Cover-up), Hitchhiker Effect, Pass 1: Network & Geography Extractor, Pass 2: Tech & Psi Extractor, Pass 3: Evidence & Secrecy Extractor, Secrecy Knowledge Graph (+3 more)
 
-### Community 211 - "admin/share/actions.ts"
-Cohesion: 0.13
-Nodes (28): adminDeleteAction(), createInviteAction(), fail(), releaseHeldAction(), resendInviteAction(), Result, retryProcessingAction(), revokeInviteAction() (+20 more)
+### Community 211 - "share/channels/page.tsx"
+Cohesion: 0.19
+Nodes (13): createInviteAction(), resendInviteAction(), revokeInviteAction(), revokeMemberAction(), AdminShareChannelsPage(), dynamic, AdminInviteActions(), AdminMemberRevoke() (+5 more)
 
 ### Community 212 - "generate-penny-audio.mjs"
 Cohesion: 0.19
@@ -1590,16 +1575,16 @@ Cohesion: 0.29
 Nodes (6): match_uap_chatbot_chunks RPC, nde_chatbot_match RPC (nde_chatbot_chunks), retrieve.mjs (pgvector semantic search), search_punctuated_embeddings_filtered RPC, search_uap_punctuated_embeddings RPC, OpenAI text-embedding-3-small (1536 dims)
 
 ### Community 215 - "uap/video/[id]/page.tsx"
-Cohesion: 0.05
-Nodes (66): buildClient(), CONTENT_TYPE_LABELS, EncounterRow, formatDate(), formatTimestamp(), formatViewCount(), generateMetadata(), getTimestampedSegments() (+58 more)
+Cohesion: 0.07
+Nodes (47): buildClient(), CONTENT_TYPE_LABELS, EncounterRow, formatDate(), formatTimestamp(), formatViewCount(), generateMetadata(), getTimestampedSegments() (+39 more)
 
 ### Community 216 - "split-stage.ts"
-Cohesion: 0.03
-Nodes (112): MIN_QUOTE_TOKENS, normalize(), NormalizedTranscript, tokenize(), verifyQuote(), markedTranscript(), DETAIL_RULE_LEGACY, S3_SPLIT (+104 more)
+Cohesion: 0.04
+Nodes (97): MIN_QUOTE_TOKENS, normalize(), NormalizedTranscript, tokenize(), verifyQuote(), markedTranscript(), DETAIL_RULE_LEGACY, DETAIL_RULE_REASSIGN (+89 more)
 
-### Community 217 - "NDE elements study: design (draft for the owner's review)"
-Cohesion: 0.12
-Nodes (16): 10. Sources and what was checked, 11. Build notes (2026-12-11), 1. Why this study, 2. The checklist, 2a. The 16 Greyson NDE Scale topics (Greyson 1983), 2b. Other well-documented features, 2c. Distressing features (Greyson & Bush 1992; Bush & Greyson 2014), 2d. Story frame (not NDE elements; used for grouping, not for retention) (+8 more)
+### Community 217 - "analyzeUapPhenomenology (src/lib/ai/uap-phenomenology.ts)"
+Cohesion: 0.22
+Nodes (6): DomainConfig / getDomainConfig (src/lib/config/domains.ts), NDE -> UAP Term Map, NDE Vertical (Reference Implementation), SPRINT: UAP Vertical for Project Profound, analyzeUapPhenomenology (src/lib/ai/uap-phenomenology.ts), NDE phenomenology-entities.ts (copy-modify source)
 
 ### Community 218 - "Sprint V1: Foundation + NDE Element Netw"
 Cohesion: 0.21
@@ -1610,8 +1595,8 @@ Cohesion: 0.24
 Nodes (11): Appendix: What the Corpus Already Says About Itself, Blog Inventory (231 posts, 797,523 words), blog_posts Table (231 published), Hynek Encounter Classification (CE4 most common), 81 NDE Big-Question Posts, nde_questions Table (81 rows), scratch/corpus-atlas Pulls (2026-09-08), uap_daily_facts Table (30 rows) (+3 more)
 
 ### Community 220 - "blog-story.ts"
-Cohesion: 0.11
-Nodes (29): generateQuestions(), generateStories(), main(), parseArgs(), GLADWELL_VOICE_RULES, applyVoicePass(), assembleStoryContext(), ExperiencerCandidate (+21 more)
+Cohesion: 0.09
+Nodes (34): generateQuestions(), generateStories(), main(), parseArgs(), maxDuration, POST(), streamResponse(), ArticleStep (+26 more)
 
 ### Community 221 - "send-emails"
 Cohesion: 0.17
@@ -1625,9 +1610,9 @@ Nodes (11): jobs, send-digest, name, on, workflow_dispatch, name, runs-on, steps
 Cohesion: 0.17
 Nodes (11): jobs, maintenance, name, runs-on, steps, timeout-minutes, name, on (+3 more)
 
-### Community 224 - "checklist.ts"
-Cohesion: 0.13
-Nodes (23): committedMatches(), generatedFiles(), main(), OPTIONS, PromptFiles, writePromptFiles(), WriteResult, AGE_PATTERN (+15 more)
+### Community 224 - "ref_path"
+Cohesion: 0.05
+Nodes (40): counts, lines, probes, ROOT, samples, env, vitest, main() (+32 more)
 
 ### Community 225 - "uap-build-canonical-persons.mjs"
 Cohesion: 0.19
@@ -1641,9 +1626,9 @@ Nodes (4): "node_modules/@supabase/supabase-js/node_modules/@supabase/auth-js/di
 Cohesion: 0.17
 Nodes (11): compilerOptions, baseUrl, esModuleInterop, module, moduleResolution, outDir, paths, sourceMap (+3 more)
 
-### Community 228 - "confirmatory.ts"
-Cohesion: 0.23
-Nodes (10): confirmatory(), ConfResult, decideC1(), decideC2(), Decision, meanInterval, one(), RehearsalSplit (+2 more)
+### Community 228 - "extractUapKnowledge"
+Cohesion: 0.50
+Nodes (4): buildKnowledgeParams(), extractUapKnowledge(), getAnthropic(), parseKnowledgeMessage()
 
 ### Community 229 - "Using the research data on the website: plan"
 Cohesion: 0.20
@@ -1657,25 +1642,25 @@ Nodes (12): sources/DRIVE_SOURCES.md (Google Drive Sources), The Accidental Myst
 Cohesion: 0.11
 Nodes (18): 10. Risks, 11. Decisions on the v0.2 open questions (2026-11-09), 1. The idea in one paragraph, 2. Principles, 3. Users, 4. Flow, 5.1 Sign-in and agreement, 5.2 Identity (+10 more)
 
-### Community 232 - "package.json"
-Cohesion: 0.08
-Nodes (23): clsx@^2.1.1, embla-carousel-react@^8.6.0, mammoth@^1.13.0, @radix-ui/react-label@^2.1.2, @radix-ui/react-menubar@^1.1.6, @radix-ui/react-scroll-area@^1.2.3, @radix-ui/react-select@^2.1.6, @radix-ui/react-separator@^1.1.2 (+15 more)
+### Community 232 - "uap.ts"
+Cohesion: 0.11
+Nodes (36): channelUrl(), safetyFlags(), youtubeUrl(), chunks(), listExperiencers(), ProfileListRow, readAll(), SERVED_NDE (+28 more)
 
 ### Community 233 - "UAP-CET Contact Experience Triad"
 Cohesion: 0.22
 Nodes (10): Channel Archetypes (Primary/Secondary/Tertiary), Channel Personality Code (I/E, D/B, A/N), Channel Scorecard (4-axis radar + letter grade), Encounter Diversity Index (Shannon), TriadScoresPanel component, UAP-CDS Contact Depth Scale, UAP-CET Contact Experience Triad, uap_channel_scores (Intelligence Value, Speaker Credibility) (+2 more)
 
 ### Community 234 - "execute.ts"
-Cohesion: 0.04
-Nodes (103): gitSha(), answerCountsByRaw(), ensurePrompts(), fetchRawResponses(), fetchRun(), fetchRunsByGroup(), insertRunsIfAbsent(), RawRef (+95 more)
+Cohesion: 0.05
+Nodes (93): AnswerRow, gitSha(), answerCountsByRaw(), ensurePrompts(), fetchAnswersByIds(), fetchRawRefs(), fetchRawResponses(), fetchRun() (+85 more)
 
 ### Community 235 - "scripts"
 Cohesion: 0.14
 Nodes (14): scripts, build, dev, lint, postbuild, start, test, test:book-tally (+6 more)
 
-### Community 236 - "events/page.tsx"
-Cohesion: 0.23
-Nodes (11): buildClient(), buildUrl(), EVENT_TYPE_CONFIG, EventCard(), EventsPage(), getEvents(), metadata, revalidate (+3 more)
+### Community 236 - "uap-tick.ts"
+Cohesion: 0.15
+Nodes (24): main(), parseArgs(), GET(), getAdminSupabase(), normalizeErrorPattern(), POST(), GET(), handleTick() (+16 more)
 
 ### Community 237 - "2. Design"
 Cohesion: 0.11
@@ -1710,28 +1695,28 @@ Cohesion: 0.18
 Nodes (11): APP_URL, CRON_SECRET, HF_HUB_DISABLE_PROGRESS_BARS, PYTHONUNBUFFERED, SHARE_JOB_BUDGET_MINUTES, SHARE_NARRATOR_SAMPLE_URL, TORCH_INDEX, YOUTUBE_CLIENT_ID (+3 more)
 
 ### Community 245 - "lib/snapshot.ts"
-Cohesion: 0.13
-Nodes (15): loadEligibilityInputs(), before(), CandidateRow, canonicalKeys(), compareCanonical(), compareMaps(), latestBy(), LinkDecisionRow (+7 more)
+Cohesion: 0.08
+Nodes (26): PERSON_MAP_VIEW, FlowRow, FlowTable, applyEligibilitySteps(), byId(), EligibilityInputs, loadEligibilityInputs(), PreTranscriptResult (+18 more)
 
-### Community 246 - "lib/config.ts"
-Cohesion: 0.02
-Nodes (221): @anthropic-ai/sdk, JsonSchema, ElStageInput, applyExclusions(), assertCommittedPilot(), assertPilotSha(), assertUpstreamPilotSha(), BuildCohortInput (+213 more)
+### Community 246 - "pipeline.test.ts"
+Cohesion: 0.03
+Nodes (79): CUTOFF_TS, EXCLUDED_CHANNEL, MANIFEST_RELATIVE_PATH, assignPersonCodes(), createRtGuardedClient(), cli(), run(), root (+71 more)
 
-### Community 247 - "timeline/page.tsx"
-Cohesion: 0.25
-Nodes (10): buildClient(), ContacteeRef, EVENT_TYPE_CONFIG, formatWitnessCount(), getEventTypeConfig(), getTimelineData(), metadata, revalidate (+2 more)
+### Community 247 - "publicUrl"
+Cohesion: 0.06
+Nodes (25): metadata, site, metadata, buildClient(), ContacteeRef, EVENT_TYPE_CONFIG, formatWitnessCount(), getEventTypeConfig() (+17 more)
 
-### Community 248 - "segInfos"
-Cohesion: 0.39
-Nodes (8): S2 spans: tiled rule (owner decision 2026-12-08), segmentSpanEnd(), hasStart(), isCompleteValid(), segInfos(), tiledSpans(), segsOf(), spans()
+### Community 248 - "admin/scanner/pending/page.tsx"
+Cohesion: 0.29
+Nodes (4): formatDuration(), Pagination, PendingQueuePage(), QueueItem
 
-### Community 249 - "app/uap/channels/page.tsx"
-Cohesion: 0.17
-Nodes (14): buildClient(), buildUrl(), ChannelStat, formatCompact(), metadata, revalidate, SORT_OPTIONS, SortValue (+6 more)
+### Community 249 - "el-suppression.test.ts"
+Cohesion: 0.11
+Nodes (25): 11. Build notes (2026-12-11), Analysis, Cell, PAIR_KINDS, PairKind, SETS, Slot, ANALYSIS (+17 more)
 
-### Community 250 - "search3/route.ts"
-Cohesion: 0.50
-Nodes (7): fetchFacets(), getOpenAIClient(), getSupabaseClient(), handleKeywordSearch(), handleSemanticSearch(), POST(), RATE_LIMIT
+### Community 250 - "admin/blog/[id]/route.ts"
+Cohesion: 0.57
+Nodes (7): DELETE(), GET(), getAdminClient(), PATCH(), POST(), PUT(), requireAdmin()
 
 ### Community 251 - "scanner-discover.yml"
 Cohesion: 0.20
@@ -1741,9 +1726,9 @@ Nodes (9): jobs, scanner-discover, name, on, workflow_dispatch, runs-on, steps, 
 Cohesion: 0.20
 Nodes (9): jobs, uap-scanner-discover, name, on, workflow_dispatch, name, run, runs-on (+1 more)
 
-### Community 253 - "ChatbotEditor"
+### Community 253 - "@supabase/ssr"
 Cohesion: 0.13
-Nodes (22): checkAdmin(), deleteUser(), getSupabase(), toggleBanUser(), updateUserRole(), checkSuperAdmin(), getAdminSupabase(), getChatbotConfig() (+14 more)
+Nodes (19): @supabase/ssr@^0.7.0, @supabase/ssr, checkAdmin(), deleteUser(), getSupabase(), toggleBanUser(), updateUserRole(), AdminSidebar() (+11 more)
 
 ### Community 254 - "Book-tally pipeline — design spec (lead-authored; agents implement against this)"
 Cohesion: 0.11
@@ -1753,25 +1738,21 @@ Nodes (16): 1. Data, 2. Models and settings, 3. Job 1: who is the same person?, 
 Cohesion: 0.20
 Nodes (9): Confirmed NDE set (isNde = clear_nde, 6,454 videos), Deceased-relative encounters (1,972 videos), greeter_stats.py (read-only PostgREST stats), Kerr et al. (2014) end-of-life dreams and visions, Motion graphics briefs (GFX-0 to GFX-9), nde_analysis.entities encounters (entity_type, identity, emotional_quality), aggregate.mjs (offline stats), ATLAS-stats.md curated stats reading (+1 more)
 
-### Community 256 - "[token]/page.tsx"
-Cohesion: 0.38
-Nodes (6): respondToIntroAction(), dynamic, IntroPage(), metadata, IntroResponse(), respond()
+### Community 256 - "analyze-logic.ts"
+Cohesion: 0.12
+Nodes (25): addCounts(), analyse(), complementary(), contradictionCandidates(), ContradictionCounts, Counts, Figures, figuresOf() (+17 more)
 
 ### Community 257 - "make_difflib_fixtures.py"
 Cohesion: 0.23
 Nodes (8): add(), blocks(), build(), rule(), runs(), toks(), uniq(), vocab_words()
 
 ### Community 258 - "uap-blog-article.ts"
-Cohesion: 0.10
-Nodes (32): maxDuration, POST(), streamResponse(), ArticleDraft, publishDraft(), stripMarkdownLinks(), filterOverusedCitations(), ArticleReference (+24 more)
+Cohesion: 0.09
+Nodes (36): APPLY, main(), maxDuration, POST(), streamResponse(), ArticleDraft, publishDraft(), sanitizeMarkdownLinks() (+28 more)
 
 ### Community 259 - "uap-knowledge-batch.ts"
 Cohesion: 0.10
-Nodes (28): args, batchCost(), collectResults(), DRY_RUN, LIMIT, main(), MAX_WAIT_MIN, MODEL (+20 more)
-
-### Community 260 - "logo-preview/page.tsx"
-Cohesion: 0.60
-Nodes (5): LogoPreviewPage(), PreviewFooter(), PreviewHeader(), PreviewMobileHeader(), PreviewMobileSheet()
+Nodes (25): args, batchCost(), collectResults(), DRY_RUN, LIMIT, main(), MAX_WAIT_MIN, MODEL (+17 more)
 
 ### Community 261 - "The 81 questions"
 Cohesion: 0.11
@@ -1779,11 +1760,11 @@ Nodes (17): Book-tally codebook, v1, Children, Decisions recorded (owner, 2026-1
 
 ### Community 262 - "core.ts"
 Cohesion: 0.05
-Nodes (62): approxTokens(), Arm, ARM_ENV, ARMS, ArmScore, costUsd(), Estimate, estimate() (+54 more)
+Nodes (64): approxTokens(), Arm, ARM_ENV, ARMS, ArmScore, buildPage(), costUsd(), Estimate (+56 more)
 
-### Community 263 - "resources/page.tsx"
-Cohesion: 0.53
-Nodes (5): BookCard(), metadata, ResourceCard(), ResourcesPage(), SectionHeader()
+### Community 263 - "logQuota"
+Cohesion: 0.15
+Nodes (21): GET(), getAdminSupabase(), normalizeNdeErrorPattern(), POST(), GET(), handleAudit(), POST(), logQuota() (+13 more)
 
 ### Community 264 - "env (6)"
 Cohesion: 0.22
@@ -1807,7 +1788,7 @@ Nodes (9): UAP book direction 9: The Ocean Below the Sky, UAP book direction 8: 
 
 ### Community 269 - "serializeJsonLd"
 Cohesion: 0.04
-Nodes (61): AuthorData, AuthorPage(), AUTHORS, buildClient(), dynamic, BlogCategoryPage(), BlogPost, CATEGORY_COLORS (+53 more)
+Nodes (56): AuthorData, AuthorPage(), AUTHORS, buildClient(), dynamic, CautionBox(), InfoCard(), metadata (+48 more)
 
 ### Community 270 - "The Accidental Mystic (book manuscript)"
 Cohesion: 0.25
@@ -1817,21 +1798,21 @@ Nodes (7): Anita Moorjani (father: go back), Book Outline and Key Ideas/Stories,
 Cohesion: 0.20
 Nodes (10): steps, name, run, uses, with, cache, cache-dependency-path, key (+2 more)
 
-### Community 272 - "logQuota"
+### Community 272 - "hasValidCronSecret"
 Cohesion: 0.06
-Nodes (59): main(), parseArgs(), main(), EXCLUDED_VIDEOS, main(), supabase, GET(), getAdminSupabase() (+51 more)
+Nodes (53): main(), POST(), supabase, GET(), maxDuration, dynamic, maxDuration, POST() (+45 more)
 
-### Community 273 - "ElementStatus"
-Cohesion: 0.40
-Nodes (5): ElementGroup, ElementStatus, FinalElement, ParsedElement, RawItem
+### Community 273 - "uap-encounter-context.ts"
+Cohesion: 0.15
+Nodes (21): cleanText(), ConnectedCasesList(), isStated(), LocationCard(), MilitaryCard(), UapEncounterContextCard(), UapEncounterContextCardProps, ConnectedCase (+13 more)
 
 ### Community 274 - "VizPageShell"
 Cohesion: 0.24
 Nodes (15): ChannelConstellationGraph(), makeAxis(), makeLabel(), GlobeGraph(), HynekSpaceGraph(), makeAxis(), makeLabel(), NdeElementGraph() (+7 more)
 
-### Community 276 - "devDependencies"
-Cohesion: 0.10
-Nodes (20): devDependencies, eslint@^9.39.4, eslint-config-next@^16.2.9, postcss@^8, ts-node@^10.9.2, @types/node@^20, @types/react@^18, @types/react-dom@^18 (+12 more)
+### Community 276 - "Advisory AI Review Integration"
+Cohesion: 0.60
+Nodes (5): Advisory AI Review Integration, Consciousness & Cognition Alteration Framework, Ontological Shock Rating, The Oz Factor (Jenny Randles), Screen Memory
 
 ### Community 277 - "verify_clips.py clip verification"
 Cohesion: 0.22
@@ -1846,8 +1827,8 @@ Cohesion: 0.29
 Nodes (6): API key, Hand-off: where the book-tally run stands (2026-11-18), LATEST (2026-11-18, evening): read this before the older sections below, Next steps (in order), Owner's decisions, State of the shared DB (staging and production share one DB)
 
 ### Community 280 - "rate-limit.ts"
-Cohesion: 0.06
-Nodes (46): nde_chat_logs table, OpenAI text-embedding-3-small, Infrastructure (Next.js, Supabase pgvector, OpenAI), getServiceClient(), PATCH(), PatchSchema, POST(), PostSchema (+38 more)
+Cohesion: 0.08
+Nodes (34): getServiceClient(), PATCH(), PatchSchema, POST(), PostSchema, RATE_LIMIT, BodySchema, EMAIL_LIMIT (+26 more)
 
 ### Community 281 - "score.py"
 Cohesion: 0.16
@@ -1857,37 +1838,45 @@ Nodes (10): choices(), cond(), slug(), strip_md(), yn(), align(), get(), norm() 
 Cohesion: 0.29
 Nodes (8): createTable(), createTableIfNotExists(), dropTable(), listTables(), loadTable(), namespaceToPath2(), tableExists(), updateTable()
 
-### Community 283 - "difflib.ts"
-Cohesion: 0.70
-Nodes (4): findLongestMatch(), indexB(), matchingBlocks(), mergeAdjacent()
-
 ### Community 284 - ""node_modules/@supabase/supabase-js/node (5)"
 Cohesion: 0.46
 Nodes (8): "node_modules/@supabase/supabase-js/node_modules/@supabase/auth-js/dist/main/lib/errors.js"(), isAuthApiError(), isAuthError(), isAuthImplicitGrantRedirectError(), isAuthPKCECodeVerifierMissingError(), isAuthRetryableFetchError(), isAuthSessionMissingError(), isAuthWeakPasswordError()
+
+### Community 285 - "useAudioCrossfade.ts"
+Cohesion: 0.40
+Nodes (3): CueConfig, useAudioCrossfade(), VoiceLineConfig
 
 ### Community 286 - "admin/intake/page.tsx"
 Cohesion: 0.22
 Nodes (7): IntakePage(), IntakeResult, IntakeStep, JobRecord, resultBadge, StepStatusIcon(), TERMINAL_STATUSES
 
+### Community 287 - "s7-pipeline.test.ts"
+Cohesion: 0.14
+Nodes (18): RawAlignment, RawS7Data, Loaded, frozenCommitIn(), frozenPlanCommit(), ReportMeta, makeWorld(), addDetail() (+10 more)
+
 ### Community 288 - "generate-penny-audio.ts"
 Cohesion: 0.16
 Nodes (17): AMBIENT_LOOPS, main(), VOICE_LINES, ElevenLabsSoundEffectResponse, GeneratedAudio, generateExperienceAudio(), generateWithElevenLabs(), getSupabaseAdmin() (+9 more)
+
+### Community 289 - "admin/uap/blog/page.tsx"
+Cohesion: 0.13
+Nodes (16): AdminUapBlogPage(), BlogRow, CATEGORY_COLORS, CATEGORY_LABELS, dynamic, metadata, UapPublishToggleButton(), DeletePostButton() (+8 more)
 
 ### Community 290 - "draft"
 Cohesion: 0.12
 Nodes (16): APP_DIRECT_URL, CRON_SECRET, jobs, send, name, on, schedule, workflow_dispatch (+8 more)
 
-### Community 291 - "claudeChat"
-Cohesion: 0.21
-Nodes (9): BLOG_CLAUDE_MODEL, claudeChat(), ClaudeChatArgs, ClaudeChatResult, getClient(), withPrefix(), base, h (+1 more)
+### Community 291 - "greyson.ts"
+Cohesion: 0.16
+Nodes (14): runBatchAnalysis(), supabase, dynamic, GET(), maxDuration, supabase, analyzeGreysonScore(), getOpenAIClient() (+6 more)
 
 ### Community 292 - "domains.ts"
 Cohesion: 0.25
 Nodes (4): Domain, DOMAIN_CONFIGS, DomainConfig, UapTrack
 
-### Community 293 - "assemble"
-Cohesion: 0.20
-Nodes (7): headPair(), assemble(), v3Ruling(), finalAttempt(), normTerm(), rulingOf(), yearsBetween()
+### Community 293 - "assemble.ts"
+Cohesion: 0.08
+Nodes (31): DatePattern, DatePrecision, extractStatedDate(), format(), fromCueText(), MONTHS, PATTERNS, plausible() (+23 more)
 
 ### Community 294 - "NDE Experience Engine"
 Cohesion: 0.25
@@ -1938,20 +1927,28 @@ Cohesion: 0.16
 Nodes (15): ces_dashboard view, ces_feedback table (Customer Effort Score), POST/PATCH /api/ces-feedback, ces_path_breakdown view, nps_feedback table, CesFeedbackWidget(), handleDismiss(), handleTabClick() (+7 more)
 
 ### Community 306 - "[slug]/route.ts"
-Cohesion: 0.10
-Nodes (28): Academic researcher voice, Questions Synthesis Prompt v1 (Academic Researcher, archived), JSON output (shortAnswer + 3 paragraphs), Malcolm Gladwell as best friend voice (8th-grade level), anthropic/claude-sonnet-4-5 via OpenRouter (temp 0.7), Questions Synthesis Prompt v2 (Compassionate Friend, active), JSON output (shortAnswer + 3 paragraphs), dynamic (+20 more)
+Cohesion: 0.09
+Nodes (30): Academic researcher voice, Questions Synthesis Prompt v1 (Academic Researcher, archived), JSON output (shortAnswer + 3 paragraphs), Malcolm Gladwell as best friend voice (8th-grade level), anthropic/claude-sonnet-4-5 via OpenRouter (temp 0.7), Questions Synthesis Prompt v2 (Compassionate Friend, active), JSON output (shortAnswer + 3 paragraphs), dynamic (+22 more)
 
-### Community 308 - "lucide-react"
-Cohesion: 0.03
-Nodes (51): lucide-react, ContactForm(), AboutNewPage(), metadata, PLATFORM_FEATURES, RESEARCH_DOMAINS, VALUES, BlogEditPage() (+43 more)
+### Community 307 - "Recorder"
+Cohesion: 0.19
+Nodes (17): AUDIO_TYPES, fmt(), pickMimeType(), Recorder(), pause(), record(), releaseDevices(), resume() (+9 more)
+
+### Community 308 - "MusicVideoBanner.tsx"
+Cohesion: 0.19
+Nodes (17): FeaturedVideoPlayer(), play(), FeaturedVideoPlayerProps, MusicVideoBanner(), MusicVideoCard(), MusicVideoStrip(), DialogContent, DialogDescription (+9 more)
 
 ### Community 309 - "S3 model test: which cheap model splits details best (design, 2026-12-09)"
 Cohesion: 0.17
 Nodes (11): Arms (each on the same 10 tellings), Cost of the test (estimate; exact numbers come from --estimate before each paid step), Decision rule (fixed before any arm runs; the owner may change it now, not after), Order and gates, Prices (USD per million tokens; checked 2026-12-09 on the providers' own pages), S3 model test: which cheap model splits details best (design, 2026-12-09), Scoring, The 10 tellings (+3 more)
 
 ### Community 311 - "Retelling Study: code (S0 snapshot, S1 prepare, S2 segment, S3 extract, S4 align)"
-Cohesion: 0.10
-Nodes (20): §8a pilot marking (S6), Commands, in order, Commands, per stage, for the pilot, Database objects, Known limits, Marks in `rt_marks`, Model settings, NDE elements study (`el/`) (+12 more)
+Cohesion: 0.12
+Nodes (16): §8a pilot marking (S6), Commands, in order, Commands, per stage, for the pilot, Database objects, Known limits, Marks in `rt_marks`, Model settings, Points the protocol leaves open (decided in code, listed for review) (+8 more)
+
+### Community 312 - "checklist.ts"
+Cohesion: 0.12
+Nodes (16): AGE_PATTERN, CAUSES, codesOfGroup(), ELEMENT_BY_CODE, ELEMENT_GROUPS, ElementDef, ElementGroup, ElementStatus (+8 more)
 
 ### Community 313 - "Book 1: You Do Not Have to Die to Know Me"
 Cohesion: 0.21
@@ -1969,17 +1966,21 @@ Nodes (6): De-duplication by matched-document Jaccard overlap (>0.72), Interview
 Cohesion: 0.24
 Nodes (8): UapIntelligenceGraph, UapIntelligencePage(), CATEGORIES, DEFAULT_ENABLED, GraphData, IntelEdge, IntelNode, SUB_TYPE_LABELS
 
-### Community 317 - "dotenv"
-Cohesion: 0.03
-Nodes (49): { createClient }, { OpenAI }, supabase, openai, supabase, supabase, dotenv, fetchAllPlaylistVideoIds() (+41 more)
+### Community 317 - "@supabase/supabase-js"
+Cohesion: 0.04
+Nodes (41): supabase, @supabase/supabase-js, fetchAllPlaylistVideoIds(), main(), supabase, supabase, QuestionRow, QUESTIONS (+33 more)
 
 ### Community 318 - "Sensitivity and accuracy checklist"
 Cohesion: 0.29
 Nodes (5): 988 / findahelpline crisis line, David Parker after-death communication, Experience asset pipeline (image, audio, TTS), Experience content warning gate (988 link), Penny anaphylaxis demo (Through the Void)
 
+### Community 319 - "Environment Variables"
+Cohesion: 0.14
+Nodes (15): External API Integrations, OpenAI integration, Supabase integration, Environment Variables, Blog pipeline keys (OPENROUTER_API_KEY, TAVILY_API_KEY, FAL_API_KEY), CRON_SECRET, Intake pipeline keys (SUPADATA_API_KEY, YOUTUBE_API_KEY), OPENAI_API_KEY (+7 more)
+
 ### Community 320 - "answers.ts"
 Cohesion: 0.11
-Nodes (20): envelopeSchemaOf(), invalid(), itemSchemaOf(), parseAnswers(), failAll(), ParseResult, STANCES, typeMatches() (+12 more)
+Nodes (22): envelopeSchemaOf(), invalid(), itemSchemaOf(), parseAnswers(), failAll(), ParseContext, ParseResult, STANCES (+14 more)
 
 ### Community 321 - "S4 fix: design and estimate (draft 2, after independent review, 2026-12-09)"
 Cohesion: 0.11
@@ -1989,9 +1990,9 @@ Nodes (18): 1. What failed, 2. Design: align-v3, 3. Re-pilot, 4. Estimate (re-pi
 Cohesion: 0.40
 Nodes (4): corpus-atlas CLI tools, NODE_USE_ENV_PROXY=1 requirement, Section digests (20 batches per section), Book Ideas, Round 1 (from the Corpus Atlas)
 
-### Community 323 - "blog-research.ts"
-Cohesion: 0.16
-Nodes (16): ALL_RESEARCH_DOMAINS, getCitationUsageCounts(), getOverusedUrls(), getTavilyApiKey(), doiToUrl(), NoeticMapPaper, NoeticMapSearchResponse, searchNoeticMap() (+8 more)
+### Community 323 - "NDE elements study: design (draft for the owner's review)"
+Cohesion: 0.12
+Nodes (15): 10. Sources and what was checked, 1. Why this study, 2. The checklist, 2a. The 16 Greyson NDE Scale topics (Greyson 1983), 2b. Other well-documented features, 2c. Distressing features (Greyson & Bush 1992; Bush & Greyson 2014), 2d. Story frame (not NDE elements; used for grouping, not for retention), 3. What the model answers per telling (+7 more)
 
 ### Community 324 - "Shareable OG Stats Card & SVG Badge"
 Cohesion: 0.40
@@ -2000,10 +2001,6 @@ Nodes (5): Claim Your Channel Flow (deferred), Automated Daily Fact Card (uap_da
 ### Community 325 - "verify_clips.py"
 Cohesion: 0.44
 Nodes (5): check(), lines(), main(), mmss(), words()
-
-### Community 326 - "AdminClassifierReview"
-Cohesion: 0.22
-Nodes (3): AdminClassifierReview(), ClassifiedVideo, Filters
 
 ### Community 327 - "Novel corpus: first-person YouTube video"
 Cohesion: 0.40
@@ -2025,9 +2022,9 @@ Nodes (5): getNextPage(), getPaginatedItems(), hasNextPage(), maybeObj(), nextPa
 Cohesion: 0.50
 Nodes (3): "node_modules/@supabase/supabase-js/node_modules/@supabase/auth-js/dist/main/lib/web3/ethereum.js"(), createSiweMessage(), getAddress()
 
-### Community 332 - "ChannelScorecard.tsx"
-Cohesion: 0.29
-Nodes (9): AXES, ChannelFocusChart(), ChannelFocusChartProps, ChannelFocusData, formatRatio(), getFocusLabel(), getPoint(), GRID_STEPS (+1 more)
+### Community 332 - "el-analyze.test.ts"
+Cohesion: 0.21
+Nodes (10): TellingData, FinalAnswer, A, answer(), B, many(), Opt, person() (+2 more)
 
 ### Community 333 - "uap/intake/page.tsx"
 Cohesion: 0.25
@@ -2037,9 +2034,9 @@ Nodes (6): IntakeResult, IntakeStep, JobRecord, resultBadge, StepStatusIcon(), U
 Cohesion: 0.20
 Nodes (5): AggregateStats, Channel, QueueStats, ScannerAdminPage(), StatCard()
 
-### Community 335 - "Environment Variables"
-Cohesion: 0.14
-Nodes (15): External API Integrations, OpenAI integration, Supabase integration, Environment Variables, Blog pipeline keys (OPENROUTER_API_KEY, TAVILY_API_KEY, FAL_API_KEY), CRON_SECRET, Intake pipeline keys (SUPADATA_API_KEY, YOUTUBE_API_KEY), OPENAI_API_KEY (+7 more)
+### Community 335 - "uap-event-backfill.ts"
+Cohesion: 0.31
+Nodes (8): args, extractYear(), fetchAllWithEvents(), LIMIT, main(), mapEventType(), normalizeEventName(), toSlug()
 
 ### Community 336 - "people/[slug]/page.tsx"
 Cohesion: 0.33
@@ -2050,32 +2047,40 @@ Cohesion: 0.25
 Nodes (7): Check of this copy, Duplicate-check rounds 1 and 2: how the pairs were chosen, and how to rerun it, Folders, Inputs: why they are frozen copies, Round 1 (49 of 50 pairs marked; NOT used to set the rule), Round 2 (26 pairs marked; set the rule), The new rule
 
 ### Community 338 - "wrapAiClient"
-Cohesion: 0.04
-Nodes (67): main(), processBatch(), supabase, checkAuth(), dynamic, getSupabaseAdmin(), maxDuration, POST() (+59 more)
+Cohesion: 0.05
+Nodes (57): getOpenAIClient(), getServiceClient(), POST(), RATE_LIMIT, ClassificationResult, classifyExperience(), getOpenAIClient(), analyzeCoreElements() (+49 more)
 
-### Community 339 - "s7/model.ts"
-Cohesion: 0.10
-Nodes (31): ContradictionFlow, PartCount, RawAlignment, RawPlan, RawSnapshotRow, RowFlow, RULING_OF_ANSWER, DAYS_PER_YEAR (+23 more)
+### Community 339 - "exploratory.ts"
+Cohesion: 0.11
+Nodes (42): Not built (clearly marked in the report and the code), S7 analysis (`s7/`), What the loader reads, analyse(), S7Results, confirmatory(), ConfirmatoryResults, codeShares() (+34 more)
 
-### Community 340 - "UnsubscribeContent"
-Cohesion: 0.18
-Nodes (8): ALL_LISTS, FREQ_OPTIONS, ListState, Shell(), UnsubscribeContent(), handleEmailLookup(), mergeSubscriptions(), UnsubscribePage()
+### Community 340 - "seed-questions-bulk.ts"
+Cohesion: 0.25
+Nodes (7): normalize(), QuestionRow, questions, rows, SERVICE_KEY, supabase, SUPABASE_URL
+
+### Community 342 - "viz-compute-uap-phenomenology.ts"
+Cohesion: 0.29
+Nodes (6): CATEGORY_COLORS, extractTags(), LABEL_MAP, main(), PhenomBreakdown, sb
 
 ### Community 343 - "Project Profound"
 Cohesion: 0.50
 Nodes (3): Hard problem of consciousness, Project Profound Methodology Summary, Project Profound
 
-### Community 344 - "jobs.ts"
-Cohesion: 0.09
-Nodes (26): dynamic, maxDuration, POST(), dynamic, GET(), maxDuration, maxDuration, POST() (+18 more)
+### Community 344 - "warm-questions.ts"
+Cohesion: 0.39
+Nodes (7): CONCURRENCY, DRY_RUN, main(), pad(), sleep(), supabase, warmQuestion()
+
+### Community 346 - "search3/route.ts"
+Cohesion: 0.50
+Nodes (7): fetchFacets(), getOpenAIClient(), getSupabaseClient(), handleKeywordSearch(), handleSemanticSearch(), POST(), RATE_LIMIT
 
 ### Community 347 - "Contact Experience Triad (CET)"
 Cohesion: 0.14
 Nodes (12): UAP Contact Experience Triad (UAP-CET), UAP Channel-Level Scoring (archetypes, personality code), Contact Experience Triad (CET), Encounter Segmentation (per-experiencer blocks), Hynek (1972) The UFO Experience, Experiencer name deduplication (fuzzy + LLM), NDE Transformation Index (NDE-TI, 10 domains, 0-50), UAP-specific passes (Program Intelligence, UAP Phenomenology, Encounter Context) (+4 more)
 
-### Community 348 - "operations-dashboard.tsx"
-Cohesion: 0.24
-Nodes (10): fmtNum(), fmtUsd(), OperationsDashboard(), ProcessCard(), QuotaBar(), StatCard(), metadata, OperationsPage() (+2 more)
+### Community 348 - "05-audit-packets.mjs"
+Cohesion: 0.29
+Nodes (5): dir, docs, manifest, { places }, ROOT
 
 ### Community 349 - "NdeScannerQueuePage"
 Cohesion: 0.15
@@ -2089,17 +2094,25 @@ Nodes (13): BUCKET_LABELS, CONTENT_COLORS, CONTENT_LABELS, ContentDNAData, Conte
 Cohesion: 0.67
 Nodes (3): AddToCollectionButton, FavoriteButton, SearchResultCard
 
+### Community 353 - "seed-questions-v2.ts"
+Cohesion: 0.33
+Nodes (6): QuestionDef, questions, Row, sb, seed(), slugify()
+
+### Community 355 - "uap-seed-questions.ts"
+Cohesion: 0.40
+Nodes (5): QuestionInput, QUESTIONS, seed(), slugify(), supabase
+
 ### Community 359 - "UapScannerQueuePage"
 Cohesion: 0.15
 Nodes (6): normalizeError(), QueueItem, QueueResponse, STATUS_TABS, statusColor, UapScannerQueuePage()
 
+### Community 360 - "clear-next-cache.js"
+Cohesion: 0.40
+Nodes (4): dir, fs, path, e()
+
 ### Community 364 - "ces/page.tsx"
 Cohesion: 0.25
 Nodes (5): CesDashboardPage(), DashboardRow, FeedbackRow, getServiceClient(), PathRow
-
-### Community 366 - "dates.ts"
-Cohesion: 0.21
-Nodes (11): DatePattern, DatePrecision, extractStatedDate(), format(), fromCueText(), MONTHS, PATTERNS, plausible() (+3 more)
 
 ### Community 368 - "countries/route.ts"
 Cohesion: 0.47
@@ -2109,17 +2122,9 @@ Nodes (5): GET(), revalidate, topoToGeo(), decodeArc(), decodeRing()
 Cohesion: 0.24
 Nodes (7): Cross-Domain UNION Views (all_experiences, all_embeddings), Database Capacity (27 GB on 8 GB plan), Expansion Risk Analysis, all_experiences_view SQL View, Common Semantic Analysis Columns, Discovery: Project Profound Expansion (Gemini), Gemini Phased Roadmap (MVP to Community)
 
-### Community 377 - "00-dump-corpus.mjs"
-Cohesion: 0.22
-Nodes (7): byId, env, ids, outPath, ROOT, sb, ws
-
-### Community 380 - "sanitizeMarkdownLinks"
-Cohesion: 0.39
-Nodes (5): APPLY, main(), sanitizeMarkdownLinks(), findContentDamage(), gatePublishStatus()
-
-### Community 382 - "seed-questions-bulk.ts"
-Cohesion: 0.14
-Nodes (15): normalize(), QuestionRow, questions, rows, SERVICE_KEY, supabase, SUPABASE_URL, dryRun (+7 more)
+### Community 382 - "uap-seed-events.ts"
+Cohesion: 0.33
+Nodes (8): dryRun, EventSeed, fuzzyMatch(), main(), normalizeForMatch(), resolveContacteeIds(), supabase, WELL_KNOWN_EVENTS
 
 ### Community 384 - "uap-reanalyze-batch.mjs"
 Cohesion: 0.29
@@ -2129,25 +2134,21 @@ Nodes (6): args, __dirname, DRY_RUN, main(), sleep(), supabase
 Cohesion: 0.29
 Nodes (7): args, DAYS, __dirname, DRY_RUN, generateFactPool(), main(), supabase
 
-### Community 403 - "tailwindcss"
-Cohesion: 0.29
-Nodes (6): tailwindcss-animate@^1.0.7, @tailwindcss/typography@^0.5.19, tailwindcss@^3.4.1, tailwindcss, tailwindcss-animate, @tailwindcss/typography
-
 ## Ambiguous Edges - Review These
 - `The Other Side NDE (channel)` → `Carrie Kohan`  [AMBIGUOUS]
   research/corpus-atlas/appendix-top-lists.md · relation: references
 - `UAP Contact Transformation Index (UAP-CTI)` → `UAP-CTI (methodology summary)`  [AMBIGUOUS]
   methodology/METHODOLOGY.md · relation: references
+- `Infrastructure (Next.js, Supabase pgvector, OpenAI)` → `Cloudflare 100s timeout constraint`  [AMBIGUOUS]
+  docs/workflows/video_processing.md · relation: conceptually_related_to
 - `UAP Evidence Strength Scale (UAP-ESS)` → `UAP-ESS (methodology summary)`  [AMBIGUOUS]
   methodology/METHODOLOGY.md · relation: references
-- `UAP Intake Orchestrator (uap-intake.ts)` → `UAP Pipeline Execution Order`  [AMBIGUOUS]
-  directives/PRD.md · relation: conceptually_related_to
-- `Cloudflare 100s timeout constraint` → `Infrastructure (Next.js, Supabase pgvector, OpenAI)`  [AMBIGUOUS]
-  docs/workflows/video_processing.md · relation: conceptually_related_to
-- `UAP Content Classifier (classify-uap.ts)` → `Content Classifier Requirement (Claude prefill)`  [AMBIGUOUS]
-  directives/ARCHITECTURE.md · relation: implements
 - `Supabase Vault secrets (uap_processor_url, uap_processor_cron_secret)` → `Oracle Crontab Schedule`  [AMBIGUOUS]
   docs/IMPROVEMENT_PLAN.md · relation: conceptually_related_to
+- `UAP Intake Orchestrator (uap-intake.ts)` → `UAP Pipeline Execution Order`  [AMBIGUOUS]
+  directives/PRD.md · relation: conceptually_related_to
+- `UAP Content Classifier (classify-uap.ts)` → `Content Classifier Requirement (Claude prefill)`  [AMBIGUOUS]
+  directives/ARCHITECTURE.md · relation: implements
 - `uap_analysis Table` → `PRD Schema Additions (uap_analysis, uap_channels, contactees)`  [AMBIGUOUS]
   directives/ARCHITECTURE.md · relation: implements
 - `/admin/* route protection` → `src/proxy.ts middleware (session refresh, admin gate)`  [AMBIGUOUS]
@@ -2155,22 +2156,22 @@ Nodes (6): tailwindcss-animate@^1.0.7, @tailwindcss/typography@^0.5.19, tailwind
 
 ## Knowledge Gaps
 - **335 isolated node(s):** `RFC-6749`, `RFC-4180`, `RFC-4180`, `RFC-4180`, `RFC-4180` (+330 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 4210 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **84 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 4214 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **60 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `@supabase/supabase-js` connect `react` to `@supabase/supabase-js`, `publicUrl`, `UAP Entity Detail Pages`, `ref_path`, `app/page.tsx`, `experiencer/route.tsx`, `uap-reanalyze-all.ts`, `blog-generate-panel.tsx`, `[handle]/page.tsx`, `UAP Knowledge-Base Directories`, `usage-tracker.ts`, `book-tally/lib/supabase.ts`, `weekly-draft/route.ts`, `build-pilot-marking.ts`, `admin-guard.ts`, `DashboardView.tsx`, `unified-site-header.tsx`, `blog-article.ts`, `job3/gold-sheet.ts`, `subtitles-brightdata.ts`, `nde-batch-analysis.ts`, `quiz-lead/route.ts`, `nde_vids table`, `app/questions/[slug]/page.tsx`, `phenomenology-entities.ts`, `pipeline/presentation-stats.ts`, `entity-sync.ts`, `shortmaker/types.ts`, `stats.ts`, `isShareEnabled`, `uap.ts`, `hasValidCronSecret`, `sites.ts`, `isDebugBypass`, `checkRateLimit`, `generate-entity-summaries/route.ts`, `punctuate-uap.ts`, `AllTypesClient.tsx`, `intake-uap.ts`, `cross-domain-data.ts`, `uap/experiencer/page.tsx`, `compute-channel-scores.ts`, `components.tsx`, `extract-names.ts`, `rapid-process.ts`, `rebuild-viz-caches.ts`, `ChannelUniverseMap.tsx`, `normalize-entities.ts`, `uap-batch-knowledge.ts`, `next`, `createClient`, `experiencer-profile.ts`, `cross-domain/page.tsx`, `bulk-generate-contactee-profiles.ts`, `dependencies`, `uap/blog/[slug]/page.tsx`, `uap-contactee-dedup.ts`, `uap/video/[id]/page.tsx`, `blog-story.ts`, `uap-build-canonical-persons.mjs`, `package.json`, `events/page.tsx`, `timeline/page.tsx`, `app/uap/channels/page.tsx`, `search3/route.ts`, `uap-blog-article.ts`, `uap-knowledge-batch.ts`, `serializeJsonLd`, `logQuota`, `rate-limit.ts`, `generate-penny-audio.ts`, `blog-image.ts`, `[slug]/route.ts`, `lucide-react`, `dotenv`, `blog-research.ts`, `people/[slug]/page.tsx`, `wrapAiClient`, `ces/page.tsx`, `00-dump-corpus.mjs`, `sanitizeMarkdownLinks`, `seed-questions-bulk.ts`, `uap-reanalyze-batch.mjs`, `uap-generate-facts.mjs`?**
-  _High betweenness centrality (0.206) - this node is a cross-community bridge._
+- **Why does `@supabase/supabase-js` connect `@supabase/supabase-js` to `react`, `@supabase/supabase-js`, `book-tally/lib/supabase.ts`, `UAP Entity Detail Pages`, `app/page.tsx`, `experiencer/route.tsx`, `shortmaker/types.ts`, `uap-reanalyze-all.ts`, `blog-generate-panel.tsx`, `[handle]/page.tsx`, `UAP Knowledge-Base Directories`, `usage-tracker.ts`, `weekly-draft/route.ts`, `admin-guard.ts`, `DashboardView.tsx`, `03-mine-phrases.mjs`, `unified-site-header.tsx`, `blog-article.ts`, `channels.ts`, `subtitles-brightdata.ts`, `retelling-study/lib/supabase.ts`, `resend.ts`, `nde_vids table`, `app/questions/[slug]/page.tsx`, `phenomenology-entities.ts`, `pipeline/presentation-stats.ts`, `entity-sync.ts`, `build-case.ts`, `stats.ts`, `getBudgetStatus`, `sites.ts`, `nde-batch-analysis.ts`, `checkRateLimit`, `generate-entity-summaries/route.ts`, `openai`, `archetypes.ts`, `job1/logic.ts`, `intake-uap.ts`, `cross-domain-data.ts`, `uap/experiencer/page.tsx`, `compute-channel-scores.ts`, `components.tsx`, `CliError`, `uap-batch-triad.ts`, `rapid-process.ts`, `rebuild-viz-caches.ts`, `chat-compassionate/route.ts`, `ChannelUniverseMap.tsx`, `normalize-entities.ts`, `uap-batch-knowledge.ts`, `audience.ts`, `buildFingerprint`, `next`, `createClient`, `experiencer-profile.ts`, `cross-domain/page.tsx`, `bulk-generate-contactee-profiles.ts`, `package.json`, `uap/blog/[slug]/page.tsx`, `uap-contactee-dedup.ts`, `uap/video/[id]/page.tsx`, `blog-story.ts`, `ref_path`, `uap-build-canonical-persons.mjs`, `uap.ts`, `uap-tick.ts`, `pipeline.test.ts`, `publicUrl`, `admin/blog/[id]/route.ts`, `uap-blog-article.ts`, `uap-knowledge-batch.ts`, `logQuota`, `serializeJsonLd`, `hasValidCronSecret`, `rate-limit.ts`, `generate-penny-audio.ts`, `admin/uap/blog/page.tsx`, `greyson.ts`, `blog-image.ts`, `[slug]/route.ts`, `uap-event-backfill.ts`, `people/[slug]/page.tsx`, `wrapAiClient`, `seed-questions-bulk.ts`, `viz-compute-uap-phenomenology.ts`, `warm-questions.ts`, `search3/route.ts`, `seed-questions-v2.ts`, `uap-seed-questions.ts`, `ces/page.tsx`, `uap-seed-events.ts`, `uap-reanalyze-batch.mjs`, `uap-generate-facts.mjs`?**
+  _High betweenness centrality (0.183) - this node is a cross-community bridge._
 - **What connects `RFC-6749`, `RFC-4180`, `RFC-4180` to the rest of the system?**
   _335 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Bundled Phenomenology Batch Script` be split into smaller, more focused modules?**
   _Cohesion score 0.009574597018543208 - nodes in this community are weakly interconnected._
-- **Why does `next` connect `next` to `cn`, `react`, `[channelId]/page.tsx`, `@supabase/supabase-js`, `publicUrl`, `UAP Entity Detail Pages`, `contacts.ts`, `app/video/[id]/page.tsx`, `app/questions/page.tsx`, `app/page.tsx`, `experiencer/route.tsx`, `uap-reanalyze-all.ts`, `blog-generate-panel.tsx`, `uap-explore/types.ts`, `[handle]/page.tsx`, `UAP Knowledge-Base Directories`, `weekly-draft/route.ts`, `admin-guard.ts`, `DashboardView.tsx`, `share/config.ts`, `unified-site-header.tsx`, `blog-article.ts`, `channels.ts`, `nde-batch-analysis.ts`, `quiz-lead/route.ts`, `app/questions/[slug]/page.tsx`, `phenomenology-entities.ts`, `pipeline/presentation-stats.ts`, `shortmaker/types.ts`, `stats.ts`, `isShareEnabled`, `uap.ts`, `uap-program-intel.ts`, `hasValidCronSecret`, `sites.ts`, `my-experiences/[id]/page.tsx`, `isDebugBypass`, `checkRateLimit`, `generate-entity-summaries/route.ts`, `AllTypesClient.tsx`, `uap/experiencer/page.tsx`, `app/share/actions.ts`, `compute-channel-scores.ts`, `components.tsx`, `hynek-space-graph.tsx`, `rebuild-viz-caches.ts`, `ChannelUniverseMap.tsx`, `NderfAnalysisSection.tsx`, `normalize-entities.ts`, `chat-ui.tsx`, `createClient`, `experience/[slug]/page.tsx`, `experiencer-profile.ts`, `cross-domain/page.tsx`, `afterlife-map.tsx`, `dependencies`, `uap/blog/[slug]/page.tsx`, `EmailCrmClient`, `experience/types.ts`, `admin/share/actions.ts`, `uap/video/[id]/page.tsx`, `package.json`, `events/page.tsx`, `timeline/page.tsx`, `app/uap/channels/page.tsx`, `search3/route.ts`, `ChatbotEditor`, `[token]/page.tsx`, `uap-blog-article.ts`, `logo-preview/page.tsx`, `resources/page.tsx`, `uap-timeline-graph.tsx`, `serializeJsonLd`, `logQuota`, `rate-limit.ts`, `uap-phenomenology-graph.tsx`, `globe-graph.tsx`, `nde-element-graph.tsx`, `ces-feedback-widget.tsx`, `[slug]/route.ts`, `lucide-react`, `uap-intelligence-graph.tsx`, `ChannelScorecard.tsx`, `admin/scanner/page.tsx`, `people/[slug]/page.tsx`, `wrapAiClient`, `UnsubscribeContent`, `jobs.ts`, `ces/page.tsx`, `countries/route.ts`?**
-  _High betweenness centrality (0.126) - this node is a cross-community bridge._
+- **Why does `vitest` connect `ref_path` to `chat-compassionate/route.ts`, `uap-blog-article.ts`, `react`, `job2/rollup.ts`, `Db`, `lib/config.ts`, `book-tally/lib/supabase.ts`, `core.ts`, `@supabase/supabase-js`, `audience.ts`, `logQuota`, `serializeJsonLd`, `contacts.ts`, `score-pilot.ts`, `hasValidCronSecret`, `experiencer/route.tsx`, `rate-limit.ts`, `usage-tracker.ts`, `export-review.ts`, `weekly-draft/route.ts`, `build-pilot-marking.ts`, `flags.ts`, `s7-pipeline.test.ts`, `marking-logic.ts`, `createClient`, `greyson.ts`, `el-pipeline.test.ts`, `unified-site-header.tsx`, `s4/logic.ts`, `v4-stage.ts`, `cost.ts`, `engine.ts`, `v4-logic.ts`, `blog-article.ts`, `job3/gold-sheet.ts`, `s7-review.test.ts`, `[slug]/route.ts`, `subtitles-brightdata.ts`, `MusicVideoBanner.tsx`, `detail-rule.test.ts`, `confirmatory.ts`, `phenomenology-entities.ts`, `answers.ts`, `channels.ts`, `package.json`, `batch.ts`, `uap/blog/[slug]/page.tsx`, `job2-haiku.test.ts`, `el-analyze.test.ts`, `language-cap-pairs.test.ts`, `uap.ts`, `plan.ts`, `import-pilot-marks.ts`, `wrapAiClient`, `exploratory.ts`, `sites.ts`, `my-experiences/[id]/page.tsx`, `split-stage.ts`, `shortmaker-research.test.ts`, `pilot-report.ts`, `execute.ts`, `job1/logic.ts`, `lib/snapshot.ts`, `pipeline.test.ts`, `CliError`, `components.tsx`, `el-suppression.test.ts`?**
+  _High betweenness centrality (0.154) - this node is a cross-community bridge._
 - **Should `cn` be split into smaller, more focused modules?**
-  _Cohesion score 0.0288812428318215 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.030371203599550055 - nodes in this community are weakly interconnected._
 
 ### Low-confidence Hints
 _AMBIGUOUS edges — the extractor was unsure. Verify before acting on these._
