@@ -310,3 +310,8 @@ check allows only S0 to S7), with their own run ids.
   outside the item's answers. `--out` of the analysis and marking scripts must lie under `scripts/retelling-study/out/`.
 - **Elements runs are not S3 runs.** Every reader that takes an S3 run (S3 upstream checks, S4 planning, the S3 cards,
   the pilot marking and the full-run audit builders) refuses a run marked `params.elements`.
+
+**OpenAI run of the same pilot (2026-12-11).** Only the model changes: the same plan (98 tellings, whole transcripts, `--s2-run`), prompt, schema, max-output sizing,
+effort and retry rules, through the OpenAI Batch API (`lib/openai-batch.ts`; README "OpenAI model"). Not removable: OpenAI's own prompt caching (cost can only be lower than
+estimated), the provider-specific meaning of `effort: medium`, and the estimate's characters / 3.5 token count (no free count call on that path). A model difference in E1 to E4
+or in the analysis is therefore a model difference, not a pipeline difference.

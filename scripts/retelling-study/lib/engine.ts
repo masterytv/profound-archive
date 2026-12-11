@@ -209,6 +209,8 @@ export interface EstimateOptions {
   client: Anthropic | null;
   dryRun: boolean;
   budgetUsd: number | undefined;
+  /** 'openai': no token-count call exists on that path, so the input is always counted as characters / 3.5 (never an API call). Default 'anthropic'. */
+  provider?: 'anthropic' | 'openai';
 }
 
 export interface EstimateOutcome {
@@ -221,7 +223,7 @@ export interface EstimateOutcome {
 }
 
 export async function estimateRun(ctx: EngineCtx, def: StageDef, o: EstimateOptions): Promise<EstimateOutcome> {
-  const useApi = o.client !== null && !o.dryRun;
+  const useApi = o.client !== null && !o.dryRun && o.provider !== 'openai';
   const lines: string[] = [];
   const items: EstItem[] = [];
   let pending: BuiltRequest[] = [];
@@ -248,7 +250,9 @@ export async function estimateRun(ctx: EngineCtx, def: StageDef, o: EstimateOpti
   }
   const committed = await committedSpendUsd(ctx.db, def.runId);
   const budget = checkBudget(est, o.budgetUsd, committed);
-  const tokenMethod = useApi ? `countTokens on all ${items.length} requests (free endpoint, no spend)` : `characters / 3.5 approximation, no API call (${o.dryRun ? '--dry-run' : 'no client'})`;
+  const tokenMethod = useApi ? `countTokens on all ${items.length} requests (free endpoint, no spend)`
+    : o.provider === 'openai' ? `characters / 3.5 approximation, no API call (OpenAI path: no token-count call; this overstates the input a little, and OpenAI's own prompt caching can only lower the bill)`
+    : `characters / 3.5 approximation, no API call (${o.dryRun ? '--dry-run' : 'no client'})`;
   return {
     est, items, fingerprint: fingerprint(lines), tokenMethod, budget,
     promptTokensByKey: Object.fromEntries(items.map((i) => [i.key, i.promptTokens])),

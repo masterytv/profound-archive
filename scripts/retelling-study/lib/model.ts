@@ -45,7 +45,7 @@ export function requestCostUsd(price: ModelPrice, t: TokenCounts): number {
   const usd =
     (t.inputTokens * price.inputPerM +
       (t.cacheWriteTokens ?? 0) * price.inputPerM * CACHE_WRITE_FACTOR +
-      (t.cacheReadTokens ?? 0) * price.inputPerM * CACHE_READ_FACTOR +
+      (t.cacheReadTokens ?? 0) * (price.cachedInputPerM ?? price.inputPerM * CACHE_READ_FACTOR) +
       t.outputTokens * price.outputPerM) / 1_000_000;
   return usd * (1 - BATCH_DISCOUNT);
 }

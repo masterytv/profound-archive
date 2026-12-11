@@ -10,6 +10,8 @@
 export interface ModelPrice {
     inputPerM: number;
     outputPerM: number;
+    /** Cached-input rate when it is not CACHE_READ_FACTOR x inputPerM (OpenAI gpt-6.1-terra bills cached input at 5%). Standard rate, USD per 1M. */
+    cachedInputPerM?: number;
 }
 
 // Shared by the dotted and dash-normalized spellings of each GPT-5.x id below.
@@ -57,6 +59,15 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     'gpt-5-5': GPT_55,
     'gpt-5-mini': { inputPerM: 0.25, outputPerM: 2 },
     'gpt-5-nano': { inputPerM: 0.05, outputPerM: 0.4 },
+    // GPT-6 family. Read on developers.openai.com/api/docs/pricing 2026-12-11 (retelling-study elements study on OpenAI), short context
+    // (<= 272K input tokens), STANDARD rates; the Batch API bills 50% of every rate (halved at the call site, as for Anthropic batches).
+    //   gpt-6-luna:     $0.10 in, $0.01 cached in, $0.50 out   (Batch $0.05 / $0.005 / $0.25)
+    //   gpt-6.1-terra:  $1.00 in, $0.05 cached in, $5.00 out   (Batch $0.50 / $0.025 / $2.50)
+    // Reasoning tokens bill as output. Above 272K input tokens a long-context rate applies that this table does not carry (the research
+    // estimator refuses prompts over its own 100K guard first). Terra is listed under both spellings (normalizeModelKey turns '.' into '-').
+    'gpt-6-luna': { inputPerM: 0.10, outputPerM: 0.50, cachedInputPerM: 0.01 },
+    'gpt-6.1-terra': { inputPerM: 1.00, outputPerM: 5.00, cachedInputPerM: 0.05 },
+    'gpt-6-1-terra': { inputPerM: 1.00, outputPerM: 5.00, cachedInputPerM: 0.05 },
     // Read on developers.openai.com/api/docs/pricing 2026-12-09 (retelling-study S3 model test).
     'gpt-5.4-nano': { inputPerM: 0.20, outputPerM: 1.25 },
     // Direct Google (Gemini API). From a summary of aistudio.google.com/docs/pricing 2026-12-09, not its verbatim text

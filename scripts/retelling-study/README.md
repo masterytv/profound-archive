@@ -1049,6 +1049,20 @@ the S1 to S7 stages are untouched.
   people; a without-answer reason with 1 to 4 tellings is merged into "other reasons"; while that is still 1 to 4 the smallest shown reason is folded in too, so it cannot be got back as tellings minus answered minus the shown reasons. Contradiction candidate
   counts: 1 to 4 people, blanked. Element-level contradiction candidates (F01, F02, X09 / X10) are only
   counted; the pairs with their quotes go to a review file under `out/`.
+- **OpenAI model (`lib/openai-batch.ts`).** The same stage, plan, prompt, schema, `max_tokens` sizing, effort (`medium`), retry rules, parser (`el/logic.ts`) and
+  storage run on OpenAI's Batch API when `RT_MODEL_ELEMENTS` is an OpenAI id (prefix `gpt-`, `o<digit>`, `chatgpt-`; or `--provider openai` on `--estimate`; the choice is
+  recorded in `rt_runs.params.provider` and a stored run keeps it). The shared engine is untouched: `lib/openai-batch.ts` implements the four calls it makes on the
+  Anthropic client (`messages.batches.create / retrieve / list / results`) over OpenAI files + batches (`/v1/responses`), so the pending markers, the guarded submit,
+  custom ids, the retry allowance (10%, up to 2 retries at doubled max output, input paid again), raw responses (`rt_raw_responses`, Anthropic-shaped message plus
+  `usage.reasoning_tokens`; no migration) and cost accounting are the same code. `status: incomplete` with `max_output_tokens` is stored as `stop_reason: max_tokens`
+  (retried at doubled size); an expired or cancelled request is unbilled and retried freely. Prices are the gpt-6 rows of `src/lib/ai/pricing.ts` (standard rate, halved for
+  the Batch API like every batch; the cached-input rate is its own field, `cachedInputPerM`). The estimate counts input as characters / 3.5 (OpenAI has no free count call
+  here) and says so. Differences that cannot be removed: OpenAI caches a shared prompt prefix automatically (the Anthropic run sent `cacheSystem: false`), so the real cost can
+  only be lower than estimated; `effort: medium` is each provider's own setting of how much reasoning is spent (reasoning tokens bill as output and count against the max
+  output); OpenAI's strict structured output is constrained decoding with the same schema (it is already strict-shaped, so nothing is derived: `toStrictSchema` is the identity
+  on it, proved in `tests/openai-batch.test.ts`); no sampling parameter is sent. Commands (pilot, the same 98 tellings):
+  `RT_MODEL_ELEMENTS=<id> npx tsx scripts/retelling-study/el/elements.ts --pilot --run-id <new id> --s2-run rt-s2-pilot-20261207 --estimate --dry-run --budget-usd <cap>`, then without
+  `--dry-run`, then `--submit --budget-usd <cap>` and `--resume` (each with `--pilot --run-id <new id>`). `analyze.ts` and `marking.ts --build` take the new run id unchanged.
 - **Marking** (`el/marking.ts`): builds the pilot checks E1 to E4 under `out/el/<run>/marking/` (gitignored): `items.json` (E1, E2, E4; E2 and E4 carry
   nothing of the model's answers; neutral labels; E1 shows the quote with the words around it; E2 also holds 15 described cells as decoys; E4 lists
   the cause vocabulary and the age format), `items-after.json` (E3, to be shown after E1), `key.json` (never given to a marker), `transcripts.json`

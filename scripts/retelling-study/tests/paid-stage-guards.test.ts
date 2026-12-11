@@ -42,9 +42,22 @@ describe('the only calls that can spend are Message Batches creation; everything
     expect(offenders).toEqual([]);
   });
   it('batches.create is called only from lib/batch-rt.ts (the guarded, marker-first submission)', () => {
-    const offenders = code.filter((f) => /batches\s*\.\s*create\s*\(/.test(strip(readFileSync(f, 'utf8'))) && rel(f) !== 'lib/batch-rt.ts').map(rel);
+    // lib/openai-batch.ts is the OpenAI transport BEHIND that call: it implements client.messages.batches.create over OpenAI's Batch API, so the
+    // study's one guarded submit path (marker first, compare-and-set, cap checks) is the only caller of either.
+    const offenders = code.filter((f) => /batches\s*\.\s*create\s*\(/.test(strip(readFileSync(f, 'utf8'))) && !['lib/batch-rt.ts', 'lib/openai-batch.ts'].includes(rel(f))).map(rel);
     expect(offenders).toEqual([]);
     expect(code.some((f) => rel(f) === 'lib/batch-rt.ts' && /batches\s*\.\s*create\s*\(/.test(readFileSync(f, 'utf8')))).toBe(true);
+  });
+  it('OpenAI: no direct responses.create / chat call in study code, files and batches only inside lib/openai-batch.ts, key read by name only there (mt/ aside)', () => {
+    const live = (f: string) => strip(readFileSync(f, 'utf8'));
+    const direct = code.filter((f) => !rel(f).startsWith('mt' + path.sep) && /\.responses\s*\.\s*(?:create|stream)\s*\(|\.chat\s*\.\s*completions/.test(live(f))).map(rel);
+    expect(direct).toEqual([]);
+    const spend = code.filter((f) => !rel(f).startsWith('mt' + path.sep) && /\boa\.batches\.create\s*\(|\.files\s*\.\s*create\s*\(/.test(live(f)) && rel(f) !== 'lib/openai-batch.ts').map(rel);
+    expect(spend).toEqual([]);
+    const key = code.filter((f) => !rel(f).startsWith('mt' + path.sep) && /OPENAI_API_KEY/.test(live(f)) && rel(f) !== 'lib/openai-batch.ts').map(rel);
+    expect(key).toEqual([]);
+    const sub = code.filter((f) => /new OpenAI\s*\(/.test(live(f)) && !rel(f).startsWith('mt' + path.sep)).map(rel);
+    expect(sub).toEqual(['lib/openai-batch.ts']);
   });
   it('submitGuarded is reached only from the engine\'s submit path', () => {
     const offenders = code.filter((f) => /\bsubmitGuarded\s*\(/.test(strip(readFileSync(f, 'utf8'))) && !['lib/engine.ts', 'lib/batch-rt.ts'].includes(rel(f))).map(rel);

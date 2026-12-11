@@ -1,6 +1,6 @@
 /**
  * NDE elements study, the paid stage (research/retelling-study/ELEMENTS-DESIGN.md; el/checklist.ts; el/stage.ts). One request per telling,
- * Batch API, no sampling parameter, model from RT_MODEL_ELEMENTS (no model id in code). Estimate first; nothing is sent without --submit.
+ * Batch API (Anthropic's, or OpenAI's with a gpt-* model: lib/openai-batch.ts), no sampling parameter, model from RT_MODEL_ELEMENTS (no model id in code). Estimate first; nothing is sent without --submit.
  *
  * The model is shown the WHOLE transcript by default (the full run's input condition, so the pilot measures interviewer-word leakage); add
  * --s2-run <pilot S2 run> to make the pilot exactly the S2 to S4 sample (tellings S2 excluded leave), and --input experiencer to show the experiencer's words only.
@@ -11,6 +11,8 @@
  *   npx tsx scripts/retelling-study/el/elements.ts --pilot --resume                                                     # collect, parse, store; retries (--submit again) stay in the cap
  *   npx tsx scripts/retelling-study/el/elements.ts --full  --estimate --budget-usd <cap>                                # the whole cohort, after the pilot checks pass
  *
+ *   RT_MODEL_ELEMENTS=<an OpenAI model id> npx tsx scripts/retelling-study/el/elements.ts --pilot --run-id <a new run id> --s2-run rt-s2-pilot-20261207 --estimate --budget-usd 1   # OpenAI Batch API
+ *
  * Default run ids: rt-el-pilot-20261211 and rt-el-full-20261211 (never an S3 run's id); name another with --run-id on EVERY command of that run.
  * Storage: rt_elements (migration written, not applied by any script; --estimate works before it, --submit and --resume need it).
  */
@@ -18,6 +20,7 @@ import path from 'path';
 import { ELEMENTS, PILOT_SAMPLE_RELATIVE_PATH, PILOT_SHA_RELATIVE_PATH, STUDY_BUDGET_USD, elementsRunId } from '../lib/config';
 import { CliError, gitSha, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { createAnthropicClient, requireEnv } from '../lib/env';
+import { createOpenAIBatchClient, providerOfModel, resolveProvider, type Provider } from '../lib/openai-batch';
 import { collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx } from '../lib/engine';
 import { formatProjection, projectFullFromPilot } from '../lib/estimate';
 import { formatUsd, priceFor, requestCostUsd } from '../lib/model';
@@ -38,6 +41,7 @@ export const OPTIONS: Record<string, OptDef> = {
   'pilot-sha': { type: 'string', help: 'SHA-256 of out/pilot_sample.json (the committed record is always checked as well)' },
   'snapshot-run': { type: 'string', help: 'frozen S0 run (default rt-s0-20261207)' },
   's1-run': { type: 'string', help: 'recorded S1 run (default rt-s1-20261207)' },
+  provider: { type: 'string', help: "'anthropic' or 'openai' (default: by the model id prefix: gpt-*, o<digit>* and chatgpt-* go to OpenAI's Batch API, with the OpenAI key from the environment); recorded with the run, a stored run keeps it" },
   'prompt-version': { type: 'string', help: `prompt version of a NEW run (default ${ELEMENTS.promptVersion}); a stored run keeps the one it recorded` },
   estimate: { type: 'boolean', help: 'build every request, count tokens, print the expected and worst-case cost, record the estimate; spends nothing' },
   'dry-run': { type: 'boolean', help: 'with --estimate: no API call (characters / 3.5) and no database write' },
@@ -71,13 +75,14 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   const mode = modeOf(v);
   if (mode === 'long_run') throw new CliError('the elements study has --pilot and --full only');
   if (v['dry-run'] === true && action !== 'estimate') throw new CliError('--dry-run only goes with --estimate');
-  if (action !== 'estimate') for (const f of ['input', 's2-run', 'pilot-sha', 'snapshot-run', 's1-run', 'prompt-version']) if (v[f] !== undefined) throw new CliError(`--${f} goes with --estimate only (a stored run keeps what it recorded)`);
+  if (action !== 'estimate') for (const f of ['input', 's2-run', 'pilot-sha', 'snapshot-run', 's1-run', 'prompt-version', 'provider']) if (v[f] !== undefined) throw new CliError(`--${f} goes with --estimate only (a stored run keeps what it recorded)`);
   const runId = str(v['run-id']) ?? elementsRunId(mode);
   const budgetUsd = cap(v['budget-usd']);
   const db = deps.db ?? createRtServiceClient(deps.env);
   const pollSeconds = Number(str(v['poll-seconds']) ?? 30);
+  let provider: Provider = 'anthropic';           // set below, once the model (estimate) or the stored run (the rest) is known
   const ctx: EngineCtx = {
-    db, makeClient: deps.makeClient ?? (() => createAnthropicClient(env).client), log, now: deps.now ?? (() => new Date()),
+    db, makeClient: deps.makeClient ?? (() => (provider === 'openai' ? createOpenAIBatchClient(env) : createAnthropicClient(env).client)), log, now: deps.now ?? (() => new Date()),
     sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), pollMs: pollSeconds * 1000,
   };
   const idFlag = runId !== elementsRunId(mode) ? ` --run-id ${runId}` : '';
@@ -91,15 +96,18 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
     if (inputArg !== 'whole' && inputArg !== 'experiencer') throw new CliError("--input is 'whole' or 'experiencer'");
     const input: InputKind = inputArg;
     if (input === 'experiencer' && str(v['s2-run']) === undefined) throw new CliError('--input experiencer needs --s2-run');
-    priceFor(requireEnv(ELEMENTS.modelEnv, env));         // refuses here, before anything is read, when the price table has no row for the model
+    const model = requireEnv(ELEMENTS.modelEnv, env);
+    priceFor(model);                                      // refuses here, before anything is read, when the price table has no row for the model
+    try { provider = resolveProvider(model, str(v.provider)); } catch (e) { throw new CliError((e as Error).message); }
+    log(`  provider ${provider}, model ${model}`);
     const planned = await planElements(ctx, {
-      mode, runId, snapshotRunId: str(v['snapshot-run']), s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), s2RunId: str(v['s2-run']), input,
+      mode, runId, provider, snapshotRunId: str(v['snapshot-run']), s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), s2RunId: str(v['s2-run']), input,
       pilotFile: path.join(root, PILOT_SAMPLE_RELATIVE_PATH), pilotShaFile: path.join(root, PILOT_SHA_RELATIVE_PATH), promptVersion: str(v['prompt-version']), env,
     });
     for (const n of planned.notes) log(`  ${n}`);
     const dry = v['dry-run'] === true;
     if (budgetUsd === undefined) throw new CliError('--estimate needs --budget-usd (the cap of this run; a dry run checks the estimate against it, a real one records it)');     // checked before any token count (a count is an API call)
-    const outcome = await estimateRun(ctx, planned.def, { client: dry ? null : ctx.makeClient(), dryRun: dry, budgetUsd });
+    const outcome = await estimateRun(ctx, planned.def, { client: dry || provider === 'openai' ? null : ctx.makeClient(), dryRun: dry, budgetUsd, provider });
     for (const l of estimateLines(planned.def, outcome)) log(l);
     if (mode === 'pilot') {
       const s1 = await fetchRun(db, planned.s1RunId);
@@ -128,6 +136,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   const run = await fetchRun(db, runId);
   if (!run) throw new CliError(`no rt_runs row ${runId}; run --estimate first`);
   if (run.stage !== ELEMENTS.stage || !run.params.elements) throw new CliError(`run ${runId} is not an elements run`);
+  provider = run.params.provider === 'openai' || run.params.provider === 'anthropic' ? run.params.provider : providerOfModel(run.model ?? '');
   if (run.model !== requireEnv(ELEMENTS.modelEnv, env)) throw new CliError(`the model in ${ELEMENTS.modelEnv} differs from the one run ${runId} was estimated with; refusing (a model change needs a new estimate)`);
   if (action === 'void-pending') {
     const r = await voidPending({ db, client: ctx.makeClient(), runId, marker: str(v['void-pending'])!, now: ctx.now });

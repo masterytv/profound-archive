@@ -5,6 +5,7 @@
  * covers, else the whole transcript (the prompt says to count only the experiencer's own words). Everything about money, batches, raw
  * responses, retries and resuming is the shared engine's (lib/engine.ts); this module only supplies the StageDef.
  */
+import { providerOfModel, type Provider } from '../lib/openai-batch';
 import { ELEMENTS, SPAN_RULE_DEFAULT, spanRuleOfRun, type SpanRule, type StudyMode } from '../lib/config';
 import { applyExclusions, assertUpstreamPilotSha, buildStudyCohort, exclusionFlowLines, readPilotShaRecord, type ExclusionReason, type StudyPerson } from '../lib/cohort';
 import { fetchRun, makeRequest, type BuiltRequest, type EngineCtx, type Overrides, type RunRow, type StageDef, type StoreInput } from '../lib/engine';
@@ -194,6 +195,8 @@ export interface PlanElementsOptions {
   /** What the model is shown: 'whole' (default: the full run's input condition, so the pilot measures interviewer-word leakage) or 'experiencer' (needs s2RunId). */
   input?: InputKind;
   promptVersion?: string;
+  /** Who runs the model (recorded in params.provider): default by the model id prefix (lib/openai-batch.ts providerOfModel). */
+  provider?: Provider;
   env: Env;
 }
 
@@ -286,6 +289,7 @@ export async function planElements(ctx: EngineCtx, o: PlanElementsOptions): Prom
     stage: ELEMENTS.stage, mode: o.mode, prompt, maxTokens, effort: ELEMENTS.effort, snapshotRunId, s1RunId, plan,
     extra: {
       model_env: ELEMENTS.modelEnv,                       // overrides the S3 stage's own variable that stageParams writes
+      provider: o.provider ?? providerOfModel(model),     // 'openai': the Batch API of OpenAI through lib/openai-batch.ts; the requests, parse and storage are the same
       elements: {
         kind: 'nde-elements-v1', input, checklist: ELEMENT_CODES, retry: RETRY, input_kinds: { experiencer: s2Videos.length, whole: keys.length - s2Videos.length },
       },
