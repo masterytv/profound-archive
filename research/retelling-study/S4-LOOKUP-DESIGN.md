@@ -597,7 +597,8 @@ readers in `s6/build-pilot-marking.ts` and `s7/`; tests `tests/s4-v4-insession.t
   run "has answers" when it records a batch id or pending marker, or has a raw response. An API row that was only estimated
   has none, so the estimated `rt-s4v4-pilot-1210-code` stays untouched and blocks nothing.
 - Once `<base>-<step>i` is recorded, the API path of that step refuses (`--estimate`, `--submit`, `--resume` of
-  `s4/align-v4.ts`), and an in-session run is never submitted or collected. In-session export and import refuse a step whose
+  `s4/align-v4.ts`), and an in-session run is never submitted or collected. Once the in-session run row exists, the API path
+  for that step is closed for that base (to use the API again, start a new base). In-session export and import refuse a step whose
   API run has answers.
 - **Budget:** `runCommitmentUsd` counts nothing for an S2 to S4 run with no batch id and no unresolved pending marker,
   whatever its status. So the estimated-only `-code` row ($9 cap) commits $0, and so do the in-session runs. The budget logic
@@ -609,14 +610,15 @@ readers in `s6/build-pilot-marking.ts` and `s7/`; tests `tests/s4-v4-insession.t
   refuses when an earlier step is not complete (contra before code). On the real chain it gives the 1,286 code requests of the
   estimate (the same `keys_sha256`).
 - Files go to `scripts/retelling-study/out/insession/<run id>/` (gitignored by `scripts/retelling-study/.gitignore`):
-  `packets/packet-NNN.json` (15 requests by default, `--packet-size`), `WORKER.md`, `answers/` (empty), `manifest.json`.
+  `packets/packet-NNN.json` (15 requests by default, `--packet-size`), `WORKER.md`, `answers/` (empty). The manifest is written
+  outside the worker folder, to `<run id>.private/manifest.json` (see "Review fixes (in-session)").
 - A packet holds only what the model sees: `system` (the prompt's system text), `output_schema`, `max_tokens`, `prompt_sha256`,
   and `requests: [{ key, user }]`. The system prompt, schema and max_tokens are shared by every request of a step, so they are
   given once per packet.
 - **custom_id:** `<run>_<key>_<pass>_<attempt>`, with code keys `p<pair index>-q<n>` / `-s<n>` and contra keys `p<idx>-c<n>`.
   It holds the run id (the chain base) and the pair's index in the plan, never a pair id or a person code. Enrich keys
   would hold a video id. The model never sees a custom_id through the API, and the pair index lets a reader group the
-  requests of one pair. So packets use **opaque packet-local keys `k01`, `k02`, ...**. The mapping to custom_id, key and
+  requests of one pair. So packets use **opaque keys** (since the review fixes, unique over the whole run). The mapping to custom_id, key and
   attempt lives only in the manifest, which the worker does not read. This is tested: no run id, pair id or person code in
   a packet.
 - The manifest records the request-set fingerprint: sha256 of the run, step, prompt hash, system text hash, schema hash and
@@ -627,7 +629,7 @@ readers in `s6/build-pilot-marking.ts` and `s7/`; tests `tests/s4-v4-insession.t
   - answer each request on its own, from its system prompt and user message only, as one JSON value valid against the
     schema;
   - not revise an answer after a later request;
-  - write `answers/packet-NNN.answers.json` as `{ "packet": ..., "answers": { "k01": {...} } }`, and leave a key out rather
+  - write `answers/packet-NNN.answers.json` as `{ "packet": "packet-NNN", "answers": { "<key>": {...} } }` (`packet` required), and leave a key out rather
     than guess.
 
 **Import (`--import --answered-by "<model id> (claude-code)"`)**
@@ -685,3 +687,27 @@ readers in `s6/build-pilot-marking.ts` and `s7/`; tests `tests/s4-v4-insession.t
   `chain.enrich_run` and look-up from `<base>-lookup` directly. Those reads would first have to go through
   `resolveStepRunV4`, and `V4_IN_SESSION_STEPS` would need the step added.
 - Throughput per usage window is not measured by the tool. The orchestrating session reports it.
+
+**Review fixes (in-session)**
+
+Independent review of `s4/v4-insession.ts`, fixed on the same branch:
+
+- **Opaque keys (B1).** Every packet key is unique over the whole run (`k` + 12 hex of sha256(seed, counter), a key already
+  in the manifest is skipped). The seeds (`key_seed`, `shuffle_seed`, a re-ask round r uses `<seed>|round-r`) are random,
+  recorded in the manifest, and not derived from the custom_id. An answers file is taken whole or not at all: its `packet`
+  field is required and must be its own packet, and a key that is not a key of that packet refuses the whole file (its keys
+  stay missing). WORKER.md says so.
+- **Pilot only (S2).** Every mode except `--pilot` is refused (PROTOCOL §13 covers the pilot).
+- **No overwrite (S1).** A fresh `--export` refuses when `answers/` is not empty, when the run `<base>-<step>i` is recorded, or
+  when `packets/` has files but no manifest. The manifest records each packet file's sha256; import and `--export --reask`
+  (and `--status` as a warning) refuse a packet file that changed. `chain_sha256` is checked there too.
+- **Shuffle (S3).** The requests are shuffled with the recorded seed before they are cut into packets (also in re-ask rounds).
+- **Re-ask (S4).** `--export --reask` refuses while an answers file holds an answer that is not stored yet: run `--import`
+  first.
+- **Missing values (N1).** `null` or `""` is a missing answer, not a bad one.
+- **Manifest outside the worker folder (N4).** The worker folder `<run id>/` holds only `WORKER.md`, `packets/` and
+  `answers/`. The manifest is `<run id>.private/manifest.json` (format `rt-insession-manifest-v2`).
+- **Error text (N3).** An incomplete in-session step run in the chain points to `s4/v4-insession.ts ... --import`.
+- **Retry allowance (S5).** Tested: with more bad answers than `ceil(0.1 n)`, the surplus gets the
+  `retry_allowance_exhausted` marker at the first import; the allowed ones are re-asked (a run with allowed bad answers stays
+  `collecting`, the engine's rule) and the run completes once they are answered; a second import writes nothing.

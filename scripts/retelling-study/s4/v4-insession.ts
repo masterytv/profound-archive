@@ -5,16 +5,19 @@
  * responses and parsed by the same stage code as API answers. Nothing here calls the API.
  *
  *   npx tsx scripts/retelling-study/s4/v4-insession.ts --pilot --step code --run-id <base> --export [--packet-size 15]
- *       work packets under scripts/retelling-study/out/insession/<base>-codei/ (gitignored): packets/packet-NNN.json, WORKER.md (the
- *       subagent's instructions), manifest.json (request-set fingerprint, packet list, packet key -> custom_id). Reads the database; writes
- *       nothing to it.
+ *       the worker folder scripts/retelling-study/out/insession/<base>-codei/ (gitignored) holds ONLY WORKER.md (the subagent's
+ *       instructions), packets/packet-NNN.json and answers/. manifest.json (request-set fingerprint, packet list with each packet file's sha256,
+ *       packet key -> custom_id, the seeds of the key generator and the shuffle) is written OUTSIDE it, to <base>-codei.private/. Opaque keys
+ *       are unique over the whole run; the requests are shuffled (seeded) before they are cut into packets. Reads the database; writes
+ *       nothing to it. A fresh --export refuses when answers/ is not empty or the in-session run row exists.
  *   ... --import --answered-by "<model id> (claude-code)" [--dry-run]   (the model id as the session reports it; never written in code)
- *       reads answers/packet-NNN.answers.json, refuses when the request set no longer matches the manifest, stores every new answer as an
+ *       reads answers/packet-NNN.answers.json, refuses when the request set, the chain or a packet file no longer matches the manifest, stores every new answer as an
  *       rt_raw_responses row (API message shape, batch_id null, usage null, model = --answered-by) and its receipt (the stage's own check:
  *       a bad answer is 'v3_bad:<reason>' exactly as an API answer), records the run '<base>-<step>i' (cost $0, status estimated ->
  *       collecting -> completed). Idempotent and resumable packet by packet. --dry-run checks and reports, writes nothing.
  *   ... --status                     read only: keys accepted / bad (with reasons) / missing, packets without an answers file
- *   ... --export --reask             a new round of packets with just the missing keys (same attempt) and the bad ones that the engine's
+ *   (only --pilot: PROTOCOL §13 covers the pilot; every other mode refuses)
+ *   ... --export --reask             refuses while an answers file holds answers not stored yet (run --import first); a new round of packets with just the missing keys (same attempt) and the bad ones that the engine's
  *                                    retry rules would ask again (next attempt, at most RT_MAX_ATTEMPTS, within the run's retry allowance;
  *                                    decided once every key has an answer, as the engine decides it once no batch is running)
  *
@@ -22,13 +25,14 @@
  * '<base>-<step>' (s4/v4-stage.ts resolveStepRunV4), and the API path of that step refuses from then on. An API run that was only
  * estimated (never submitted) stays untouched and blocks nothing; a step with answers from both is refused.
  */
+import { randomBytes } from 'crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { RETRY_ALLOWANCE_EXHAUSTED, RETRY_ORDER_SEED, RT_MAX_ATTEMPTS, type StudyMode } from '../lib/config';
 import { CliError, gitSha, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { customIdFor, EngineError, fetchRawRefs, fetchRun, storeInputsOf, type BuiltRequest, type EngineCtx, type RunRow, type StageDef } from '../lib/engine';
 import { allocateRetries, retryAllowanceFor } from '../lib/estimate';
-import { canonicalJson, sha256Hex } from '../lib/hash';
+import { canonicalJson, compareStr, seedRank, sha256Hex } from '../lib/hash';
 import { ensureStagePrompt, type StagePrompt } from '../lib/rt-prompts';
 import { createRtServiceClient, rtInsert, rtTablesExist, rtUpdateRun, selectAllKeyset } from '../lib/supabase';
 import { chunk } from '../lib/stage-common';
@@ -40,7 +44,7 @@ import {
 } from './v4-stage';
 
 const SCRIPT = 's4/v4-insession.ts';
-export const MANIFEST_FORMAT = 'rt-insession-manifest-v1';
+export const MANIFEST_FORMAT = 'rt-insession-manifest-v2';
 export const PACKET_FORMAT = 'rt-insession-packet-v1';
 export const DEFAULT_PACKET_SIZE = 15;
 /** Where packets and answers live: gitignored (scripts/retelling-study/.gitignore 'out/'). Never commit them. */
@@ -62,6 +66,11 @@ export interface InSessionPlan {
   fingerprint: string;
 }
 
+/** PROTOCOL §13 (2026-12-11) covers the pilot only: no other mode is answered in session until the owner decides it. */
+export function assertPilotOnly(mode: StudyMode): void {
+  if (mode !== 'pilot') throw new CliError(`only --pilot can be answered in session (${PROTOCOL_ROW} covers the pilot; the ${mode === 'long_run' ? 'long-run' : mode} mode needs its own decision)`);
+}
+
 const userOf = (b: BuiltRequest) => String(b.params.messages[0].content);
 const systemOf = (b: BuiltRequest) => { const s = b.params.system; return typeof s === 'string' ? s : (s ?? []).map((x) => x.text).join(''); };
 const schemaOf = (b: BuiltRequest) => (b.params.output_config as { format: { schema: unknown } }).format.schema;
@@ -73,6 +82,7 @@ const schemaOf = (b: BuiltRequest) => (b.params.output_config as { format: { sch
  */
 export async function planInSession(ctx: EngineCtx, o: { base: string; step: V4Step; mode: StudyMode; model?: string }): Promise<InSessionPlan> {
   assertBaseV4(o.base);
+  assertPilotOnly(o.mode);
   if (!V4_IN_SESSION_STEPS.includes(o.step)) throw new CliError(`step ${o.step} cannot be answered in session (only ${V4_IN_SESSION_STEPS.join(', ')}; ${PROTOCOL_ROW})`);
   const chain = await chainOfV4(ctx, o.base, false);
   if (chain.role !== 'primary') throw new CliError(`chain ${o.base} is not a primary chain`);
@@ -99,7 +109,8 @@ export async function planInSession(ctx: EngineCtx, o: { base: string; step: V4S
 // ---- manifest and packets ---------------------------------------------------------------------------------------------------
 
 export interface ManifestKey { custom_id: string; key: string; attempt: number }
-export interface ManifestPacket { id: string; round: number; file: string; answers: string; keys: Record<string, ManifestKey> }
+/** `keys`: opaque packet key -> request. The opaque key is unique over the whole run (never reused in another packet or round). `sha256`: of the packet file as written. */
+export interface ManifestPacket { id: string; round: number; file: string; sha256: string; answers: string; keys: Record<string, ManifestKey> }
 export interface Manifest {
   format: string;
   run_id: string;
@@ -112,19 +123,43 @@ export interface Manifest {
   request_fingerprint: string;
   requests: number;
   packet_size: number;
+  /** recorded seeds: the opaque keys come from `key_seed`, the order of the requests from `shuffle_seed` (a re-ask round r uses `<seed>|round-r`) */
+  key_seed: string;
+  shuffle_seed: string;
   created_at: string;
   packets: ManifestPacket[];
 }
 
+/** The worker folder: WORKER.md, packets/ and answers/ only. The subagent reads here. */
 export const runDirOf = (outRoot: string, runId: string) => path.join(outRoot, runId);
-const manifestPath = (dir: string) => path.join(dir, 'manifest.json');
+/** The manifest lives beside the worker folder, never inside it. */
+export const privateDirOf = (outRoot: string, runId: string) => path.join(outRoot, `${runId}.private`);
+const manifestPath = (outRoot: string, runId: string) => path.join(privateDirOf(outRoot, runId), 'manifest.json');
 
-export function readManifest(dir: string): Manifest | null {
-  const p = manifestPath(dir);
+export function readManifest(outRoot: string, runId: string): Manifest | null {
+  const p = manifestPath(outRoot, runId);
   if (!existsSync(p)) return null;
   const m = JSON.parse(readFileSync(p, 'utf8')) as Manifest;
   if (m.format !== MANIFEST_FORMAT) throw new CliError(`${p} is not an in-session manifest (${MANIFEST_FORMAT})`);
+  const seen = new Set<string>();
+  for (const pk of m.packets) for (const k of Object.keys(pk.keys)) {
+    if (seen.has(k)) throw new CliError(`${p}: the packet key ${k} is used twice in the run (${pk.id}); refusing`);
+    seen.add(k);
+  }
   return m;
+}
+
+/** What the import and the re-ask check against the current plan before anything is written. */
+function assertManifestMatches(dir: string, outRoot: string, plan: InSessionPlan, m: Manifest, base: string, what: string): void {
+  const mp = manifestPath(outRoot, plan.runId);
+  if (m.run_id !== plan.runId || m.step !== plan.step || m.base !== base) throw new CliError(`${mp} is the manifest of ${m.run_id}, not ${plan.runId}`);
+  if (m.request_fingerprint !== plan.fingerprint) throw new CliError(`the request set no longer matches ${mp} (fingerprint ${m.request_fingerprint.slice(0, 12)}, now ${plan.fingerprint.slice(0, 12)})${what}; refusing`);
+  if (m.chain_sha256 !== sha256Hex(canonicalJson(plan.chain))) throw new CliError(`the chain no longer matches ${mp} (chain_sha256 differs): the chain was recorded again; refusing`);
+  for (const p of m.packets) {
+    const f = path.join(dir, p.file);
+    if (!existsSync(f)) throw new CliError(`packet file ${p.file} is missing; refusing`);
+    if (sha256Hex(readFileSync(f)) !== p.sha256) throw new CliError(`packet file ${p.file} was changed after the export (sha256 differs from the manifest); refusing`);
+  }
 }
 
 /** The newest attempt each key was asked at (over every packet of the manifest). */
@@ -134,7 +169,27 @@ const askedOf = (m: Manifest): Map<string, number> => {
   return out;
 };
 
-const localKey = (i: number) => `k${String(i + 1).padStart(2, '0')}`;
+/**
+ * Opaque packet keys from a seeded generator: key n of the stream = 'k' + 12 hex of sha256(seed, n); a key already used anywhere in the run is
+ * skipped. They are random-looking, not derived from the custom id, and unique over the whole run, so an answers file saved under the wrong
+ * packet name carries keys that its packet does not have.
+ */
+export function makeKeyGenerator(seed: string, taken: Iterable<string>): () => string {
+  const used = new Set(taken);
+  let n = 0;
+  return () => {
+    for (;;) {
+      const k = `k${seedRank(seed, 'packet-key', String(n++)).slice(0, 12)}`;
+      if (!used.has(k)) { used.add(k); return k; }
+    }
+  };
+}
+
+/** A seeded shuffle: sorted by sha256(seed, item); depends only on the seed and the items, not on their incoming order. */
+export function seededShuffle<T>(items: readonly T[], seed: string, idOf: (x: T) => string): T[] {
+  return items.map((x) => ({ x, r: seedRank(seed, 'shuffle', idOf(x)) })).sort((a, b) => compareStr(a.r, b.r)).map((e) => e.x);
+}
+
 const packetId = (n: number) => `packet-${String(n).padStart(3, '0')}`;
 
 /** The worker's instructions (WORKER.md): what a subagent is given with one packet. */
@@ -146,7 +201,7 @@ You are given ONE work packet: \`packets/packet-NNN.json\` in this folder. You a
 ## What you may read
 
 Read exactly two files: this file and your packet. Do NOT read any other file: not other packets, not the \`answers/\` folder (no
-earlier answers), not \`manifest.json\`, not the repository, not the database, not transcripts, not keys, credentials or environment
+earlier answers), not any manifest, not the repository, not the database, not transcripts, not keys, credentials or environment
 files. Do not search the web and do not run commands. The only file you write is your answers file.
 
 ## The packet
@@ -154,7 +209,7 @@ files. Do not search the web and do not run commands. The only file you write is
 - \`system\`: the system prompt. Every request of the packet is sent with it.
 - \`output_schema\`: the JSON schema every answer must be valid against.
 - \`max_tokens\`: the output limit the API request has (keep each answer well within it).
-- \`requests\`: a list of \`{ "key": "k01", "user": "..." }\`. \`user\` is the user message of that request.
+- \`requests\`: a list of \`{ "key": "<opaque key>", "user": "..." }\`. \`user\` is the user message of that request.
 
 ## How to answer
 
@@ -172,11 +227,16 @@ For each request, on its own:
 Write \`answers/packet-NNN.answers.json\` (the same NNN as your packet), exactly this shape:
 
 \`\`\`
-{ "packet": "packet-NNN", "answers": { "k01": { ...the answer... }, "k02": { ...the answer... } } }
+{ "packet": "packet-NNN", "answers": { "<key of request 1>": { ...the answer... }, "<key of request 2>": { ...the answer... } } }
 \`\`\`
 
+The \`packet\` field is REQUIRED and must be exactly your packet's name (the \`packet\` field of your packet file). A file without it,
+or with another packet's name, is refused whole. The keys are the \`key\` values of your packet's requests, copied exactly. Every key
+of the file must be a key of your packet: a file with any other key is refused whole.
+
 One entry per request key of your packet, and nothing else. Each value is the answer object itself (not a string holding JSON). If
-you cannot answer a request, leave its key out (it is asked again); never write a placeholder.
+you cannot answer a request, leave its key out (it is asked again); never write a placeholder (no \`null\`, no empty string: those count
+as missing).
 
 When the file is written, reply with one line only: \`packet-NNN: <number> answers written\`.
 `;
@@ -191,10 +251,11 @@ function writeJson(p: string, v: unknown): void {
  * Writes packets for `items` (key + attempt): one packet holds at most `size` requests, each request only as the model sees it (system,
  * user, schema, max_tokens) under an opaque packet-local key; the custom ids stay in the manifest.
  */
-function writePackets(dir: string, plan: InSessionPlan, items: ReadonlyArray<{ key: string; attempt: number }>, size: number, round: number, firstNumber: number): ManifestPacket[] {
+function writePackets(dir: string, plan: InSessionPlan, items: ReadonlyArray<{ key: string; attempt: number }>, size: number, round: number, firstNumber: number, seeds: { key: string; shuffle: string }, taken: Iterable<string>): ManifestPacket[] {
+  const nextKey = makeKeyGenerator(seeds.key, taken);
   const byKey = new Map(plan.built.map((b) => [b.key, b]));
   const out: ManifestPacket[] = [];
-  chunk(items, size).forEach((part, n) => {
+  chunk(seededShuffle(items, seeds.shuffle, (x) => `${x.key}\0${x.attempt}`), size).forEach((part, n) => {
     const id = packetId(firstNumber + n);
     const reqs = part.map((x) => byKey.get(x.key)!);
     const head = reqs[0];
@@ -202,14 +263,16 @@ function writePackets(dir: string, plan: InSessionPlan, items: ReadonlyArray<{ k
       if (systemOf(b) !== systemOf(head) || canonicalJson(schemaOf(b)) !== canonicalJson(schemaOf(head)) || b.maxTokens !== head.maxTokens) throw new Error(`packet ${id}: its requests do not share one system prompt, schema and max_tokens`);
     }
     const keys: Record<string, ManifestKey> = {};
-    part.forEach((x, i) => { keys[localKey(i)] = { custom_id: customIdFor(plan.def, x.key, x.attempt), key: x.key, attempt: x.attempt }; });
+    const local = part.map(() => nextKey());
+    part.forEach((x, i) => { keys[local[i]] = { custom_id: customIdFor(plan.def, x.key, x.attempt), key: x.key, attempt: x.attempt }; });
     const file = `packets/${id}.json`, answers = `answers/${id}.answers.json`;
-    writeJson(path.join(dir, file), {
+    const doc = {
       format: PACKET_FORMAT, packet: id, answers_file: answers, prompt_sha256: plan.prompt.sha256,
       system: systemOf(head), output_schema: schemaOf(head), max_tokens: head.maxTokens,
-      requests: part.map((_, i) => ({ key: localKey(i), user: userOf(reqs[i]) })),
-    });
-    out.push({ id, round, file, answers, keys });
+      requests: part.map((_, i) => ({ key: local[i], user: userOf(reqs[i]) })),
+    };
+    writeJson(path.join(dir, file), doc);
+    out.push({ id, round, file, sha256: sha256Hex(readFileSync(path.join(dir, file))), answers, keys });
   });
   return out;
 }
@@ -308,36 +371,48 @@ async function assertInSessionRun(ctx: EngineCtx, plan: InSessionPlan, o: { fing
   return run;
 }
 
-export async function exportInSession(ctx: EngineCtx, o: { base: string; step: V4Step; mode: StudyMode; outRoot: string; packetSize?: number; reask?: boolean }): Promise<string[]> {
+const takenKeys = (m: Manifest) => m.packets.flatMap((p) => Object.keys(p.keys));
+const nonEmptyDir = (d: string) => existsSync(d) && readdirSync(d).length > 0;
+
+export async function exportInSession(ctx: EngineCtx, o: { base: string; step: V4Step; mode: StudyMode; outRoot: string; packetSize?: number; reask?: boolean; seed?: string }): Promise<string[]> {
   const size = o.packetSize ?? DEFAULT_PACKET_SIZE;
   if (!Number.isInteger(size) || size < 1 || size > 100) throw new CliError('--packet-size must be a whole number from 1 to 100');
   const plan = await planInSession(ctx, o);
   await assertNoApiAnswers(ctx, plan);
   const dir = runDirOf(o.outRoot, plan.runId);
-  const m = readManifest(dir);
+  const mp = manifestPath(o.outRoot, plan.runId);
+  const m = readManifest(o.outRoot, plan.runId);
   const L: string[] = [];
   if (!o.reask) {
+    // a fresh export never overwrites: not over answers, not over a run that is recorded
+    if (await fetchRun(ctx.db, plan.runId)) throw new CliError(`the in-session run ${plan.runId} is already recorded: a fresh --export would replace the packets its answers came from; refusing (--export --reask asks missing or bad keys again)`);
+    if (nonEmptyDir(path.join(dir, 'answers'))) throw new CliError(`${path.join(dir, 'answers')} is not empty: a fresh --export would replace the packets those answers belong to; refusing (--import them, or --export --reask)`);
     if (m) {
-      if (m.request_fingerprint !== plan.fingerprint) throw new CliError(`${manifestPath(dir)} was exported for another request set (fingerprint ${m.request_fingerprint.slice(0, 12)}, now ${plan.fingerprint.slice(0, 12)}); refusing to overwrite it`);
+      if (m.request_fingerprint !== plan.fingerprint) throw new CliError(`${mp} was exported for another request set (fingerprint ${m.request_fingerprint.slice(0, 12)}, now ${plan.fingerprint.slice(0, 12)}); refusing to overwrite it`);
       return [`${plan.runId}: already exported (${m.packets.length} packets, ${m.requests} requests, fingerprint ${m.request_fingerprint.slice(0, 12)}); nothing written. Re-ask bad or missing keys with --export --reask`];
     }
-    await assertInSessionRun(ctx, plan, { fingerprint: plan.fingerprint });
-    const packets = writePackets(dir, plan, plan.work.map((w) => ({ key: w.req.key, attempt: 1 })), size, 1, 1);
+    if (nonEmptyDir(path.join(dir, 'packets'))) throw new CliError(`${path.join(dir, 'packets')} has packets but there is no manifest at ${mp}; refusing to export over them (move the folder away first)`);
+    const keySeed = o.seed !== undefined ? `${o.seed}|keys` : randomBytes(16).toString('hex'), shuffleSeed = o.seed !== undefined ? `${o.seed}|shuffle` : randomBytes(16).toString('hex');
+    const packets = writePackets(dir, plan, plan.work.map((w) => ({ key: w.req.key, attempt: 1 })), size, 1, 1, { key: `${keySeed}|round-1`, shuffle: `${shuffleSeed}|round-1` }, []);
     mkdirSync(path.join(dir, 'answers'), { recursive: true });
     writeFileSync(path.join(dir, 'WORKER.md'), workerInstructions(plan.step));
     const manifest: Manifest = {
       format: MANIFEST_FORMAT, run_id: plan.runId, stands_in_for: plan.apiRunId, base: o.base, step: plan.step, mode: o.mode, chain_sha256: sha256Hex(canonicalJson(plan.chain)),
       prompt: { name: plan.prompt.name, version: plan.prompt.version, sha256: plan.prompt.sha256 }, request_fingerprint: plan.fingerprint, requests: plan.work.length, packet_size: size,
-      created_at: ctx.now().toISOString(), packets,
+      key_seed: keySeed, shuffle_seed: shuffleSeed, created_at: ctx.now().toISOString(), packets,
     };
-    writeJson(manifestPath(dir), manifest);
+    writeJson(mp, manifest);
     L.push(`${plan.runId}: exported ${plan.work.length} requests in ${packets.length} packets of at most ${size} to ${dir} (fingerprint ${plan.fingerprint.slice(0, 12)}); no database write, no API call`);
+    L.push(`  manifest (not for the workers): ${mp}`);
     L.push(`  give each subagent ${path.join(dir, 'WORKER.md')} and one packet; answers go to ${path.join(dir, 'answers')}/packet-NNN.answers.json`);
     return L;
   }
-  if (!m) throw new CliError(`no manifest at ${manifestPath(dir)}: run --export first`);
-  if (m.request_fingerprint !== plan.fingerprint) throw new CliError(`the request set no longer matches ${manifestPath(dir)} (fingerprint ${m.request_fingerprint.slice(0, 12)}, now ${plan.fingerprint.slice(0, 12)}); refusing`);
+  if (!m) throw new CliError(`no manifest at ${mp}: run --export first`);
+  assertManifestMatches(dir, o.outRoot, plan, m, o.base, '');
   await assertInSessionRun(ctx, plan, { fingerprint: plan.fingerprint });
+  // answers on disk that are not stored yet decide what is missing: import them first, then ask again
+  const unstored = await unstoredAnswers(ctx, plan, dir, m);
+  if (unstored > 0) throw new CliError(`the answers files hold ${unstored} answer(s) that are not stored yet: run --import first, then --export --reask`);
   const s = await readInSessionState(ctx, plan, m);
   if (s.run?.status === 'completed') return [`${plan.runId}: completed; nothing to re-ask`];
   if (s.keys.some((k) => k.status === 'unprocessed')) throw new CliError('some stored answers are not parsed yet: run --import first');
@@ -349,9 +424,9 @@ export async function exportInSession(ctx: EngineCtx, o: { base: string; step: V
   }
   const round = Math.max(...m.packets.map((p) => p.round)) + 1;
   const first = m.packets.length + 1;
-  const packets = writePackets(dir, plan, items, o.packetSize ?? m.packet_size, round, first);
+  const packets = writePackets(dir, plan, items, o.packetSize ?? m.packet_size, round, first, { key: `${m.key_seed}|round-${round}`, shuffle: `${m.shuffle_seed}|round-${round}` }, takenKeys(m));
   writeFileSync(path.join(dir, 'WORKER.md'), workerInstructions(plan.step));
-  writeJson(manifestPath(dir), { ...m, packets: [...m.packets, ...packets] });
+  writeJson(mp, { ...m, packets: [...m.packets, ...packets] });
   const missing = items.filter((x) => s.keys.find((k) => k.key === x.key)!.status === 'missing').length;
   L.push(`${plan.runId}: re-ask round ${round}: ${items.length} requests (${missing} missing, ${items.length - missing} bad, asked again at the next attempt) in ${packets.length} packets (${packets[0].id} to ${packets[packets.length - 1].id}); no database write`);
   if (!s.allocation && s.keys.some((k) => k.status === 'bad')) L.push(`  ${s.keys.filter((k) => k.status === 'bad').length} bad answer(s) wait: they are asked again once every key has an answer (the retry allowance is decided on the whole set, as the engine does)`);
@@ -360,31 +435,47 @@ export async function exportInSession(ctx: EngineCtx, o: { base: string; step: V
 
 // ---- import -----------------------------------------------------------------------------------------------------------------
 
-interface Candidate { packet: string; local: string; ck: ManifestKey; text: string }
+export interface Candidate { packet: string; local: string; ck: ManifestKey; text: string }
 
-/** The answers of every packet that has an answers file (problems are reported per packet, never fatal). */
-function readAnswers(dir: string, m: Manifest): { cands: Candidate[]; notes: string[]; withFile: number } {
+/**
+ * The answers of every packet that has an answers file (problems are reported per packet, never fatal). A file is taken whole or not at all:
+ * it must name its own packet (`packet` is required) and carry no key that is not a key of that packet; otherwise it is refused and its keys
+ * stay missing. A value that is null or "" is missing, not a bad answer.
+ */
+export function readAnswers(dir: string, m: Manifest): { cands: Candidate[]; notes: string[]; withFile: number } {
   const cands: Candidate[] = [];
   const notes: string[] = [];
   let withFile = 0;
   const files = existsSync(path.join(dir, 'answers')) ? new Set(readdirSync(path.join(dir, 'answers'))) : new Set<string>();
+  const owner = new Map<string, string>();
+  for (const p of m.packets) for (const k of Object.keys(p.keys)) owner.set(k, p.id);
   for (const p of m.packets) {
     if (!files.has(path.basename(p.answers))) continue;
     withFile++;
     let doc: { packet?: unknown; answers?: unknown };
-    try { doc = JSON.parse(readFileSync(path.join(dir, p.answers), 'utf8')); } catch (e) { notes.push(`${p.id}: the answers file is not valid JSON (${(e as Error).message.slice(0, 80)}); its keys stay missing`); continue; }
-    if (doc.packet !== undefined && doc.packet !== p.id) { notes.push(`${p.id}: the answers file names packet "${String(doc.packet)}"; ignored`); continue; }
+    try { doc = JSON.parse(readFileSync(path.join(dir, p.answers), 'utf8')); } catch (e) { notes.push(`${p.id}: the answers file is not valid JSON (${(e as Error).message.slice(0, 80)}); refused, its keys stay missing`); continue; }
+    if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) { notes.push(`${p.id}: the answers file is not a JSON object; refused, its keys stay missing`); continue; }
+    if (doc.packet !== p.id) { notes.push(`${p.id}: the answers file ${doc.packet === undefined ? 'has no "packet" field (required)' : `names packet "${String(doc.packet)}"`}, not "${p.id}"; the whole file is refused, its keys stay missing`); continue; }
     const answers = doc.answers;
-    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) { notes.push(`${p.id}: the answers file has no "answers" object; its keys stay missing`); continue; }
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) { notes.push(`${p.id}: the answers file has no "answers" object; refused, its keys stay missing`); continue; }
     const extra = Object.keys(answers).filter((k) => !(k in p.keys));
-    if (extra.length) notes.push(`${p.id}: keys not in the packet ignored: ${extra.join(', ')}`);
+    if (extra.length) { notes.push(`${p.id}: the answers file has ${extra.length} key(s) that are not in the packet (${extra.slice(0, 5).map((k) => (owner.has(k) ? `${k} is a key of ${owner.get(k)}` : `${k} is unknown`)).join('; ')}); the whole file is refused, its keys stay missing`); continue; }
     for (const [local, ck] of Object.entries(p.keys)) {
       if (!(local in answers)) continue;
       const v = (answers as Record<string, unknown>)[local];
+      if (v === null || v === '') { notes.push(`${p.id}: ${local} is ${v === null ? 'null' : 'empty'}: counted as missing`); continue; }
       cands.push({ packet: p.id, local, ck, text: typeof v === 'string' ? v : JSON.stringify(v) });
     }
   }
   return { cands, notes, withFile };
+}
+
+/** How many answers in the answers files are not stored yet (a stored answer that differs counts as stored: the stored one stands). */
+async function unstoredAnswers(ctx: EngineCtx, plan: InSessionPlan, dir: string, m: Manifest): Promise<number> {
+  const { cands } = readAnswers(dir, m);
+  if (!cands.length) return 0;
+  const stored = new Set((await fetchRawRefs(ctx.db, plan.runId)).map((r) => r.custom_id));
+  return new Set(cands.filter((c) => !stored.has(c.ck.custom_id)).map((c) => c.ck.custom_id)).size;
 }
 
 export interface ImportResult { lines: string[]; written: { raw: number; receipts: number; markers: number }; state: InSessionState | null; completed: boolean }
@@ -400,10 +491,9 @@ export async function importInSession(ctx: EngineCtx, o: { base: string; step: V
   if (!answeredBy || answeredBy.length > 100) throw new CliError('--answered-by must name the model and the tool (1 to 100 characters), e.g. "<model id> (claude-code)"');
   const plan = await planInSession(ctx, { ...o, model: answeredBy });
   const dir = runDirOf(o.outRoot, plan.runId);
-  const m = readManifest(dir);
-  if (!m) throw new CliError(`no manifest at ${manifestPath(dir)}: run --export first`);
-  if (m.run_id !== plan.runId || m.step !== plan.step || m.base !== o.base) throw new CliError(`${manifestPath(dir)} is the manifest of ${m.run_id}, not ${plan.runId}`);
-  if (m.request_fingerprint !== plan.fingerprint) throw new CliError(`the request set no longer matches ${manifestPath(dir)} (fingerprint ${m.request_fingerprint.slice(0, 12)}, now ${plan.fingerprint.slice(0, 12)}): the runs before ${plan.step} changed; refusing`);
+  const m = readManifest(o.outRoot, plan.runId);
+  if (!m) throw new CliError(`no manifest at ${manifestPath(o.outRoot, plan.runId)}: run --export first`);
+  assertManifestMatches(dir, o.outRoot, plan, m, o.base, `: the runs before ${plan.step} changed`);
   await assertNoApiAnswers(ctx, plan);
   const existing = await assertInSessionRun(ctx, plan, { fingerprint: plan.fingerprint, model: answeredBy });
   const L: string[] = [];
@@ -503,10 +593,10 @@ export async function importInSession(ctx: EngineCtx, o: { base: string; step: V
 export async function statusInSession(ctx: EngineCtx, o: { base: string; step: V4Step; mode: StudyMode; outRoot: string }): Promise<{ lines: string[]; state: InSessionState }> {
   const plan = await planInSession(ctx, o);
   const dir = runDirOf(o.outRoot, plan.runId);
-  const m = readManifest(dir);
-  if (!m) throw new CliError(`no manifest at ${manifestPath(dir)}: run --export first`);
+  const m = readManifest(o.outRoot, plan.runId);
+  if (!m) throw new CliError(`no manifest at ${manifestPath(o.outRoot, plan.runId)}: run --export first`);
   const L: string[] = [];
-  if (m.request_fingerprint !== plan.fingerprint) L.push(`WARNING: the request set no longer matches the manifest (fingerprint ${m.request_fingerprint.slice(0, 12)}, now ${plan.fingerprint.slice(0, 12)}): import would refuse`);
+  try { assertManifestMatches(dir, o.outRoot, plan, m, o.base, ''); } catch (e) { L.push(`WARNING: import would refuse: ${(e as Error).message}`); }
   await assertNoApiAnswers(ctx, plan);
   const s = await readInSessionState(ctx, plan, m);
   const files = existsSync(path.join(dir, 'answers')) ? new Set(readdirSync(path.join(dir, 'answers'))) : new Set<string>();
@@ -542,6 +632,7 @@ export async function main(argv: string[], deps: CliDeps & { outRoot?: string } 
   if (actions.length !== 1) throw new CliError('give exactly one of --export, --import, --status');
   const action = actions[0];
   const mode = modeOf(v);
+  assertPilotOnly(mode);
   const step = str(v.step) as V4Step | undefined;
   if (!step || !V4_IN_SESSION_STEPS.includes(step)) throw new CliError(`--step must be one of ${V4_IN_SESSION_STEPS.join(', ')}`);
   const base = str(v['run-id']);

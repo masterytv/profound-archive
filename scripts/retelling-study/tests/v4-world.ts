@@ -102,9 +102,12 @@ export async function runV4(w: Awaited<ReturnType<typeof worldUpToS3>>, base: st
 
 export const RECALL_ENV = { ...ENV, RT_MODEL_RECALL: HAIKU };
 
-export async function world() {
-  const w = await worldUpToS3(v4Answers());
+export async function world(answerer: Answerer = v4Answers()) {
+  const w = await worldUpToS3(answerer);
   // the same-event step: a completed align-v3 chain (its map run is what align-v4 reuses), and a v3 recall check of it for the recall map
   await runV3(w, SE, ['map', 'parts', 'contra1', 'propose', 'code', 'contra2'], { upstream: w.s3RunId, compose: true });
   return w;
 }
+
+/** A world with two code requests: pair p0 is looked up like an ordinary pair (D2 same / changed, to the code prompt) instead of contradicting both ways. */
+export const twoCodeRequests: Answerer = (pass, key, attempt, user) => v4Answers()(pass, pass === 's4l' || pass === 's4h' ? key.replace(/^p0-/, 'p9-') : key, attempt, user);

@@ -185,7 +185,12 @@ export async function loadV4Pairs(ctx: EngineCtx, chain: V4Chain): Promise<V4Sta
 async function completedRun(ctx: EngineCtx, id: string, step: V4Step, chain: V4Chain | null): Promise<RunRow> {
   const run = await fetchRun(ctx.db, id);
   if (!run) throw new Error(`step run ${id} is not recorded; run --step ${step} first`);
-  if (run.status !== 'completed') throw new Error(`step run ${id} has status "${run.status}", not "completed"; finish it first (--step ${step} --resume)`);
+  if (run.status !== 'completed') {
+    const how = isInSessionRun(run)
+      ? `it is answered in session: finish it with s4/v4-insession.ts --pilot --step ${step} --run-id ${run.id.replace(/-(code|contra)i$/, '')} --import --answered-by "<model> (<tool>)" (and --export --reask for missing or bad keys)`
+      : `finish it first (--step ${step} --resume)`;
+    throw new Error(`step run ${id} has status "${run.status}", not "completed"; ${how}`);
+  }
   assertPlanIntact(run);
   if (run.params.v4?.step !== step) throw new Error(`run ${id} is not an align-v4 ${step} step run`);
   if (chain && sha256Hex(canonicalJson(run.params.v4?.chain)) !== sha256Hex(canonicalJson(chain))) throw new Error(`step run ${id} belongs to another chain than ${chain.base}; refusing`);
