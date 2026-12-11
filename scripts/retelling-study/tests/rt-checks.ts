@@ -89,7 +89,39 @@ export function checkRow(table: string, r: Row, tables: Record<string, Row[]>): 
       }
       return null;
     }
+    case 'rt_elements':
+      return checkElementsRow(r, tables);
     default:
       return null;
   }
 }
+
+/** Mirror of the CHECK / FOREIGN KEY constraints of supabase/migrations/20261211_001_retelling_elements.sql (rt_elements; written, not applied). Returns the name of the first violated one, or null. */
+export function checkElementsRow(r: Row, tables: Record<string, Row[]>): string | null {
+  const rows = (t: string) => tables[t] ?? [];
+  if (!(Number(r.attempt ?? 1) >= 1) || !(Number(r.seq) >= 0)) return 'rt_elements attempt / seq';
+  if (!['answer', 'element'].includes(String(r.row_kind))) return 'row_kind';
+  if (!isNull(r.item_code) && !/^[A-Z][0-9]{2}$/.test(String(r.item_code))) return 'item_code';
+  if (!oneOf(r.item_group, ['greyson', 'other', 'distressing', 'frame'])) return 'item_group';
+  if (!oneOf(r.status, ['described', 'not_described', 'unclear'])) return 'status';
+  if (!oneOf(r.input_kind, ['experiencer', 'whole'])) return 'input_kind';
+  const valid = r.valid ?? true;
+  const shape =
+    (r.row_kind === 'answer' && isNull(r.item_code) && isNull(r.item_group) && isNull(r.status) && isNull(r.quote) && isNull(r.value)) ||
+    (r.row_kind === 'element' && !isNull(r.item_code) && !isNull(r.item_group) && !isNull(r.status) && isNull(r.input_kind));
+  if (!shape) return 'rt_elements_kind_shape';
+  if (!valid && isNull(r.error)) return 'rt_elements_invalid_says_why';
+  if (valid && r.row_kind === 'element' && r.status !== 'not_described' && !(nonBlank(r.quote) && r.quote_verified === true)) return 'rt_elements_valid_has_quote';
+  if (r.status === 'not_described' && (!isNull(r.quote) || r.asked === true)) return 'rt_elements_not_described_plain';
+  if (r.quote_verified && isNull(r.quote_norm_offset)) return 'rt_elements_verified_has_offset';
+  if (isNull(r.model) || isNull(r.prompt_hash)) return 'rt_elements not null';
+  if (isNull(r.asked)) return 'rt_elements asked not null';
+  if (!rows('rt_runs').some((x) => x.id === r.run_id)) return 'rt_elements run fk';
+  if (!rows('rt_prompts').some((x) => x.sha256 === r.prompt_hash)) return 'rt_elements prompt fk';
+  if (!isNull(r.raw_response_id) && !rows('rt_raw_responses').some((x) => x.id === r.raw_response_id)) return 'rt_elements raw fk';
+  if (!rows('rt_snapshot').some((x) => x.run_id === r.snapshot_run_id && x.video_id === r.video_id)) return 'rt_elements_snapshot_fk';
+  return null;
+}
+
+
+

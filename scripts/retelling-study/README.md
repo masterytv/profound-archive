@@ -1001,3 +1001,63 @@ Output goes to `<out>/<run id>/REPORT.md` and `<out>/<run id>/tables/*.csv` (`fl
 - **TODO(S5), E7.** The S5 text-similarity scores and their correlation with the S4 consistency scores. No `rt_*` table holds S5 output yet (`rt_runs` allows stage `S5`, nothing stores a similarity score), so there is nothing to read.
 - **TODO, AI-generated transcript score.** The sanity check on the existing AI NDE Scale totals (within against between people, with a transcript-length control). Those totals live in `nde_analysis`, which is not an `rt_*` table; S7 reads `rt_*` only.
 - `accuracy.md` (the hand-check figures with intervals) is not produced by S7.
+
+## NDE elements study (`el/`)
+
+Design (a draft): `research/retelling-study/ELEMENTS-DESIGN.md`; its "Build notes" section lists the commands and what the owner decides.
+One request per telling to the Batch API; the model answers a fixed checklist (G01-G16, X01-X13, D01-D04, F01-F04), each item `described`,
+`not_described` or `unclear`, with a quote, an `asked` flag and, for F01 and F02, a value. The study has its own prompt, run rows and table;
+the S1 to S7 stages are untouched.
+
+- **One file to edit.** `el/checklist.ts` holds the checklist, the prompt text, the pass-check sizes and thresholds, the analysis settings (length
+  match 20%, year bands, how `unclear` counts) and the retry rule. The prompt files are generated from it, never edited by hand:
+  `npx tsx scripts/retelling-study/el/build-prompt.ts --version v2` writes `prompts/elements-v2.md` and `.schema.json` (it refuses to change an
+  existing file; a test fails when the committed v1 differs from what the checklist generates). A new version is used with `--prompt-version v2`.
+- **Model.** Read from `RT_MODEL_ELEMENTS` (no model id in code); it needs a price row in `src/lib/ai/pricing.ts`. **No temperature is sent**: the
+  5.5 models reject sampling parameters (see the book-tally README), and the same test that guards the other stages fails if one appears. Output
+  is validated against the schema in code; effort `medium`.
+- **Input.** With `--s2-run <id>` a telling the S2 run covers is shown as the experiencer's own words only (S2 spans, `[another speaker]` where
+  anyone else spoke; first line `INPUT TYPE: EXPERIENCER_ONLY`); any other telling is shown whole (`INPUT TYPE: WHOLE_TRANSCRIPT`, and the prompt
+  says to count only the experiencer's words). Pilot with `--s2-run`: the people of the pilot S2 run (the S2 to S4 sample, sha record checked);
+  tellings S2 excluded leave and a person left with one telling drops out, as in S3. Full: the whole cohort from S1, nothing excluded.
+- **Checks.** A quote must be a contiguous run of at least 5 whole words of the text the model saw, after the S3 normalisation (case, accents,
+  punctuation, apostrophes ignored); for experiencer-only input it must lie in the experiencer's spans. An answer is asked again (the engine's
+  retry rules: allowance 10% of the requests, at most 3 attempts) when it is not JSON, breaks the schema, misses or repeats an item, or has an item with
+  an unverified quote or a bad F01 / F02 value. What is still faulty after that stays stored, flagged invalid, and the analysis leaves that
+  item out of the pairs it is in (never counted as described or not described). `unclear` is also left out by default.
+- **Storage.** A new table `rt_elements` (`supabase/migrations/20261211_001_retelling_elements.sql`, rollback in `supabase/rollbacks/`).
+  **Written for review, not applied by any script.** No existing table can hold the answers (`rt_details`, `rt_alignments` and `rt_marks` have fixed
+  vocabularies and a segment foreign key). Until it is applied `--estimate` and all tests work; `--submit` and `--resume` refuse with a message.
+  `rt_runs.stage` allows only S0 to S7, so the runs use stage `S3` with `params.elements` set (run ids `rt-el-pilot-20261211`, `rt-el-full-20261211`,
+  never an S3 id). Raw responses go to `rt_raw_responses` and the prompt to `rt_prompts`, as for every paid stage.
+- **Analysis** (`el/analyze.ts`, read-only, aggregates only): retention = described in both / described in the earlier one; additions = described only in
+  the later / described in the later; overlap = both / either. Each with a Wilson 95% interval (treats elements as independent) and a seeded
+  person-level bootstrap interval. Consecutive and first-last pairs are never pooled. By element group (Greyson 16, other, distressing), by years
+  between (stated dates when both tellings have one, else upload dates), length-matched (within 20%, experiencer words when both have them) against
+  the rest, and volunteered-only. Cells with fewer than 5 people are not shown. Element-level contradiction candidates (F01, F02, X09 / X10) are only
+  counted; the pairs with their quotes go to a review file under `out/`.
+- **Marking** (`el/marking.ts`): builds the pilot checks E1 to E4 under `out/el/<run>/marking/` (gitignored): `items.json` (E1, E2, E4; E2 and E4 carry
+  nothing of the model's answers), `items-after.json` (E3, to be shown after E1), `key.json` (never given to a marker), `transcripts.json` (the text
+  the model saw, by opaque telling reference). Fixed seeds in `CHECKS`. `--score --marks <file>` scores a marks file (JSON array of
+  `{item, marker_id, marker_role: 'ai_marker'|'owner', answer, fields?}`) against the key with Wilson intervals, the thresholds and the
+  agreement and kappa of the second checker on their 20%. These marks live in files; nothing is written to `rt_marks`.
+
+Commands (`T="npx tsx scripts/retelling-study/el"`; `<CAP>` in USD, the same in estimate and submit):
+
+```
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --dry-run --budget-usd <CAP> --s2-run rt-s2-pilot-20261207   # no API call, no write
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --budget-usd <CAP> --s2-run rt-s2-pilot-20261207             # free token count, records rt_runs
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --submit --budget-usd <CAP>                                            # SPENDS; needs the migration
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --resume                                                               # collect, parse, store; retries via --submit again
+$T/analyze.ts --run-id rt-el-pilot-20261211
+$T/marking.ts --build --run-id rt-el-pilot-20261211        # then: $T/marking.ts --score --run-id rt-el-pilot-20261211 --marks <file>
+```
+
+| File | What |
+|---|---|
+| `el/checklist.ts` | the checklist, prompt text, schema, thresholds, analysis settings (edit here) |
+| `el/build-prompt.ts` | writes `prompts/elements-<version>.md` and `.schema.json` from the checklist |
+| `el/logic.ts` | parser and checker, rows for `rt_elements`, the final answer of a telling |
+| `el/stage.ts`, `el/elements.ts` | plan, requests, storage, retries; the command line |
+| `el/analyze-logic.ts`, `report.ts`, `load.ts`, `analyze.ts` | the group-level analysis, its report, the read-only loader, the command line |
+| `el/marking-logic.ts`, `marking.ts` | pilot checks E1 to E4: samples, items, key, scoring |

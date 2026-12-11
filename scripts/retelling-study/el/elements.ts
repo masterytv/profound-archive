@@ -1,0 +1,142 @@
+/**
+ * NDE elements study, the paid stage (research/retelling-study/ELEMENTS-DESIGN.md; el/checklist.ts; el/stage.ts). One request per telling,
+ * Batch API, no sampling parameter, model from RT_MODEL_ELEMENTS (no model id in code). Estimate first; nothing is sent without --submit.
+ *
+ *   npx tsx scripts/retelling-study/el/elements.ts --pilot --estimate --budget-usd 3 --s2-run rt-s2-pilot-20261207     # token count (free endpoint), records the estimate
+ *   npx tsx scripts/retelling-study/el/elements.ts --pilot --estimate --dry-run --budget-usd 3 --s2-run rt-s2-pilot-20261207  # no API call, nothing written
+ *   npx tsx scripts/retelling-study/el/elements.ts --pilot --submit --budget-usd 3                                      # SPENDS MONEY (cap = the estimate's)
+ *   npx tsx scripts/retelling-study/el/elements.ts --pilot --resume                                                     # collect, parse, store; retries (--submit again) stay in the cap
+ *   npx tsx scripts/retelling-study/el/elements.ts --full  --estimate --budget-usd <cap>                                # the whole cohort, after the pilot checks pass
+ *
+ * Default run ids: rt-el-pilot-20261211 and rt-el-full-20261211 (never an S3 run's id); name another with --run-id on EVERY command of that run.
+ * Storage: rt_elements (migration written, not applied by any script; --estimate works before it, --submit and --resume need it).
+ */
+import path from 'path';
+import { ELEMENTS, PILOT_SAMPLE_RELATIVE_PATH, PILOT_SHA_RELATIVE_PATH, STUDY_BUDGET_USD, elementsRunId } from '../lib/config';
+import { CliError, gitSha, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
+import { createAnthropicClient, requireEnv } from '../lib/env';
+import { collectRun, estimateLines, estimateRun, fetchRun, recordEstimate, submitRun, type EngineCtx } from '../lib/engine';
+import { formatProjection, projectFullFromPilot } from '../lib/estimate';
+import { formatUsd, priceFor, requestCostUsd } from '../lib/model';
+import { voidPending } from '../lib/batch-rt';
+import { createRtServiceClient, rtTablesExist } from '../lib/supabase';
+import { modeOf, type CliDeps } from '../lib/stage-cli';
+import { ELEMENTS_TABLE, MIGRATION_HINT, elementsFromRun, elementsTableExists, planElements } from './stage';
+
+const SCRIPT = 'el/elements.ts';
+
+export const OPTIONS: Record<string, OptDef> = {
+  pilot: { type: 'boolean', help: 'the pilot cohort (the pilot sample, the same people as S2 to S4)' },
+  full: { type: 'boolean', help: 'the whole S1 cohort (cap of 4 tellings per person)' },
+  'run-id': { type: 'string', help: `run id (default rt-${ELEMENTS.tag}-<mode>-${ELEMENTS.dateTag}); at most 32 characters of A-Za-z0-9_-; name it on every command of the run` },
+  's2-run': { type: 'string', help: 'a completed S2 run: tellings it covers are shown as the experiencer\'s own words only (pilot: the pilot S2 run; tellings S2 excluded leave the pilot, as in S3)' },
+  'pilot-sha': { type: 'string', help: 'SHA-256 of out/pilot_sample.json (the committed record is always checked as well)' },
+  'snapshot-run': { type: 'string', help: 'frozen S0 run (default rt-s0-20261207)' },
+  's1-run': { type: 'string', help: 'recorded S1 run (default rt-s1-20261207)' },
+  'prompt-version': { type: 'string', help: `prompt version of a NEW run (default ${ELEMENTS.promptVersion}); a stored run keeps the one it recorded` },
+  estimate: { type: 'boolean', help: 'build every request, count tokens, print the expected and worst-case cost, record the estimate; spends nothing' },
+  'dry-run': { type: 'boolean', help: 'with --estimate: no API call (characters / 3.5) and no database write' },
+  'budget-usd': { type: 'string', help: `explicit dollar cap of this run (whole-study budget ${STUDY_BUDGET_USD})` },
+  submit: { type: 'boolean', help: 'SPENDS MONEY: submit the estimated requests (needs --budget-usd equal to the recorded cap)' },
+  resume: { type: 'boolean', help: 'collect finished batches, store raw responses, parse and write the rows (never submits)' },
+  'no-wait': { type: 'boolean', help: 'with --resume: do not wait for batches that have not ended' },
+  'poll-seconds': { type: 'string', help: 'polling interval while waiting (default 30)' },
+  'adopt-batch': { type: 'string', help: 'adopt a batch whose creation response was lost (checked against the pending marker)' },
+  'void-pending': { type: 'string', help: 'release a pending marker whose batch could not be found (30+ minutes old, re-checked)' },
+};
+
+function cap(v: string | boolean | undefined): number | undefined {
+  if (v === undefined || v === false) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new CliError('--budget-usd must be a positive number');
+  return n;
+}
+
+export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
+  const log = deps.log ?? ((l: string) => console.log(l));
+  const env = deps.env ?? process.env;
+  const parsed = parseCli(argv, OPTIONS);
+  if (parsed.help) { log(helpText(SCRIPT, 'NDE elements study: one checklist answer per telling (paid; estimate first).', OPTIONS)); return; }
+  const v = parsed.values;
+  const actions: Array<'estimate' | 'submit' | 'resume' | 'void-pending'> = [];
+  for (const a of ['estimate', 'submit', 'resume'] as const) if (v[a] === true) actions.push(a);
+  if (str(v['void-pending']) !== undefined) actions.push('void-pending');
+  if (actions.length !== 1) throw new CliError('give exactly one of --estimate, --submit, --resume, --void-pending <marker>');
+  const action = actions[0];
+  const mode = modeOf(v);
+  if (mode === 'long_run') throw new CliError('the elements study has --pilot and --full only');
+  if (v['dry-run'] === true && action !== 'estimate') throw new CliError('--dry-run only goes with --estimate');
+  if (action !== 'estimate') for (const f of ['s2-run', 'pilot-sha', 'snapshot-run', 's1-run', 'prompt-version']) if (v[f] !== undefined) throw new CliError(`--${f} goes with --estimate only (a stored run keeps what it recorded)`);
+  const runId = str(v['run-id']) ?? elementsRunId(mode);
+  const budgetUsd = cap(v['budget-usd']);
+  const db = deps.db ?? createRtServiceClient(deps.env);
+  const pollSeconds = Number(str(v['poll-seconds']) ?? 30);
+  const ctx: EngineCtx = {
+    db, makeClient: deps.makeClient ?? (() => createAnthropicClient(env).client), log, now: deps.now ?? (() => new Date()),
+    sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), pollMs: pollSeconds * 1000,
+  };
+  const idFlag = runId !== elementsRunId(mode) ? ` --run-id ${runId}` : '';
+  const flags = `--${mode}${idFlag}`;
+  log(`elements ${action} (${mode}), run ${runId}`);
+  if (!(await rtTablesExist(db))) throw new CliError('rt_* tables do not exist yet (migration not applied)');
+
+  if (action === 'estimate') {
+    const root = deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..');
+    priceFor(requireEnv(ELEMENTS.modelEnv, env));         // refuses here, before anything is read, when the price table has no row for the model
+    const planned = await planElements(ctx, {
+      mode, runId, snapshotRunId: str(v['snapshot-run']), s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), s2RunId: str(v['s2-run']),
+      pilotFile: path.join(root, PILOT_SAMPLE_RELATIVE_PATH), pilotShaFile: path.join(root, PILOT_SHA_RELATIVE_PATH), promptVersion: str(v['prompt-version']), env,
+    });
+    for (const n of planned.notes) log(`  ${n}`);
+    const dry = v['dry-run'] === true;
+    if (budgetUsd === undefined) throw new CliError('--estimate needs --budget-usd (the cap of this run; a dry run checks the estimate against it, a real one records it)');     // checked before any token count (a count is an API call)
+    const outcome = await estimateRun(ctx, planned.def, { client: dry ? null : ctx.makeClient(), dryRun: dry, budgetUsd });
+    for (const l of estimateLines(planned.def, outcome)) log(l);
+    if (mode === 'pilot') {
+      const s1 = await fetchRun(db, planned.s1RunId);
+      const sizes = (s1?.params.counts as { pilot_groups_available?: Record<string, number> } | undefined)?.pilot_groups_available;
+      if (sizes) {
+        const price = priceFor(planned.def.model);
+        const proj = projectFullFromPilot(
+          outcome.items.map((it) => ({ person_code: it.person_code, group: (planned.groups.get(it.person_code) ?? null) as never, usd: requestCostUsd(price, { inputTokens: it.promptTokens, outputTokens: Math.min(it.outputTokens, it.maxTokens) }) })),
+          sizes,
+        );
+        for (const l of formatProjection('elements', proj)) log(l);
+        log(`  (the whole-study budget is ${formatUsd(STUDY_BUDGET_USD)}; the full run's tellings are mostly shown whole, so its real input is larger than this projection of the pilot's mix)`);
+      }
+    }
+    if (!(await elementsTableExists(db))) log(`  NOTE: the table ${ELEMENTS_TABLE} does not exist yet. The estimate does not need it; --submit and --resume do: apply ${MIGRATION_HINT} first.`);
+    if (dry) { log('DRY RUN: nothing was written to the database and no API call was made.'); return; }
+    const res = await recordEstimate(ctx, {
+      def: planned.def, scope: planned.scope, snapshotRunId: planned.snapshotRunId, params: planned.params, outcome, budgetUsd: budgetUsd!, script: SCRIPT, gitSha: gitSha(),
+    });
+    log(res === 'inserted' ? `recorded rt_runs ${runId} (status 'estimated')` : `rt_runs ${runId} already records exactly these requests and this cap; nothing written`);
+    log(`To submit: ${SCRIPT} ${flags} --submit --budget-usd ${budgetUsd}`);
+    return;
+  }
+
+  const run = await fetchRun(db, runId);
+  if (!run) throw new CliError(`no rt_runs row ${runId}; run --estimate first`);
+  if (run.stage !== ELEMENTS.stage || !run.params.elements) throw new CliError(`run ${runId} is not an elements run`);
+  if (run.model !== requireEnv(ELEMENTS.modelEnv, env)) throw new CliError(`the model in ${ELEMENTS.modelEnv} differs from the one run ${runId} was estimated with; refusing (a model change needs a new estimate)`);
+  if (action === 'void-pending') {
+    const r = await voidPending({ db, client: ctx.makeClient(), runId, marker: str(v['void-pending'])!, now: ctx.now });
+    log(`voided pending marker ${r.voided}; run status now "${r.status}"`);
+    return;
+  }
+  const def = await elementsFromRun(ctx, run, { requireTable: true });
+  if (action === 'submit') {
+    const r = await submitRun(ctx, def, run, { budgetUsd, adoptBatch: str(v['adopt-batch']) });
+    log(`submitted ${r.requests} requests (${r.retries} retries) in ${r.batches} batch(es). Collect with: ${SCRIPT} ${flags} --resume`);
+    return;
+  }
+  const res = await collectRun(ctx, def, run, { noWait: v['no-wait'] === true, adoptBatch: str(v['adopt-batch']) });
+  log(`${runId}: status ${res.status}; ${res.stored} new raw responses, ${res.rowsWritten} rows written; ${res.unresolved} unresolved requests (${res.retriesPending} waiting for a retry)`);
+  log(`  usage so far: ${res.totals.requests} responses, ${res.totals.inputTokens} input, ${res.totals.outputTokens} output tokens, actual cost ${formatUsd(res.totals.costUsd)}`);
+  if (res.waiting.length) log(`  still processing: ${res.waiting.join(', ')} (run --resume again later)`);
+  if (res.allowanceExhausted.length) log(`  ${res.allowanceExhausted.length} request(s) failed beyond the retry allowance and were NOT retried (retry_allowance_exhausted): they are left out of the analysis and counted in its flow. If many, STOP and report to the owner`);
+  if (res.retriesPending > 0) log(`  ${res.retriesPending} request(s) need a retry: ${SCRIPT} ${flags} --submit --budget-usd ${run.budget_usd} (retries stay within the cap)`);
+  if (res.status === 'completed') log(`  next: el/analyze.ts --run-id ${runId} (aggregates only), el/marking.ts --run-id ${runId} (pilot checks E1 to E4)`);
+}
+
+if (isDirectRun('el/elements') || isDirectRun('el\\elements')) runCli(main);

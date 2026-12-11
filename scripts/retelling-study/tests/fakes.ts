@@ -15,6 +15,7 @@ const UNIQUE: Record<string, string[]> = {
   rt_raw_responses: ['run_id', 'custom_id', 'attempt'],
   rt_segments: ['run_id', 'video_id', 'seq', 'attempt'],
   rt_details: ['run_id', 'video_id', 'row_kind', 'seq', 'attempt'],
+  rt_elements: ['run_id', 'video_id', 'row_kind', 'seq', 'attempt'],
 };
 const NO_AUTO_ID = new Set(['rt_runs', 'rt_prompts']);
 

@@ -4,7 +4,7 @@
  * entry in PROTOCOL.md section 13.
  *
  * No model ids live here or anywhere else in the code: models come from RT_MODEL_SEGMENT and
- * RT_MODEL_ALIGN (lib/env.ts).
+ * RT_MODEL_ALIGN (lib/env.ts); the elements study (el/) adds RT_MODEL_ELEMENTS (ELEMENTS below).
  */
 
 /** PROTOCOL section 3: the snapshot cutoff, chosen by the owner on 2026-12-07. Shared with the next tally re-run. */
@@ -537,3 +537,38 @@ export const S4V4 = Object.freeze({
   checks: Object.freeze({ lines: { n: 100, threshold: 0.97 }, links: { n: 100, threshold: 0.95 } }),
 });
 export type S4V4Step = keyof typeof S4V4.steps;
+
+/**
+ * The NDE elements study (research/retelling-study/ELEMENTS-DESIGN.md; el/*.ts). One request per telling: a fixed checklist of NDE
+ * elements answered with a quote, then the comparison between tellings is plain code. The checklist, its thresholds and the analysis
+ * settings live in el/checklist.ts; this block holds only what the paid-run machinery needs.
+ *
+ *   stage            'S3': rt_runs allows no other stage name for it (S5 is reserved for the text baseline); params.elements marks the run,
+ *                    exactly as params.split_of marks the S3 split run. The default run ids (rt-el-<mode>-<date>) never collide with S3's.
+ *   modelEnv         the variable the model comes from (no model id in code): RT_MODEL_ELEMENTS, next to RT_MODEL_SEGMENT / RT_MODEL_ALIGN.
+ *   maxTokens        FLOOR of max_tokens per request (the answer is 37 short items; the rest is reasoning); a truncation retry doubles it.
+ *   expectedOutput   ASSUMED output tokens per request (reasoning included), for the estimate only; replace with the pilot's actuals.
+ * No temperature is sent (the 5.5 models reject it; README).
+ */
+export const ELEMENTS = Object.freeze({
+  stage: 'S3' as PaidStage,
+  tag: 'el',
+  promptName: 'elements',
+  promptVersion: 'v1',
+  modelEnv: 'RT_MODEL_ELEMENTS',
+  effort: 'medium' as const,
+  maxTokens: 16_000,
+  expectedOutput: 6_000,
+  outputModelId: 'elements-flat-v1',
+  dateTag: '20261211',
+  /** Tellings per page of transcripts fetched while building requests. */
+  page: 20,
+});
+
+/** Default run id of an elements run: rt-el-<pilot|full>-20261211 (at most 32 characters). */
+export function elementsRunId(mode: StudyMode): string {
+  const id = `rt-${ELEMENTS.tag}-${MODE_TAG[mode]}-${ELEMENTS.dateTag}`;
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) throw new Error(`bad run id "${id}"`);
+  return id;
+}
+

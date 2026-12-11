@@ -212,3 +212,56 @@ whether these codes are clear to a person; the models are then measured against 
 - Martial, C., et al. (2020). The Near-Death Experience Content (NDE-C) scale. *Consciousness and Cognition*.
   Copyright notice forbids reproduction without permission; only its topics guided §2b and §2c.
 - Greyson, B. (2007), already in REFERENCES.md: accounts compared over about two decades.
+
+## 11. Build notes (2026-12-11)
+
+Code: `scripts/retelling-study/el/` (README section "NDE elements study"). Nothing was run against the database or the API: the build is
+tested on an in-memory database and a fake client only. The checklist (§2), thresholds (§4) and analysis settings (§6) all live in
+`el/checklist.ts`; the prompt files `prompts/elements-v1.md` and `.schema.json` are generated from it (`el/build-prompt.ts`), so a change of the
+draft means editing that one file and generating `v2`, never editing a committed prompt.
+
+**Files.** `el/checklist.ts` (checklist, prompt text, schema, thresholds), `el/build-prompt.ts`, `el/logic.ts` (parser, quote check, rows),
+`el/stage.ts` and `el/elements.ts` (plan, requests, storage, retries; command line with `--pilot`/`--full`, `--estimate`, `--budget-usd`, `--submit`,
+`--resume`, `--s2-run`), `el/analyze-logic.ts`, `report.ts`, `load.ts`, `analyze.ts` (§6, read-only), `el/marking-logic.ts` and `marking.ts` (§4,
+E1 to E4), the migration and its rollback, and the tests `tests/el-*.test.ts`.
+
+**Commands** (`RT_MODEL_ELEMENTS` is the model; it needs a price row in `src/lib/ai/pricing.ts`):
+
+```
+T="npx tsx scripts/retelling-study/el"
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --dry-run --budget-usd <CAP> --s2-run rt-s2-pilot-20261207
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --budget-usd <CAP> --s2-run rt-s2-pilot-20261207
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --submit --budget-usd <CAP>
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --resume
+$T/analyze.ts --run-id rt-el-pilot-20261211
+$T/marking.ts --build --run-id rt-el-pilot-20261211
+$T/marking.ts --score --run-id rt-el-pilot-20261211 --marks <marks.json>
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --full --estimate --budget-usd <CAP>        # only after the pilot checks pass
+```
+
+**Storage.** A migration was unavoidable: `rt_details` accepts only `detail` and `telling_code` rows (and a detail needs a segment, which the
+full cohort does not have), and `rt_alignments` and `rt_marks` have fixed vocabularies. The new table is `rt_elements`
+(`supabase/migrations/20261211_001_retelling_elements.sql`, rollback `supabase/rollbacks/20261211_001_retelling_elements_rollback.sql`). **The
+migration is written and NOT applied.** Applying it is a production change (shared database) and is the owner's step. `--estimate` and `--dry-run`
+work without it; `--submit` and `--resume` refuse until it exists. The runs are stored in `rt_runs` as stage `S3` with `params.elements` (the stage
+check allows only S0 to S7), with their own run ids.
+
+**What the owner decides or runs before the pilot.**
+
+1. Approve the checklist wording, the thresholds (E1 95%, E2 90%, E3 90%, E4 90%), the sample sizes (150, 150) and the analysis settings, or change
+   them in `el/checklist.ts` (then generate a new prompt version, and the tests for the committed v1 file will point at it).
+2. Choose the model: set `RT_MODEL_ELEMENTS`, add its price row. No temperature is sent (the 5.5 models reject sampling parameters).
+3. Apply the migration (after review), then run the estimate, set the cap, submit, resume (§8 open questions 1 to 4 still apply).
+4. Marking: the AI marker and the owner mark `items.json` (E1, E2, E4) and then `items-after.json` (E3); the marks go to a JSON file, not to
+   `rt_marks`, and `marking.ts --score` reports the checks.
+
+**Known limits.**
+
+- In `EXPERIENCER_ONLY` input the model does not see the interviewer's questions, so `asked` can only be inferred from the `[another speaker]`
+  markers and the experiencer's own wording. E3 measures how well it does; if it fails, the full run needs the whole transcript as input (§8).
+- Only the pilot has an S2 run, so the full cohort is shown whole (the prompt tells the model to count only the experiencer's words and a quote
+  from a host is not told apart by code). Running S2 over the full cohort first would give it experiencer-only input everywhere.
+- A quote must be at least 5 words (the S3 rule), so very short evidence ("I was 34") is asked for as a longer stretch of the sentence.
+- Items with a faulty quote or value after the retries are left out of the pair they are in (not counted either way); `unclear` is left out too.
+  The analysis flow reports how many.
+- The Wilson interval treats elements as independent; the person-level bootstrap interval beside it does not. Report both.
