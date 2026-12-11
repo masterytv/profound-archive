@@ -1046,7 +1046,7 @@ the S1 to S7 stages are untouched.
   blanked too (among those with people behind a failing measure; ties: fewest people hidden, then earlier rows); if none can repair it all of
   them are blanked. Repeated until stable. The total is treated as always known (any fully shown partition rebuilds it). The asked share per
   element group gets the same distinct-people test and pass; the overall asked share and the flow's item totals are shown only with at least 5
-  people; a without-answer reason with 1 to 4 tellings is merged into "other reasons" (blank while still 1 to 4). Contradiction candidate
+  people; a without-answer reason with 1 to 4 tellings is merged into "other reasons"; while that is still 1 to 4 the smallest shown reason is folded in too, so it cannot be got back as tellings minus answered minus the shown reasons. Contradiction candidate
   counts: 1 to 4 people, blanked. Element-level contradiction candidates (F01, F02, X09 / X10) are only
   counted; the pairs with their quotes go to a review file under `out/`.
 - **Marking** (`el/marking.ts`): builds the pilot checks E1 to E4 under `out/el/<run>/marking/` (gitignored): `items.json` (E1, E2, E4; E2 and E4 carry

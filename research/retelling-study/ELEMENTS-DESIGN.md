@@ -294,7 +294,7 @@ check allows only S0 to S7), with their own run ids.
   total. If not, the fewest shown siblings that repair it are blanked too (ties: fewest people hidden, then earlier rows); if no set repairs
   it, every sibling with people behind a failing measure is blanked; repeated until stable. The total is not blanked by this pass (any fully
   shown partition rebuilds it). The same applies to the asked share per element group; the overall asked share and the flow item totals
-  need at least 5 people; a without-answer reason with 1 to 4 tellings is merged into "other reasons" (blank while still 1 to 4).
+  need at least 5 people; a without-answer reason with 1 to 4 tellings is merged into "other reasons"; while that is still 1 to 4 the smallest shown reason is folded in too, so it cannot be got back as tellings minus answered minus the shown reasons.
   Contradiction candidate counts are blanked at 1 to 4 people. Deviation from "blank the total when one sibling is left": blanking a
   total that another shown partition can rebuild hides nothing and would remove almost everything at pilot scale.
 - **Volunteered only.** Conditions on the earlier telling only (see §6 above); additions and overlap in that cell use the

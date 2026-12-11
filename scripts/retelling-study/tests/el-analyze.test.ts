@@ -204,6 +204,22 @@ describe('suppression and reporting rules', () => {
     u[0] = fail(u[0], 'refusal');
     expect(analyse(u, { resamples: 20 }).flow.withoutAnswer).toEqual({ other_reasons: null });
   });
+  it('a hidden other-reasons count cannot be got back as tellings - withAnswer - shown reasons (the smallest shown reason is folded in)', () => {
+    const fail = (t: TellingData, reason: string): TellingData => ({ ...t, answer: { ok: false, video_id: t.video_id, reason } });
+    const t = many(10, () => ({ a: A, b: B }));
+    for (let i = 0; i < 6; i++) t[i] = fail(t[i], 'no_answer');
+    t[6] = fail(t[6], 'refusal'); t[7] = fail(t[7], 'other_x');
+    const f = analyse(t, { resamples: 20 }).flow;
+    expect(f.withoutAnswer).toEqual({ other_reasons: 8 });                             // 2 small ones + no_answer 6 folded in
+    const shownSum = Object.values(f.withoutAnswer).reduce<number>((n, v) => n + (v ?? 0), 0);
+    expect(f.tellings - f.withAnswer - shownSum).toBe(0);                              // nothing left to recover
+    const u = many(14, () => ({ a: A, b: B }));
+    for (let i = 0; i < 6; i++) u[i] = fail(u[i], 'no_answer');
+    for (let i = 6; i < 12; i++) u[i] = fail(u[i], 'truncated_max_tokens');
+    u[12] = fail(u[12], 'refusal');
+    const g = analyse(u, { resamples: 20 }).flow.withoutAnswer;                        // ties broken by name: no_answer folded, truncated stays
+    expect(g).toEqual({ truncated_max_tokens: 6, other_reasons: 7 });
+  });
   it('tellings without a usable answer still make pairs and count as missing; the flow says why they are out', () => {
     const t = many(8, () => ({ a: A, b: B }));
     t[1] = { ...t[1], answer: { ok: false, video_id: t[1].video_id, reason: 'truncated_max_tokens' } };

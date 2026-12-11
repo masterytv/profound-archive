@@ -281,7 +281,7 @@ export const SETS: ReadonlyArray<{ id: string; label: string; codes: readonly st
 export interface Flow {
   tellings: number;
   withAnswer: number;
-  /** Tellings without a usable answer, by reason. A reason with 1 to 4 tellings is merged into 'other_reasons'; that one is null when it is still 1 to 4. */
+  /** Tellings without a usable answer, by reason. A reason with 1 to 4 tellings is merged into 'other_reasons'; while that is still 1 to 4 the smallest shown reason is folded in too (complementary), and it is null only when nothing is left to fold in. */
   withoutAnswer: Record<string, number | null>;
   /** Item answers over the usable tellings, by what the analysis made of them. */
   /** Null when fewer than minPeople people have an answer to show or described anything (an element-level total of a handful of people). */
@@ -368,6 +368,14 @@ export function analyse(tellings: ReadonlyArray<TellingData>, opts: { resamples?
     if (small.length > 0) {
       let merged = flow.withoutAnswer.other_reasons ?? 0;
       for (const [why, n] of small) { if (why !== 'other_reasons') { merged += n ?? 0; delete flow.withoutAnswer[why]; } }
+      // Complementary, as for the cells: tellings - withAnswer is published, so a lone hidden count could be got back by
+      // subtraction. While the merged count is still 1 to 4, fold the smallest shown reason into it as well.
+      while (merged < ANALYSIS.minPeople) {
+        const shown = Object.entries(flow.withoutAnswer).filter(([why, n]) => why !== 'other_reasons' && (n ?? 0) > 0)
+          .sort(([a, x], [b, y]) => (x ?? 0) - (y ?? 0) || a.localeCompare(b));
+        if (shown.length === 0) break; // nothing left to fold in: the hidden count is the published total itself
+        merged += shown[0][1] ?? 0; delete flow.withoutAnswer[shown[0][0]];
+      }
       flow.withoutAnswer.other_reasons = merged < ANALYSIS.minPeople ? null : merged;
     }
   }
