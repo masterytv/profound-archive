@@ -86,6 +86,10 @@ const OPTIONS: Record<string, OptDef> = {
   'previous': { type: 'string', help: 'folder holding the files of an earlier build to compare the sample with (default: the output folder)' },
   'allow-new-sample': { type: 'boolean', help: 'write even when the sampled items differ from the earlier files (without it the build refuses: the sample is fixed once published)' },
   'no-transcripts': { type: 'boolean', help: 'do not write transcripts.json (the page then offers no full-transcript view)' },
+  'only-pairs': { type: 'string', help: 'calibration builds only: comma-separated pair ids; the S4 blind sample and the contradiction review come from these pairs only (keep --out-dir separate; never published)' },
+  's2-size': { type: 'string', help: `S2 sample size (default ${SAMPLE_SIZES.s2}; 0 for a calibration build)` },
+  's3-size': { type: 'string', help: `S3 sample size (default ${SAMPLE_SIZES.s3}; 0 for a calibration build)` },
+  's4-size': { type: 'string', help: `S4 blind sample size (default ${SAMPLE_SIZES.s4})` },
   'dry-run': { type: 'boolean', help: 'read and sample, print the counts, write no file' },
   'carry-marks-from': { type: 'string', help: 'folder holding an earlier build whose marks of --carry-kinds stay valid on this one (the page shows them and the import accepts them); refused unless every item of those kinds is byte-identical in items.json and key.json' },
   'carry-kinds': { type: 'string', help: 'comma-separated kinds whose marks carry over from --carry-marks-from (e.g. s2_span); blind kinds only' },
@@ -146,6 +150,8 @@ export interface BuildOptions {
   sizes?: { s2: number; s3: number; s4: number };
   minPerCode?: number;
   withTranscripts?: boolean;
+  /** Calibration builds only: restrict the S4 blind pool and the contradiction review to these pairs (default: every pair of the run). */
+  pairIds?: readonly string[];
   /** false: the blind S4 items carry no time codes or listen links. Default true (the owner asked for a time code on every item; the page asks the marker not to look at the YouTube upload date). */
   blindLinks?: boolean;
 }
@@ -266,7 +272,11 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   const isCoded = (r: AlignRow) => r.valid && r.change_code !== null && judgementOf(r.error ?? null) === null;
   // align-v4: heads only (a repeat row shares its head's answer, so at most one row per repeat group is drawn)
   const isRepeat = (r: AlignRow) => (r.error ?? '').startsWith(REPEAT_PREFIX);
-  const codedPool = aTop.filter((r) => isCoded(r) && !(v4 && isRepeat(r)));
+  const onlyPairs = o.pairIds && o.pairIds.length ? new Set(o.pairIds) : null;
+  if (onlyPairs) { const known = new Set(aTop.map((r) => r.pair_id)); const missing = [...onlyPairs].filter((p) => !known.has(p)); if (missing.length) throw new Error(`--only-pairs: not pairs of S4 run ${s4.id}: ${missing.join(', ')}`); }
+  const inPairs = (pair: string) => onlyPairs === null || onlyPairs.has(pair);
+  const codedPool = aTop.filter((r) => isCoded(r) && !(v4 && isRepeat(r)) && inPairs(r.pair_id));
+  if (onlyPairs) report.push(`calibration build: S4 items limited to ${onlyPairs.size} pair(s)`);
   if (v4) report.push(`S4 align-v4: ${aTop.filter((r) => isCoded(r) && isRepeat(r)).length} valid repeat rows left out of the blind pool (heads only)`);
   const s4Seed = v4 ? S4_V4_SEED : SEEDS.s4;
   const counts: Record<string, number> = Object.fromEntries(CODE_ORDER.map((c) => [c, 0]));
@@ -276,7 +286,7 @@ export async function buildPilotMarking(db: Db, o: BuildOptions = {}): Promise<B
   for (const c of CODE_ORDER) s4Pick.push(...rankSample(codedPool.filter((r) => r.change_code === c), (r) => String(r.id), s4Seed, alloc.take[c]));
   const contradictions = codedPool.filter((r) => r.change_code === 'CONTRADICTORY').sort((a, b) => a.id - b.id);
   // align-v3: the review is every step-2 / step-3 CONTRADICTORY the composed run recorded, not the composed rows' CONTRADICTORY
-  const v3Items: StoredReviewItem[] = v3Review === null ? [] : [...v3Review].sort((x, y) => x.detail_id_a - y.detail_id_a || x.detail_id_b - y.detail_id_b);
+  const v3Items: StoredReviewItem[] = v3Review === null ? [] : [...v3Review].filter((x) => inPairs(x.pair_id)).sort((x, y) => x.detail_id_a - y.detail_id_a || x.detail_id_b - y.detail_id_b);
   if (v3Review !== null) report.push(`S4 align-v3 review items: ${v3Items.length} (step 4 left CONTRADICTORY ${v3Items.filter((x) => x.result === 'CONTRADICTORY').length}, SIMILAR ${v3Items.filter((x) => x.result === 'SIMILAR').length}, CONSISTENT ${v3Items.filter((x) => x.result === 'CONSISTENT').length}, unpaired ${v3Items.filter((x) => x.result === 'UNPAIRED').length})`);
   report.push(`S4: pool ${codedPool.length} valid coded rows in ${new Set(codedPool.map((r) => r.pair_id)).size} pairs; counts ${CODE_ORDER.map((c) => `${c} ${counts[c]}`).join(', ')}`);
   report.push(`S4 allocation (k=${minPerCode}, total ${sizes.s4}): ${CODE_ORDER.map((c) => `${c} ${alloc.take[c]}`).join(', ')}; allocated ${alloc.allocated}; CONTRADICTORY for review: ${v3Review === null ? contradictions.length : v3Items.length}`);
@@ -719,6 +729,12 @@ export function addCarry(r: Pick<BuildResult, 'items' | 'key'>, prev: { items: R
 
 export interface Deps { db?: Db; log?: (line: string) => void }
 
+/** The sample sizes from --s2-size / --s3-size / --s4-size (whole numbers >= 0), defaulting to PROTOCOL 8a's. */
+export function sizesOf(v: Record<string, string | boolean | undefined>): { s2: number; s3: number; s4: number } {
+  const n = (k: string, d: number) => { const x = str(v[k]); if (x === undefined) return d; if (!/^\d+$/.test(x)) throw new CliError(`--${k} must be a whole number >= 0`); return Number(x); };
+  return { s2: n('s2-size', SAMPLE_SIZES.s2), s3: n('s3-size', SAMPLE_SIZES.s3), s4: n('s4-size', SAMPLE_SIZES.s4) };
+}
+
 export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const log = deps.log ?? ((l: string) => console.log(l));
   const parsed = parseCli(argv, OPTIONS);
@@ -729,6 +745,8 @@ export async function main(argv: string[], deps: Deps = {}): Promise<void> {
   const r = await buildPilotMarking(db, {
     s2RunId: str(parsed.values['s2-run']), s3RunId: str(parsed.values['s3-run']), s4RunId: str(parsed.values['s4-run']), recallRunId: str(parsed.values['recall-run']), armERunId: str(parsed.values['arm-e-run']),
     withTranscripts: parsed.values['no-transcripts'] !== true, blindLinks: parsed.values['no-blind-links'] !== true,
+    pairIds: (str(parsed.values['only-pairs']) ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+    sizes: sizesOf(parsed.values),
   });
   for (const l of r.report) log(l);
   const prevDir = path.resolve(str(parsed.values.previous) ?? outDir);

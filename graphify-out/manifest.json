@@ -7446,9 +7446,9 @@
     "semantic_hash": ""
   },
   "scripts/retelling-study/s6/build-pilot-marking.ts": {
-    "mtime": 1796982656.0021317,
-    "seen": 1796983229.7522829,
-    "ast_hash": "95ba6e55f3183170cb8cdd371eb17e65",
+    "mtime": 1797005443.3829422,
+    "seen": 1797005558.3071666,
+    "ast_hash": "0d14228c493a85e56877941a641f7fcc",
     "semantic_hash": ""
   },
   "scripts/retelling-study/s6/import-pilot-marks.ts": {
@@ -8121,6 +8121,12 @@
     "mtime": 1797004283.802401,
     "seen": 1797005343.3806028,
     "ast_hash": "94d90af40e8635ceef057cab87c9c7e2",
+    "semantic_hash": ""
+  },
+  "scripts/retelling-study/tests/s6-calibration-options.test.ts": {
+    "mtime": 1797005527.914475,
+    "seen": 1797005558.3092654,
+    "ast_hash": "9fbe8ccdaaf7df5b382f88670eace930",
     "semantic_hash": ""
   },
   "package-lock.json": {
