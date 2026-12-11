@@ -282,17 +282,21 @@ check allows only S0 to S7), with their own run ids.
 
 **Review changes (2026-12-11).**
 
-- **Small cells (second review).** Suppression is on the number of distinct people behind each measure's denominator (retention:
-  described in the earlier telling; additions: described in the later one; overlap: described in either), not on the people who have a
-  pair. A cell is shown whole or not at all: if any of its three measures has 1 to 4 people, the whole cell (measures, counts, additions per
-  pair) is blanked, because overlap, additions and retention can be computed from one another. A cell with fewer than 5 people with a pair is
-  blanked outright. **Complementary suppression**, per pair kind and per partition of the "all elements" row (element groups G / X / D, year
-  bands, length-matched / other), because the rows add up to a total that is shown: while a blanked row has people behind it and it is the
-  only blanked row, or the blanked rows have fewer than 5 people between them, the next-smallest shown sibling is also blanked (ties: earlier
-  row); repeated until stable. The total is not blanked by this pass (any fully shown partition rebuilds it). The same applies to the asked
-  share per element group; the overall asked share and the flow item totals need at least 5 people. Contradiction candidate counts are
-  blanked at 1 to 4 people. Deviation from "blank the total when one sibling is left": blanking a total that another shown partition can
-  rebuild hides nothing and would remove almost everything at pilot scale.
+- **Small cells (second and third review).** Suppression is on the number of distinct people behind each measure's denominator
+  (retention: described in the earlier telling; additions: described in the later one; overlap: described in either), not on the people
+  who have a pair. A cell is shown whole or not at all: if any of its three measures has 1 to 4 people, the whole cell (measures, additions
+  per pair) is blanked, because overlap, additions and retention can be computed from one another; a cell with fewer than 5 people holding a
+  pair is blanked outright. No pooled counts (including NN and missing) are published. **Complementary suppression**, per pair kind and per
+  partition of the "all elements" row: element groups G / X / D, year bands, length-matched / other, and volunteered / asked slice (the
+  volunteered cell is "all" minus the elements the earlier telling gave only when asked; the slice is never published, so it is always a
+  hidden row and 1 to 4 people behind it for any measure blank the volunteered cell). The people behind the hidden rows are counted per
+  measure, because the hidden sum is worked out per measure: for retention, additions and overlap each, they must be none or at least 5 in
+  total. If not, the fewest shown siblings that repair it are blanked too (ties: fewest people hidden, then earlier rows); if no set repairs
+  it, every sibling with people behind a failing measure is blanked; repeated until stable. The total is not blanked by this pass (any fully
+  shown partition rebuilds it). The same applies to the asked share per element group; the overall asked share and the flow item totals
+  need at least 5 people; a without-answer reason with 1 to 4 tellings is merged into "other reasons" (blank while still 1 to 4).
+  Contradiction candidate counts are blanked at 1 to 4 people. Deviation from "blank the total when one sibling is left": blanking a
+  total that another shown partition can rebuild hides nothing and would remove almost everything at pilot scale.
 - **Volunteered only.** Conditions on the earlier telling only (see §6 above); additions and overlap in that cell use the
   same restriction.
 - **Marker's view.** `transcripts.json` is the whole transcript with the experiencer's S2 passages between `<<` and `>>`

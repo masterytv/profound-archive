@@ -93,6 +93,8 @@ describe('plan', () => {
     await expect(planElements(w.ctx, { mode: 'pilot', runId: 'x', env: ENV, pilotShaFile: SHAFILE })).rejects.toThrow(/RT_MODEL_ELEMENTS/);
     await expect(planElements(w.ctx, { mode: 'pilot', runId: 'x', env: EL_ENV, pilotShaFile: SHAFILE, s2RunId: 'rt-s2-nope' })).rejects.toThrow(/not recorded/);
     await expect(planElements(w.ctx, { mode: 'pilot', runId: 'x', env: EL_ENV, pilotShaFile: SHAFILE, s2RunId: 'rt-s0-20261207' })).rejects.toThrow(/not S2/);
+    // the mode of the S2 run must be the elements run's mode in BOTH modes (marking refuses a mismatch too, but only after the money is spent)
+    await expect(planElements(w.ctx, { mode: 'full', runId: 'x', env: EL_ENV, s2RunId: S2_ID })).rejects.toThrow(/a full elements run reads a full S2 run; .* is mode pilot/);
   });
   it('applyS2 is pure: pilot mode drops S2-excluded tellings and people left with one; full mode excludes nothing', () => {
     const seg = (speaker: string, type: string): StoredSegment => ({ video_id: 'x', attempt: 1, seq: 1, id: 1, speaker: speaker as never, segment_type: type as never, event_id: null, start_quote: 'a b c d e', end_quote: 'f g h i j', start_norm_offset: 0, end_norm_offset: 10, target_person_confident: true, valid: true, error: null });

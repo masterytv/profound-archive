@@ -250,6 +250,17 @@ describe('decoys, second checkers, and the transcript the marker sees', () => {
     expect(d).toHaveLength(Math.min(15, available));
     expect(sampleDecoys(small, small.filter((c) => c.status === 'described'))).toEqual([]);      // every described cell is in E1: none left
   });
+  it('E2 scoring does not assume 15 decoys: with none in the key the score is the same and the decoy line reads 0 of 0', () => {
+    const set = buildMarkingSet(synthetic(3));
+    const keep = (id: string) => !set.key[id].decoy;
+    const key = Object.fromEntries(Object.entries(set.key).filter(([id]) => keep(id)));
+    const items = set.items.filter((i) => keep(i.id));
+    const marks: Mark[] = items.filter((i) => key[i.id].check === 'E2').map((i) => ({ item: i.id, marker_id: 'm', marker_role: 'ai_marker' as const, answer: 'no' }));
+    const r = scoreMarks({ key, items, itemsAfter: set.itemsAfter }, marks).results.find((x) => x.check === 'E2')!;
+    expect(r.decoys).toEqual({ n: 0, found: 0 });
+    expect(r.score.n).toBe(marks.length);
+    expect(r.score.agree).toBe(marks.length);
+  });
   it('an age range compares the same with or without spaces around the dash (and with an en dash)', () => {
     const set = buildMarkingSet(synthetic(4));
     const [id, entry] = Object.entries(set.key).find(([, k]) => k.check === 'E4')!;

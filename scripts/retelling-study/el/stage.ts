@@ -214,9 +214,10 @@ async function requireS2(ctx: EngineCtx, id: string, snapshotRunId: string | und
   if (run.status !== 'completed') throw new Error(`S2 run ${id} has status "${run.status}", not "completed"`);
   assertPlanIntact(run);
   if (snapshotRunId !== undefined && String(run.params.snapshot_run_id) !== snapshotRunId) throw new Error(`S2 run ${id} used snapshot ${String(run.params.snapshot_run_id)}, not ${snapshotRunId}`);
+  // the same mode in both modes (el/marking.ts refuses a mismatch too, but only after the money is spent)
+  if (run.params.mode !== mode) throw new Error(`a ${mode} elements run reads a ${mode} S2 run; ${id} is mode ${String(run.params.mode)}`);
   if (mode === 'pilot') {
     if (!pilotShaFile) throw new Error('pilot mode needs the committed pilot-sample.sha256 record');
-    if (run.params.mode !== 'pilot') throw new Error(`a pilot elements run reads the pilot S2 run; ${id} is mode ${String(run.params.mode)}`);
     assertUpstreamPilotSha(run.params.pilot_sample_sha256, readPilotShaRecord(pilotShaFile), id);
   }
   return run;

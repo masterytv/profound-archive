@@ -38,6 +38,8 @@ const A: Spec = { described: ['G01', 'G02', 'G03', 'G04'] };
 const B: Spec = { described: ['G01', 'G02', 'G05'] };
 const many = (n: number, f: (i: number) => Opt, prefix = 'P') => Array.from({ length: n }, (_, i) => person(`${prefix}${i}`, f(i))).flat();
 const shown = (c: Cell) => { if (c.suppressed) throw new Error('suppressed'); return c; };
+/** DD, DN and ND of a shown cell, read back from its measures (a cell publishes no pooled counts). */
+const cnt = (c: Cell) => { const x = shown(c); return { DD: x.retention.k, DN: x.retention.n - x.retention.k, ND: x.additionShare.k }; };
 
 describe('stateOf and pairCounts', () => {
   it('described / not described / missing; unclear and invalid are missing unless the sensitivity reading says otherwise', () => {
@@ -72,7 +74,8 @@ describe('figures: retention, additions, overlap with Wilson intervals', () => {
   it('uses 10 people x (2 described again, 2 not mentioned, 1 added, 28 in neither)', () => {
     expect(all.people).toBe(10);
     expect(all.pairs).toBe(10);
-    expect(all.counts!).toEqual({ DD: 20, DN: 20, ND: 10, NN: 280, missing: 0 });
+    expect(cnt(all)).toEqual({ DD: 20, DN: 20, ND: 10 });
+    expect(Object.keys(all)).not.toContain('counts');
     expect(NDE_ELEMENT_CODES).toHaveLength(33);
   });
   it('retention = DD/(DD+DN), additions = ND/(DD+ND), overlap = DD/(DD+DN+ND)', () => {
@@ -93,11 +96,10 @@ describe('figures: retention, additions, overlap with Wilson intervals', () => {
     expect(all.retention.boot!.hi).toBeCloseTo(0.5, 9);
   });
   it('splits by element group: Greyson holds the five, the others hold none (n = 0, no interval)', () => {
-    expect(shown(a.byKindAndSet.consecutive.greyson).counts!).toMatchObject({ DD: 20, DN: 20, ND: 10, NN: 110 });
+    expect(cnt(a.byKindAndSet.consecutive.greyson)).toEqual({ DD: 20, DN: 20, ND: 10 });
     const other = shown(a.byKindAndSet.consecutive.other);
-    expect(other.counts!).toMatchObject({ DD: 0, DN: 0, ND: 0, NN: 130 });
+    expect(cnt(a.byKindAndSet.consecutive.other)).toEqual({ DD: 0, DN: 0, ND: 0 });
     expect(other.retention).toMatchObject({ n: 0, p: null, lo: null, boot: null });
-    expect(shown(a.byKindAndSet.consecutive.distressing).counts!.NN).toBe(40);
   });
   it('is deterministic: the same input gives the same bootstrap numbers', () => {
     expect(JSON.stringify(analyse(tellings, { resamples: 200 }))).toBe(JSON.stringify(a));
@@ -119,8 +121,8 @@ describe('pairs and kinds', () => {
     expect(kinds.filter((k) => k === 'first_last')).toHaveLength(5);
     const a = analyse(t, { resamples: 100 });
     expect(a.flow.pairs).toEqual({ consecutive: 10, first_last: 5 });
-    expect(shown(a.byKindAndSet.first_last.all).counts!).toMatchObject({ DD: 20, DN: 0, ND: 0 });
-    expect(shown(a.byKindAndSet.consecutive.all).counts!).toMatchObject({ DD: 20, DN: 15, ND: 15 })    // A to B: 10 / 10 / 5, B to A: 10 / 5 / 10;
+    expect(cnt(a.byKindAndSet.first_last.all)).toMatchObject({ DD: 20, DN: 0, ND: 0 });
+    expect(cnt(a.byKindAndSet.consecutive.all)).toMatchObject({ DD: 20, DN: 15, ND: 15 })    // A to B: 10 / 10 / 5, B to A: 10 / 5 / 10;
   });
   it('years between: stated dates when both tellings have one, else upload dates', () => {
     const [p] = buildPairs(person('X', { gapDays: 365, statedGapDays: 3 * 365 }));
@@ -143,8 +145,8 @@ describe('length matched and year bands', () => {
   it('splits the pairs into matched and the rest', () => {
     const t = many(10, (i) => ({ a: A, b: i < 5 ? B : A, lenA: 1000, lenB: i < 5 ? 900 : 600 }));
     const a = analyse(t, { resamples: 100 });
-    expect(shown(a.byLength.consecutive.matched).counts!).toMatchObject({ DD: 10, DN: 10, ND: 5 });
-    expect(shown(a.byLength.consecutive.other).counts!).toMatchObject({ DD: 20, DN: 0, ND: 0 });
+    expect(cnt(a.byLength.consecutive.matched)).toMatchObject({ DD: 10, DN: 10, ND: 5 });
+    expect(cnt(a.byLength.consecutive.other)).toMatchObject({ DD: 20, DN: 0, ND: 0 });
   });
   it('band edges: 1, 3 and 7 years start the next band', () => {
     expect(yearBandOf(0.99)).toBe('under 1 year');
@@ -167,17 +169,16 @@ describe('volunteered only', () => {
   it('conditions on the EARLIER telling only: an element the earlier telling gave only when asked leaves the pair', () => {
     const t = many(5, () => ({ a: { described: ['G01', 'G02', 'G03', 'G04'], asked: ['G01'] }, b: { described: ['G01', 'G02'] } }));
     const v = shown(analyse(t, { resamples: 100 }).volunteered.consecutive);
-    expect(v.counts!).toMatchObject({ DD: 5, DN: 10, ND: 0, missing: 5 });
+    expect(cnt(v)).toMatchObject({ DD: 5, DN: 10, ND: 0 });
     expect(v.retention).toMatchObject({ k: 5, n: 15 });
   });
   it('a later mention that was asked still counts as retained (the later telling\'s asked is not an exclusion)', () => {
     const t = many(5, () => ({ a: { described: ['G01', 'G02'] }, b: { described: ['G01', 'G02'], asked: ['G01', 'G02'] } }));
     const v = shown(analyse(t, { resamples: 100 }).volunteered.consecutive);
-    expect(v.counts!).toMatchObject({ DD: 10, DN: 0, ND: 0, missing: 0 });
+    expect(cnt(v)).toMatchObject({ DD: 10, DN: 0, ND: 0 });
     expect(v.retention).toMatchObject({ k: 10, n: 10, p: 1 });
     // the same pair read the other way round (earlier asked) leaves the element out instead
     const u = shown(analyse(many(5, () => ({ a: { described: ['G01', 'G02'], asked: ['G01', 'G02'] }, b: { described: ['G01', 'G02'] } })), { resamples: 100 }).volunteered.consecutive);
-    expect(u.counts!).toMatchObject({ DD: 0, missing: 2 * 5 });
     expect(u.retention.n).toBe(0);
     // pairCounts directly
     const e = answer('e', { described: ['G01'], asked: ['G01'] }), l = answer('l', { described: ['G01'], asked: ['G01'] });
@@ -192,13 +193,25 @@ describe('suppression and reporting rules', () => {
     expect(c).toEqual({ suppressed: true, people: 4, pairs: 4 });
     expect(figuresOf(buildPairs(many(5, () => ({ a: A, b: B }))), NDE_ELEMENT_CODES, 'x', { resamples: 10 }).suppressed).toBe(false);
   });
+  it('a reason with 1 to 4 tellings is merged into other reasons, which is blanked while it is still 1 to 4', () => {
+    const fail = (t: TellingData, reason: string): TellingData => ({ ...t, answer: { ok: false, video_id: t.video_id, reason } });
+    const t = many(10, () => ({ a: A, b: B }));
+    const big = [0, 1, 2, 3, 4, 5].map((i) => (t[i] = fail(t[i], 'truncated_max_tokens')));
+    expect(big).toHaveLength(6);
+    t[6] = fail(t[6], 'refusal'); t[7] = fail(t[7], 'refusal'); t[8] = fail(t[8], 'other_x'); t[9] = fail(t[9], 'other_y'); t[10] = fail(t[10], 'other_z');
+    expect(analyse(t, { resamples: 20 }).flow.withoutAnswer).toEqual({ truncated_max_tokens: 6, other_reasons: 5 });
+    const u = many(10, () => ({ a: A, b: B }));
+    u[0] = fail(u[0], 'refusal');
+    expect(analyse(u, { resamples: 20 }).flow.withoutAnswer).toEqual({ other_reasons: null });
+  });
   it('tellings without a usable answer still make pairs and count as missing; the flow says why they are out', () => {
     const t = many(8, () => ({ a: A, b: B }));
     t[1] = { ...t[1], answer: { ok: false, video_id: t[1].video_id, reason: 'truncated_max_tokens' } };
     t[3] = { ...t[3], answer: null };
     const a = analyse(t, { resamples: 100 });
-    expect(a.flow.withoutAnswer).toEqual({ truncated_max_tokens: 1, no_answer: 1 });
-    expect(shown(a.byKindAndSet.consecutive.all).counts!.missing).toBe(66);
+    expect(a.flow.withoutAnswer).toEqual({ other_reasons: null });                   // 1 and 1: merged, and still fewer than 5, so blanked
+    const pooled = buildPairs(t).reduce((n, p) => n + pairCounts(p.earlier.answer, p.later.answer, NDE_ELEMENT_CODES).missing, 0);
+    expect(pooled).toBe(66);                                                           // the missing elements are still left out of the pairs (not published)
   });
   it('the report is aggregates only and uses none of the banned words', () => {
     const a = analyse(many(6, () => ({ a: A, b: B })), { resamples: 100 });

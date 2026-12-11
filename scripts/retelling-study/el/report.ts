@@ -36,7 +36,7 @@ export function reportMarkdown(a: Analysis, meta: ReportMeta): string {
   L.push(`Run ${meta.runId}${meta.scope ? ` (${meta.scope})` : ''}; model ${meta.model ?? 'n/a'}; prompt ${meta.promptSha256 ? meta.promptSha256.slice(0, 12) : 'n/a'}; S2 run for experiencer-only input: ${meta.s2RunId ?? 'none'}.`, '');
   L.push('## Flow', '');
   L.push(`- tellings in the plan: ${f.tellings}; with a usable answer: ${f.withAnswer}`);
-  for (const [why, n] of Object.entries(f.withoutAnswer).sort()) L.push(`  - without a usable answer, ${why}: ${n}`);
+  for (const [why, n] of Object.entries(f.withoutAnswer).sort()) L.push(`  - without a usable answer, ${why}: ${n === null ? 'fewer than 5' : n}`);
   L.push(`- people: ${f.people}; pairs: ${f.pairs.consecutive} consecutive, ${f.pairs.first_last} first-to-last (never pooled with each other)`);
   L.push(f.items ? `- item answers of the usable tellings (33 NDE elements each): described ${f.items.described}, not described ${f.items.not_described}, unclear ${f.items.unclear}, invalid (left out of the pairs) ${f.items.invalid}` : `- item answers of the usable tellings: not shown (${HIDDEN})`);
   L.push(`- years between tellings from: stated recording dates ${f.dateBasis.stated} pairs, upload dates ${f.dateBasis.upload} pairs; story length from: experiencer words ${f.lengthBasis.experiencer} pairs, transcript words ${f.lengthBasis.transcript} pairs`, '');
