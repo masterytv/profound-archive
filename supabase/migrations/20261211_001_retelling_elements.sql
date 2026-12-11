@@ -4,7 +4,7 @@
 -- Design: research/retelling-study/ELEMENTS-DESIGN.md (draft); code: scripts/retelling-study/el/.
 -- WRITTEN, NOT APPLIED. The owner applies it deliberately, after review. Staging and production share ONE database,
 -- so applying it IS a production change. It only ADDS one new table (and its indexes and triggers). It does not alter,
--- read from or reference any existing table except the three rt_* tables it points at by foreign key (rt_runs, rt_snapshot,
+-- read from or reference any existing table except the four rt_* tables it points at by foreign key (rt_runs, rt_snapshot,
 -- rt_raw_responses, rt_prompts), and it reuses the existing trigger function public.rt_block_mutation() (created by
 -- 20261207_001_retelling_study.sql, which must be applied first). No existing table is altered, including question_answers.
 -- Rollback: supabase/rollbacks/20261211_001_retelling_elements_rollback.sql

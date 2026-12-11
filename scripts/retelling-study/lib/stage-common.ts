@@ -88,6 +88,14 @@ export function promptOfRun(run: Pick<RunRow, 'id' | 'params'>, name: string): S
   return p;
 }
 
+/**
+ * The NDE elements study stores its runs as stage 'S3' (rt_runs allows no other name; params.elements marks them). They hold no S3 details, so
+ * every reader that accepts an S3 run refuses one of them.
+ */
+export function assertNotElementsRun(run: Pick<RunRow, 'id' | 'stage' | 'params'>, who: string): void {
+  if (run.stage === 'S3' && run.params?.elements) throw new Error(`${who}: run ${run.id} is an NDE elements run (stage S3 only by name), not an S3 detail extraction; refusing`);
+}
+
 /** Refuses a run whose stored plan no longer hashes to the plan_sha256 recorded with it. */
 export function assertPlanIntact(run: Pick<RunRow, 'id' | 'params'>): void {
   if (planSha256(run.params.plan) !== run.params.plan_sha256) throw new Error(`run ${run.id}: the stored plan does not match its recorded hash; refusing`);

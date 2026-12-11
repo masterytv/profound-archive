@@ -13,6 +13,7 @@ import { createRtServiceClient, type Db } from '../lib/supabase';
 import { ANALYSIS } from './checklist';
 import { analyse } from './analyze-logic';
 import { experiencerWords, loadRun, tellingsOf } from './load';
+import { underOut } from './out-path';
 import { reportMarkdown } from './report';
 
 const SCRIPT = 'el/analyze.ts';
@@ -33,6 +34,7 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
   if (!runId) throw new CliError('--run-id <elements run> is required');
   const resamples = parsed.values.resamples === undefined ? ANALYSIS.bootstrapResamples : Number(str(parsed.values.resamples));
   if (!Number.isInteger(resamples) || resamples < 100) throw new CliError('--resamples must be an integer of at least 100');
+  const outDir = underOut(str(parsed.values.out) ?? path.join(EL_OUT_ROOT, runId));       // refused before anything is read
   const db = deps.db ?? createRtServiceClient();
   const loaded = await loadRun(db, runId, { allowIncomplete: parsed.values['allow-incomplete'] === true, log });
   const tellings = tellingsOf(loaded, await experiencerWords(loaded));
@@ -41,7 +43,7 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
     runId, model: loaded.run.model, promptSha256: (loaded.run.params.prompt as { sha256?: string } | undefined)?.sha256 ?? null,
     scope: loaded.run.scope, s2RunId: loaded.plan.s2_run_id,
   });
-  const out = str(parsed.values.out) ?? path.join(EL_OUT_ROOT, runId);
+  const out = outDir;
   mkdirSync(out, { recursive: true });
   writeFileSync(path.join(out, 'REPORT.md'), md);
   writeFileSync(path.join(out, 'figures.json'), JSON.stringify({ run_id: runId, resamples, bootstrap_seed: ANALYSIS.bootstrapSeed, analysis }, (_k, v) => (v === Infinity ? 'Infinity' : v), 2) + '\n');

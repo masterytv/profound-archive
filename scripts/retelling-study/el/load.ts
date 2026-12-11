@@ -50,10 +50,11 @@ export async function loadRun(dbIn: Db, runId: string, o: { allowIncomplete?: bo
 export async function experiencerWords(l: LoadedRun): Promise<Map<string, number | null>> {
   const out = new Map<string, number | null>();
   const s2 = l.plan.s2_run_id;
-  if (!s2 || l.plan.s2_videos.length === 0) return out;
+  const videos = l.plan.people.flatMap((p) => p.videos);
+  if (!s2 || videos.length === 0) return out;
   const byId = new Map(l.snapshot.map((r) => [r.video_id, r]));
   const rule = spanRuleOfRun(l.run.params);
-  for (const page of chunk(l.plan.s2_videos, 20)) {
+  for (const page of chunk(videos, 20)) {
     const segs = await readS2SegmentsFor(l.db, { s2_run_id: s2 }, page);
     for await (const ts of fetchVerifiedTranscripts(l.db, page.map((v) => byId.get(v)!), { pageSize: 20 })) {
       for (const t of ts) out.set(t.videoId, experiencerWordCount(t.text, segs.get(t.videoId) ?? [], rule));

@@ -118,7 +118,8 @@ export const RETRY = Object.freeze({ minFaultyElements: 1 });
 
 export const CHECKS = Object.freeze({
   E1: { label: 'Quote supports the element (precision)', n: 150, threshold: 0.95, minPerElement: 3, seed: 'rt-el-e1-v1' },
-  E2: { label: 'Nothing missed (recall)', n: 150, threshold: 0.90, seed: 'rt-el-e2-v1' },
+  /** `decoys`: described cells mixed into the E2 items (seeded, recorded in the key, left out of the E2 score) so the marker cannot assume every item is a "not described". */
+  E2: { label: 'Nothing missed (recall)', n: 150, threshold: 0.90, seed: 'rt-el-e2-v1', decoys: 15, decoySeed: 'rt-el-e2-decoy-v1' },
   E3: { label: 'Asked or volunteered', threshold: 0.90 },
   E4: { label: 'Frame fields (F01 and F02)', threshold: 0.90 },
   /** The owner checks this share of every check as a second checker, so a kappa can be reported. */

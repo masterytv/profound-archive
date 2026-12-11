@@ -14,7 +14,7 @@ import path from 'path';
 import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } from '../lib/cli';
 import { fetchRun } from '../lib/engine';
 import { compareStr, seedRank } from '../lib/hash';
-import { chunk } from '../lib/stage-common';
+import { assertNotElementsRun, chunk } from '../lib/stage-common';
 import { fetchVerifiedTranscripts, readSnapshot } from '../lib/snapshot';
 import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase';
 import { SAMPLE_SIZES, SEEDS } from './pilot-config';
@@ -46,6 +46,7 @@ export async function buildCards(db: Db, runIds: readonly string[], n = SAMPLE_S
   for (const id of runIds) {
     const run = await fetchRun(db, id);
     if (!run || run.stage !== 'S3' || run.status !== 'completed') throw new CliError(`${id} is not a completed S3 run`);
+    assertNotElementsRun(run, 's3-cards');
     const snap = String(run.params.snapshot_run_id);
     if (snapshotRunId !== null && snap !== snapshotRunId) throw new CliError('the runs use different snapshots');
     snapshotRunId = snap;

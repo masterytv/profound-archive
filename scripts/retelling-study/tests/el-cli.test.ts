@@ -32,7 +32,7 @@ describe('elements command line', () => {
     const { w, logs, run, nonSelect } = await cli();
     w.f.missing.add('rt_elements');
     const before = nonSelect(), counted = w.client.countCalls, batches = w.client.created.length;
-    await run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID}`);
+    await run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID} --input experiencer`);
     expect(nonSelect()).toBe(before);
     expect(w.client.countCalls).toBe(counted);
     expect(w.client.created).toHaveLength(batches);
@@ -43,9 +43,21 @@ describe('elements command line', () => {
     expect(await fetchRun(w.f.db, RUN)).toBeNull();
   });
 
+  it('the default input is the whole transcript; --input experiencer needs the S2 run; anything else is refused', async () => {
+    const { w, logs, run, nonSelect } = await cli();
+    const before = nonSelect(), counted = w.client.countCalls;
+    await run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID}`);              // S2 gives the sample and the exclusions only
+    expect(logs.join('\n')).toMatch(/5 tellings to ask \(0 as the experiencer's own words from S2 run rt-s2-pilot-20261207, 5 as the whole transcript\)/);
+    expect(nonSelect()).toBe(before);
+    await expect(run('--pilot --estimate --dry-run --budget-usd 3 --input experiencer')).rejects.toThrow(/needs --s2-run/);
+    await expect(run('--pilot --estimate --dry-run --budget-usd 3 --input half')).rejects.toThrow(/--input is 'whole' or 'experiencer'/);
+    await expect(run('--pilot --submit --budget-usd 3 --input whole')).rejects.toThrow(/--input goes with --estimate only/);
+    expect(w.client.countCalls).toBe(counted);
+  });
+
   it('--estimate with a cap records the estimate as a stage-S3 run marked elements; no rt_elements row, no batch', async () => {
     const { w, logs, run } = await cli();
-    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID}`);
+    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID} --input experiencer`);
     const rec = (await fetchRun(w.f.db, RUN))!;
     expect(rec).toMatchObject({ stage: 'S3', status: 'estimated', model: MODEL });
     expect(rec.params).toMatchObject({ model_env: 'RT_MODEL_ELEMENTS', elements: { kind: 'nde-elements-v1' } });
@@ -54,17 +66,17 @@ describe('elements command line', () => {
     expect(elementsBatches(w)).toHaveLength(0);
     expect(logs.join('\n')).toMatch(/--pilot --submit --budget-usd 3/);
     // the same estimate again writes nothing new
-    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID}`);
+    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID} --input experiencer`);
     expect(w.f.tables.rt_runs.filter((r) => r.id === RUN)).toHaveLength(1);
   });
 
   it('refuses: no model env, an unpriced model, no cap, two actions, a mode flag it does not have, a stored-run option on submit', async () => {
     const { w, run } = await cli();
     const counted = w.client.countCalls;
-    await expect(run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID}`, ENV)).rejects.toThrow(/RT_MODEL_ELEMENTS/);
-    await expect(run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID}`, { ...ENV, RT_MODEL_ELEMENTS: 'no-such-model' })).rejects.toThrow();
-    await expect(run(`--pilot --estimate --s2-run ${S2_ID}`)).rejects.toThrow(/--budget-usd/);
-    await expect(run(`--pilot --estimate --dry-run --s2-run ${S2_ID}`)).rejects.toThrow(/--budget-usd/);
+    await expect(run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID} --input experiencer`, ENV)).rejects.toThrow(/RT_MODEL_ELEMENTS/);
+    await expect(run(`--pilot --estimate --dry-run --budget-usd 3 --s2-run ${S2_ID} --input experiencer`, { ...ENV, RT_MODEL_ELEMENTS: 'no-such-model' })).rejects.toThrow();
+    await expect(run(`--pilot --estimate --s2-run ${S2_ID} --input experiencer`)).rejects.toThrow(/--budget-usd/);
+    await expect(run(`--pilot --estimate --dry-run --s2-run ${S2_ID} --input experiencer`)).rejects.toThrow(/--budget-usd/);
     await expect(run('--pilot --estimate --submit')).rejects.toThrow(/exactly one/);
     await expect(run('--long-run --estimate')).rejects.toThrow();
     await expect(run('--pilot --submit --s2-run x --budget-usd 3')).rejects.toThrow(/--s2-run goes with --estimate only/);
@@ -74,7 +86,7 @@ describe('elements command line', () => {
 
   it('--submit and --resume refuse while rt_elements is missing, and nothing is sent; --submit needs the recorded cap', async () => {
     const { w, run } = await cli();
-    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID}`);
+    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID} --input experiencer`);
     w.f.missing.add('rt_elements');
     await expect(run('--pilot --submit --budget-usd 3')).rejects.toThrow(/rt_elements does not exist yet: apply supabase\/migrations\/20261211_001_retelling_elements.sql/);
     await expect(run('--pilot --resume')).rejects.toThrow(/does not exist yet/);
@@ -87,7 +99,7 @@ describe('elements command line', () => {
 
   it('a model change after the estimate is refused', async () => {
     const { w, run } = await cli();
-    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID}`);
+    await run(`--pilot --estimate --budget-usd 3 --s2-run ${S2_ID} --input experiencer`);
     const other = Object.keys((await import('../../../src/lib/ai/pricing')).MODEL_PRICES).find((k) => k !== MODEL)!;
     await expect(run('--pilot --submit --budget-usd 3', { ...ENV, RT_MODEL_ELEMENTS: other })).rejects.toThrow(/differs from the one run/);
     expect(elementsBatches(w)).toHaveLength(0);

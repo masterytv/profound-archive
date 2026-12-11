@@ -10,7 +10,7 @@ import { prepareTranscript } from '../lib/quotes';
 import { loadStagePrompt, type StagePrompt } from '../lib/rt-prompts';
 import { fetchVerifiedTranscripts, readSnapshot, type SnapshotRow } from '../lib/snapshot';
 import { rtInsert, selectAllKeyset, type Db } from '../lib/supabase';
-import { assertPlanIntact, chunk, defaultRunId, modelFor, promptOfRun, rowCountsByRaw, snapshotMap, stageParams } from '../lib/stage-common';
+import { assertNotElementsRun, assertPlanIntact, chunk, defaultRunId, modelFor, promptOfRun, rowCountsByRaw, snapshotMap, stageParams } from '../lib/stage-common';
 import type { Env } from '../lib/env';
 import { classifyTelling, segmentSpanEnd, type StoredSegment } from '../s2/logic';
 import { detailRows, parseExtraction, setPieceDetailRows, setPieceRows, type ExtractParse, type SegInfo, type SetPieceTelling } from './logic';
@@ -345,6 +345,7 @@ export async function requireUpstream(ctx: EngineCtx, id: string, stage: 'S2' | 
   const run = await fetchRun(ctx.db, id);
   if (!run) throw new Error(`upstream run ${id} is not recorded in rt_runs`);
   if (run.stage !== stage) throw new Error(`upstream run ${id} is stage ${run.stage}, not ${stage}`);
+  assertNotElementsRun(run, `upstream run ${id}`);
   if (run.status !== 'completed') throw new Error(`upstream run ${id} has status "${run.status}", not "completed"; finish it first (--resume)`);
   if (run.params.mode !== mode) throw new Error(`upstream run ${id} is mode ${String(run.params.mode)}, not ${mode}`);
   assertPlanIntact(run);
@@ -424,6 +425,7 @@ export async function planS3(ctx: EngineCtx, o: PlanS3Options): Promise<S3Planne
 }
 
 export async function s3FromRun(ctx: EngineCtx, run: RunRow): Promise<S3StageDef> {
+  assertNotElementsRun(run, 'S3');
   if (run.params.split_of) throw new Error(`run ${run.id} is a split run (second pass); use s3/split.ts`);
   assertPlanIntact(run);
   const prompt = promptOfRun(run, STAGE_SETTINGS.S3.promptName);

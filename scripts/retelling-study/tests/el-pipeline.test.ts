@@ -15,6 +15,10 @@ import { applyS2, elementsFromRun, elementsTableExists, makeElementsStage, planE
 import { stageParams } from '../lib/stage-common';
 import { INPUT_TYPE_LINE } from '../el/logic';
 import { classifyTelling } from '../s2/logic';
+import { requireUpstream, s3FromRun } from '../s3/stage';
+import { buildCards } from '../s6/s3-cards';
+import { buildAudit } from '../s8b/build-audit';
+import { planS4 } from '../s4/stage';
 import { ENV, MODEL, SHAFILE, worldUpToS3, type Answerer } from './v3-world';
 import { answerJson, type Item } from './el-world';
 import type { StoredSegment } from '../s2/logic';
@@ -41,7 +45,7 @@ async function elWorld(pick: Pick) {
     const r = pick(m[1], Number(m[2]));
     return typeof r === 'string' ? r : answerJson(r);
   };
-  const plan = async (runId: string, s2RunId: string | undefined) => (s2RunId ? planElements(w.ctx, { mode: 'pilot', runId, env: EL_ENV, pilotShaFile: SHAFILE, s2RunId }) : wholePlan(runId));
+  const plan = async (runId: string, s2RunId: string | undefined) => (s2RunId ? planElements(w.ctx, { mode: 'pilot', runId, env: EL_ENV, pilotShaFile: SHAFILE, s2RunId, input: 'experiencer' }) : wholePlan(runId));
   /** The plan of a run with no S2 run (every telling shown whole): built directly, the cohort builder needs a real S1 run (see README). */
   const wholePlan = (runId: string) => {
     const people = [{ person_code: 'P0001', group: '2' as const, videos: ['a1', 'a2', 'a3'] }, { person_code: 'P0003', group: '3-5' as const, videos: ['c1', 'c2', 'c3'] }];
@@ -68,6 +72,15 @@ describe('plan', () => {
     expect((p.params.elements as { checklist: string[] }).checklist).toEqual([...ELEMENT_CODES]);
     expect(p.def.inputKind('a1')).toBe('experiencer');
     expect(p.notes.join('\n')).toMatch(/5 tellings to ask/);
+  });
+  it('the default input is the whole transcript: with an S2 run the sample and exclusions are S2\'s (the same tellings), but every telling is shown whole', async () => {
+    const w = await elWorld(() => GOOD);
+    const p = await planElements(w.ctx, { mode: 'pilot', runId: 'rt-el-pilot-20261211', env: EL_ENV, pilotShaFile: SHAFILE, s2RunId: S2_ID });
+    expect(p.def.keys).toEqual(['a1', 'a2', 'c1', 'c2', 'c3']);
+    expect(p.def.inputKind('a1')).toBe('whole');
+    expect(p.params).toMatchObject({ elements: { input: 'whole', input_kinds: { experiencer: 0, whole: 5 } } });
+    expect((p.params.plan as { s2_run_id: string; s2_videos: string[] })).toMatchObject({ s2_run_id: S2_ID, s2_videos: [] });
+    await expect(planElements(w.ctx, { mode: 'pilot', runId: 'x', env: EL_ENV, pilotShaFile: SHAFILE, input: 'experiencer' })).rejects.toThrow(/needs an S2 run/);
   });
   it('without an S2 run every telling is shown whole', async () => {
     const w = await elWorld(() => GOOD);
@@ -266,5 +279,22 @@ describe('storage gate and the read-only side', () => {
     await expect(loadRun(w.f.db, 'rt-el-pilot-20261211')).rejects.toThrow(/not "completed"/);
     await expect(loadRun(w.f.db, S2_ID, { allowIncomplete: true })).rejects.toThrow(/not an elements run/);
     await expect(loadRun(w.f.db, 'nope')).rejects.toThrow(/no rt_runs row/);
+  });
+});
+
+describe('an elements run is never taken for an S3 run', () => {
+  it('requireUpstream, s3FromRun, the S3 cards and the S4 plan refuse a run marked params.elements (it has stage S3 by name only)', async () => {
+    const w = await elWorld(() => GOOD);
+    const p = await w.plan('rt-el-pilot-20261211', S2_ID);
+    expect(await w.cycle(p.def, p.params)).toBe('completed');
+    const run = (await fetchRun(w.f.db, 'rt-el-pilot-20261211'))!;
+    expect(run.stage).toBe('S3');
+    await expect(requireUpstream(w.ctx, run.id, 'S3', 'pilot')).rejects.toThrow(/NDE elements run/);
+    await expect(s3FromRun(w.ctx, run)).rejects.toThrow(/NDE elements run/);
+    await expect(buildCards(w.f.db, [run.id])).rejects.toThrow(/NDE elements run/);
+    await expect(planS4(w.ctx, { mode: 'pilot', s3RunId: run.id, env: ENV, pilotShaFile: SHAFILE } as never)).rejects.toThrow(/NDE elements run/);
+    await expect(buildAudit(w.f.db, { s3RunId: run.id, s4RunId: 'x', allowNonFullScope: true } as never)).rejects.toThrow(/NDE elements run/);
+    // the real S3 run of the same world is still accepted
+    await expect(requireUpstream(w.ctx, w.s3RunId, 'S3', 'pilot')).resolves.toMatchObject({ stage: 'S3' });
   });
 });

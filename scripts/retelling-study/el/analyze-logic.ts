@@ -52,18 +52,18 @@ export function addCounts(a: Counts, b: Counts): Counts {
   return { DD: a.DD + b.DD, DN: a.DN + b.DN, ND: a.ND + b.ND, NN: a.NN + b.NN, missing: a.missing + b.missing };
 }
 
-/** The counts of one pair over `codes`. `volunteeredOnly`: D means "described and not asked"; an asked item is left out of the pair (M). */
+/**
+ * The counts of one pair over `codes`. `volunteeredOnly` conditions on the EARLIER telling only: an element the earlier telling described only because
+ * a question named it (asked) leaves the pair (M). The later telling's `asked` is not used: a later mention counts as retained whether or not it was
+ * asked (conditioning on the later telling's `asked` would filter on the outcome and bias retention downward).
+ */
 export function pairCounts(e: FinalAnswer | null, l: FinalAnswer | null, codes: readonly string[], opts: { volunteeredOnly?: boolean } = {}): Counts {
   const c = zeroCounts();
   for (const code of codes) {
     const a = e && e.ok ? e.elements.get(code) : undefined;
     const b = l && l.ok ? l.elements.get(code) : undefined;
     let sa = stateOf(a), sb = stateOf(b);
-    if (opts.volunteeredOnly) {
-      // an element described only because a question named it is not a volunteered one, and not a "not described" either: it leaves the pair (M)
-      if (sa === 'D' && a!.asked) sa = 'M';
-      if (sb === 'D' && b!.asked) sb = 'M';
-    }
+    if (opts.volunteeredOnly && sa === 'D' && a!.asked) sa = 'M';       // earlier telling only (see above)
     if (sa === 'M' || sb === 'M') c.missing++;
     else if (sa === 'D' && sb === 'D') c.DD++;
     else if (sa === 'D') c.DN++;
@@ -129,17 +129,22 @@ export interface Interval { lo: number | null; hi: number | null }
 export interface Measure extends Proportion {
   /** Person-level bootstrap interval of the same ratio (null when too few valid resamples). */
   boot: Interval | null;
+  /** People who contribute to this measure's denominator. */
+  people: number;
+  /** True when fewer than ANALYSIS.minPeople people contribute to the denominator: the figures are then blanked (k, n, p and the intervals are empty). */
+  suppressed: boolean;
 }
 export interface Figures {
   /** People with at least one pair in the cell. */
   people: number;
   pairs: number;
-  counts: Counts;
+  /** The pooled counts; null when any of the three measures is suppressed (the counts would give the suppressed figures away). */
+  counts: Counts | null;
   retention: Measure;
   /** Share of the later telling's described elements that were not described in the earlier one. */
   additionShare: Measure;
   overlap: Measure;
-  /** Elements described in the later telling and not in the earlier one, per pair (mean). */
+  /** Elements described in the later telling and not in the earlier one, per pair (mean); null when additionShare is suppressed. */
   additionsPerPair: number | null;
 }
 export type Cell = { suppressed: true; people: number; pairs: number } | ({ suppressed: false } & Figures);
@@ -152,12 +157,16 @@ const ratio = (num: (c: Counts) => number, den: (c: Counts) => number) => (cs: R
 const MIN_VALID_SHARE = 0.95;
 
 function measure(k: number, n: number, people: ReadonlyArray<{ code: string; c: Counts }>, num: (c: Counts) => number, den: (c: Counts) => number, label: string, resamples: number): Measure {
+  // SUPPRESSION is on the people behind THIS measure's denominator, not on the people who have a pair: a cell of 30 people in which one person
+  // has described elements shows the retention of that one person.
+  const contributing = people.filter((x) => den(x.c) > 0).length;
+  if (contributing > 0 && contributing < ANALYSIS.minPeople) return { k: 0, n: 0, p: null, lo: null, hi: null, boot: null, people: contributing, suppressed: true };
   const w = wilson(k, n);
-  if (n === 0) return { ...w, boot: null };
+  if (n === 0) return { ...w, boot: null, people: 0, suppressed: false };
   const units = [...people].sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)).map((x) => x.c);
   const b = bootstrapStat(units, ratio(num, den), { label, seed: ANALYSIS.bootstrapSeed, resamples });
   const ok = b.validResamples >= MIN_VALID_SHARE * resamples;
-  return { ...w, boot: ok ? { lo: b.lo, hi: b.hi } : null };
+  return { ...w, boot: ok ? { lo: b.lo, hi: b.hi } : null, people: contributing, suppressed: false };
 }
 
 /** Figures of a set of pairs over some elements. Never per person: the per-person counts only feed the bootstrap. */
@@ -176,7 +185,11 @@ export function figuresOf(pairs: ReadonlyArray<PairData>, codes: readonly string
   const retention = measure(t.DD, t.DD + t.DN, people, (c) => c.DD, (c) => c.DD + c.DN, `${label}|retention`, resamples);
   const additionShare = measure(t.ND, t.DD + t.ND, people, (c) => c.ND, (c) => c.DD + c.ND, `${label}|additions`, resamples);
   const overlap = measure(t.DD, t.DD + t.DN + t.ND, people, (c) => c.DD, (c) => c.DD + c.DN + c.ND, `${label}|overlap`, resamples);
-  return { suppressed: false, people: people.length, pairs: pairs.length, counts: t, retention, additionShare, overlap, additionsPerPair: pairs.length ? t.ND / pairs.length : null };
+  const anySuppressed = retention.suppressed || additionShare.suppressed || overlap.suppressed;
+  return {
+    suppressed: false, people: people.length, pairs: pairs.length, counts: anySuppressed ? null : t, retention, additionShare, overlap,
+    additionsPerPair: pairs.length && !additionShare.suppressed ? t.ND / pairs.length : null,
+  };
 }
 
 // ---- the whole analysis ---------------------------------------------------------------------------------------------------
@@ -213,28 +226,35 @@ export interface Analysis {
   contradictionCandidates: Record<PairKind, ContradictionCounts>;
 }
 
-export interface ContradictionCounts { pairsCompared: Record<string, number>; candidates: Record<string, number> }
+/** Per check: pairs compared, candidate pairs and the people in the compared pairs. Pairs and candidates are null when 1 to 4 people are behind them. */
+export interface ContradictionCounts { pairsCompared: Record<string, number | null>; candidates: Record<string, number | null>; people: Record<string, number> }
 
 /** F01 values both given and different; F02 ages both given and different; X09 (sent back) in one telling and X10 (chose) in the other. Counts only. */
 export function contradictionCandidates(pairs: ReadonlyArray<PairData>): ContradictionCounts {
   const compared: Record<string, number> = { F01: 0, F02: 0, 'X09/X10': 0 };
   const cand: Record<string, number> = { F01: 0, F02: 0, 'X09/X10': 0 };
+  const who: Record<string, Set<string>> = { F01: new Set(), F02: new Set(), 'X09/X10': new Set() };
   const ok = (t: TellingData): t is TellingData & { answer: Extract<FinalAnswer, { ok: true }> } => t.answer !== null && t.answer.ok;
   for (const p of pairs) {
     if (!ok(p.earlier) || !ok(p.later)) continue;
     for (const f of ['F01', 'F02'] as const) {
       const a = p.earlier.answer.elements.get(f), b = p.later.answer.elements.get(f);
-      if (a && b && a.valid && b.valid && a.status === 'described' && b.status === 'described') { compared[f]++; if (a.value !== b.value) cand[f]++; }
+      if (a && b && a.valid && b.valid && a.status === 'described' && b.status === 'described') { compared[f]++; who[f].add(p.person_code); if (a.value !== b.value) cand[f]++; }
     }
     const e = p.earlier.answer.elements, l = p.later.answer.elements;
     const st = (m: typeof e, c: string) => stateOf(m.get(c));
     const [a9, a10, b9, b10] = [st(e, 'X09'), st(e, 'X10'), st(l, 'X09'), st(l, 'X10')];
     if (a9 !== 'M' && a10 !== 'M' && b9 !== 'M' && b10 !== 'M') {
-      compared['X09/X10']++;
+      compared['X09/X10']++; who['X09/X10'].add(p.person_code);
       if ((a9 === 'D' && a10 === 'N' && b9 === 'N' && b10 === 'D') || (a9 === 'N' && a10 === 'D' && b9 === 'D' && b10 === 'N')) cand['X09/X10']++;
     }
   }
-  return { pairsCompared: compared, candidates: cand };
+  const hide = (k: string) => who[k].size > 0 && who[k].size < ANALYSIS.minPeople;
+  return {
+    pairsCompared: Object.fromEntries(Object.keys(compared).map((k) => [k, hide(k) ? null : compared[k]])),
+    candidates: Object.fromEntries(Object.keys(cand).map((k) => [k, hide(k) ? null : cand[k]])),
+    people: Object.fromEntries(Object.keys(who).map((k) => [k, who[k].size])),
+  };
 }
 
 export function analyse(tellings: ReadonlyArray<TellingData>, opts: { resamples?: number } = {}): Analysis {

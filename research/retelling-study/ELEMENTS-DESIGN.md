@@ -152,7 +152,10 @@ Then:
 - **By years between tellings** (upload dates; stated recording dates where given), in bands.
 - **Length-matched pairs**: pairs whose experiencer story time differs by at most 20% (from S2 where it exists, else
   transcript length), against pairs where it differs more. This is the "given the same time to tell it" figure.
-- **Asked versus volunteered**: retention of volunteered elements alone, because questions can create mentions.
+- **Asked versus volunteered**: retention of volunteered elements alone, because questions can create mentions. Built
+  as: an element enters this figure only when the EARLIER telling gave it without a question naming it; a later
+  mention counts as described again whether or not it was asked (build note 11: excluding later-asked mentions would
+  filter on the outcome and push retention down).
 - **Element-level contradictions**: only for fields with a value: F01 cause, F02 age, X09 sent back against X10
   chose. Every candidate is reviewed by a person before it counts; reported as "at least N", because the check
   cannot measure what it misses.
@@ -181,6 +184,14 @@ app's own pipeline, not by this study.
    elements prompt on the whole transcript and ask it to count only the experiencer's own words (cheapest);
    (b) run S2 on the full cohort first (more reliable speaker split; S2's own projected cost was the largest
    single item of the old full-run estimate). Proposal: (a), with E1 measuring whether interviewer words leak in.
+   **Build decision (2026-12-11, review):** the pilot is therefore run on WHOLE transcripts (the default of
+   `elements.ts`; `--s2-run` then only fixes the sample, the same tellings as S2 to S4, and `--input experiencer` is
+   the option), so that the pilot tests the condition the full run would use, and E1 and E2 measure interviewer-word
+   leakage and missed passages in that condition. A whole-transcript quote cannot be checked against the experiencer's
+   spans by code, so the marker sees each quote in its surrounding words with the experiencer's S2 passages marked in
+   the whole transcript, and judges "said by the experiencer"; the key also records mechanically whether the quote
+   lies inside the S2 spans (reported as "E1 quotes outside the spans"). The [OWNER] decision remains: (a) whole
+   transcript for the full run, or (b) S2 on the full cohort first.
 4. **[OWNER]** Model for the pilot and the full run (§5).
 5. **[OWNER]** Whether to add a PROTOCOL §13 row adopting this study as the replacement for the detail-level
    alignment, or as an additional study alongside a smaller detail-level study (see §9).
@@ -229,8 +240,10 @@ E1 to E4), the migration and its rollback, and the tests `tests/el-*.test.ts`.
 
 ```
 T="npx tsx scripts/retelling-study/el"
-RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --dry-run --budget-usd <CAP> --s2-run rt-s2-pilot-20261207
-RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --budget-usd <CAP> --s2-run rt-s2-pilot-20261207
+# whole-transcript input is the default; add --s2-run rt-s2-pilot-20261207 for exactly the S2 to S4 sample (S2 exclusions applied, text still whole),
+# and --input experiencer (with --s2-run) for the experiencer's own words only
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --dry-run --budget-usd <CAP>
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --budget-usd <CAP>
 RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --submit --budget-usd <CAP>
 RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --resume
 $T/analyze.ts --run-id rt-el-pilot-20261211
@@ -257,11 +270,32 @@ check allows only S0 to S7), with their own run ids.
 
 **Known limits.**
 
-- In `EXPERIENCER_ONLY` input the model does not see the interviewer's questions, so `asked` can only be inferred from the `[another speaker]`
-  markers and the experiencer's own wording. E3 measures how well it does; if it fails, the full run needs the whole transcript as input (§8).
-- Only the pilot has an S2 run, so the full cohort is shown whole (the prompt tells the model to count only the experiencer's words and a quote
-  from a host is not told apart by code). Running S2 over the full cohort first would give it experiencer-only input everywhere.
+- Only in the optional `--input experiencer` mode does the model not see the interviewer's questions, so `asked` can only be inferred from the `[another speaker]`
+  markers and the experiencer's own wording (the default whole-transcript input shows the questions). E3 measures how well `asked` is answered.
+- Only the pilot has an S2 run, so the full cohort is shown whole, and so is the pilot by default (the prompt tells the model to count only the
+  experiencer's words; a quote from a host cannot be told apart by code, so E1 measures it). Running S2 over the full cohort first would give it
+  experiencer-only input everywhere (§8 Q3).
 - A quote must be at least 5 words (the S3 rule), so very short evidence ("I was 34") is asked for as a longer stretch of the sentence.
 - Items with a faulty quote or value after the retries are left out of the pair they are in (not counted either way); `unclear` is left out too.
   The analysis flow reports how many.
 - The Wilson interval treats elements as independent; the person-level bootstrap interval beside it does not. Report both.
+
+**Review changes (2026-12-11).**
+
+- **Small cells.** Suppression is on the number of people behind each figure's denominator (retention: described in the
+  earlier telling; additions: described in the later one; overlap: described in either), not on the people who have a
+  pair. A measure with 1 to 4 such people is blanked, and so are the pooled counts of its cell; the contradiction
+  candidate counts are blanked the same way (people in the compared pairs).
+- **Volunteered only.** Conditions on the earlier telling only (see §6 above); additions and overlap in that cell use the
+  same restriction.
+- **Marker's view.** `transcripts.json` is the whole transcript with the experiencer's S2 passages between `<<` and `>>`
+  (unmarked where no S2 run covers a telling); E1 and E3 items carry the words around the quote; E2 holds 15 described
+  cells as decoys (seeded, in the key, not scored; the score line says how many the marker found); item files carry
+  neutral labels and no seeds.
+- **E4.** The items list the F01 causes and the age format; marks outside them are refused; a model F01 / F02 value
+  outside the vocabulary (or with an unverified quote) is recorded as invalid and never counts as confirmed. The E4
+  kappa is between the two markers' own readings.
+- **Marks files** are refused for an unknown item, a second mark of one role for an item, an unknown role, an answer
+  outside the item's answers. `--out` of the analysis and marking scripts must lie under `scripts/retelling-study/out/`.
+- **Elements runs are not S3 runs.** Every reader that takes an S3 run (S3 upstream checks, S4 planning, the S3 cards,
+  the pilot marking and the full-run audit builders) refuses a run marked `params.elements`.

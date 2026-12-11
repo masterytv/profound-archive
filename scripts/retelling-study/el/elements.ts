@@ -2,8 +2,11 @@
  * NDE elements study, the paid stage (research/retelling-study/ELEMENTS-DESIGN.md; el/checklist.ts; el/stage.ts). One request per telling,
  * Batch API, no sampling parameter, model from RT_MODEL_ELEMENTS (no model id in code). Estimate first; nothing is sent without --submit.
  *
- *   npx tsx scripts/retelling-study/el/elements.ts --pilot --estimate --budget-usd 3 --s2-run rt-s2-pilot-20261207     # token count (free endpoint), records the estimate
- *   npx tsx scripts/retelling-study/el/elements.ts --pilot --estimate --dry-run --budget-usd 3 --s2-run rt-s2-pilot-20261207  # no API call, nothing written
+ * The model is shown the WHOLE transcript by default (the full run's input condition, so the pilot measures interviewer-word leakage); add
+ * --s2-run <pilot S2 run> to make the pilot exactly the S2 to S4 sample (tellings S2 excluded leave), and --input experiencer to show the experiencer's words only.
+ *
+ *   npx tsx scripts/retelling-study/el/elements.ts --pilot --estimate --budget-usd 3                                    # token count (free endpoint), records the estimate
+ *   npx tsx scripts/retelling-study/el/elements.ts --pilot --estimate --dry-run --budget-usd 3                         # no API call, nothing written
  *   npx tsx scripts/retelling-study/el/elements.ts --pilot --submit --budget-usd 3                                      # SPENDS MONEY (cap = the estimate's)
  *   npx tsx scripts/retelling-study/el/elements.ts --pilot --resume                                                     # collect, parse, store; retries (--submit again) stay in the cap
  *   npx tsx scripts/retelling-study/el/elements.ts --full  --estimate --budget-usd <cap>                                # the whole cohort, after the pilot checks pass
@@ -21,6 +24,7 @@ import { formatUsd, priceFor, requestCostUsd } from '../lib/model';
 import { voidPending } from '../lib/batch-rt';
 import { createRtServiceClient, rtTablesExist } from '../lib/supabase';
 import { modeOf, type CliDeps } from '../lib/stage-cli';
+import type { InputKind } from './logic';
 import { ELEMENTS_TABLE, MIGRATION_HINT, elementsFromRun, elementsTableExists, planElements } from './stage';
 
 const SCRIPT = 'el/elements.ts';
@@ -29,7 +33,8 @@ export const OPTIONS: Record<string, OptDef> = {
   pilot: { type: 'boolean', help: 'the pilot cohort (the pilot sample, the same people as S2 to S4)' },
   full: { type: 'boolean', help: 'the whole S1 cohort (cap of 4 tellings per person)' },
   'run-id': { type: 'string', help: `run id (default rt-${ELEMENTS.tag}-<mode>-${ELEMENTS.dateTag}); at most 32 characters of A-Za-z0-9_-; name it on every command of the run` },
-  's2-run': { type: 'string', help: 'a completed S2 run: tellings it covers are shown as the experiencer\'s own words only (pilot: the pilot S2 run; tellings S2 excluded leave the pilot, as in S3)' },
+  'input': { type: 'string', help: "what the model is shown: 'whole' (default; the full run's condition, so the pilot measures interviewer-word leakage) or 'experiencer' (the experiencer's own words from the S2 run; needs --s2-run)" },
+  's2-run': { type: 'string', help: 'a completed S2 run. Pilot: its plan is the sample and the tellings S2 excluded leave, as in S3 (the same 98 tellings as S2 to S4). With --input experiencer it also supplies the experiencer-only text' },
   'pilot-sha': { type: 'string', help: 'SHA-256 of out/pilot_sample.json (the committed record is always checked as well)' },
   'snapshot-run': { type: 'string', help: 'frozen S0 run (default rt-s0-20261207)' },
   's1-run': { type: 'string', help: 'recorded S1 run (default rt-s1-20261207)' },
@@ -66,7 +71,7 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
   const mode = modeOf(v);
   if (mode === 'long_run') throw new CliError('the elements study has --pilot and --full only');
   if (v['dry-run'] === true && action !== 'estimate') throw new CliError('--dry-run only goes with --estimate');
-  if (action !== 'estimate') for (const f of ['s2-run', 'pilot-sha', 'snapshot-run', 's1-run', 'prompt-version']) if (v[f] !== undefined) throw new CliError(`--${f} goes with --estimate only (a stored run keeps what it recorded)`);
+  if (action !== 'estimate') for (const f of ['input', 's2-run', 'pilot-sha', 'snapshot-run', 's1-run', 'prompt-version']) if (v[f] !== undefined) throw new CliError(`--${f} goes with --estimate only (a stored run keeps what it recorded)`);
   const runId = str(v['run-id']) ?? elementsRunId(mode);
   const budgetUsd = cap(v['budget-usd']);
   const db = deps.db ?? createRtServiceClient(deps.env);
@@ -82,9 +87,13 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
 
   if (action === 'estimate') {
     const root = deps.repoRoot ?? path.resolve(__dirname, '..', '..', '..');
+    const inputArg = str(v.input) ?? 'whole';
+    if (inputArg !== 'whole' && inputArg !== 'experiencer') throw new CliError("--input is 'whole' or 'experiencer'");
+    const input: InputKind = inputArg;
+    if (input === 'experiencer' && str(v['s2-run']) === undefined) throw new CliError('--input experiencer needs --s2-run');
     priceFor(requireEnv(ELEMENTS.modelEnv, env));         // refuses here, before anything is read, when the price table has no row for the model
     const planned = await planElements(ctx, {
-      mode, runId, snapshotRunId: str(v['snapshot-run']), s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), s2RunId: str(v['s2-run']),
+      mode, runId, snapshotRunId: str(v['snapshot-run']), s1RunId: str(v['s1-run']), pilotSha: str(v['pilot-sha']), s2RunId: str(v['s2-run']), input,
       pilotFile: path.join(root, PILOT_SAMPLE_RELATIVE_PATH), pilotShaFile: path.join(root, PILOT_SHA_RELATIVE_PATH), promptVersion: str(v['prompt-version']), env,
     });
     for (const n of planned.notes) log(`  ${n}`);
@@ -102,7 +111,8 @@ export async function main(argv: string[], deps: CliDeps = {}): Promise<void> {
           sizes,
         );
         for (const l of formatProjection('elements', proj)) log(l);
-        log(`  (the whole-study budget is ${formatUsd(STUDY_BUDGET_USD)}; the full run's tellings are mostly shown whole, so its real input is larger than this projection of the pilot's mix)`);
+        const exp = (planned.params.elements as { input_kinds: { experiencer: number } }).input_kinds.experiencer;
+        log(`  (the whole-study budget is ${formatUsd(STUDY_BUDGET_USD)}${exp > 0 ? "; the full run's tellings are mostly shown whole, so its real input is larger than this projection of the pilot's experiencer-only mix" : ''})`);
       }
     }
     if (!(await elementsTableExists(db))) log(`  NOTE: the table ${ELEMENTS_TABLE} does not exist yet. The estimate does not need it; --submit and --resume do: apply ${MIGRATION_HINT} first.`);

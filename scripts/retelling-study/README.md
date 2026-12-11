@@ -1016,10 +1016,11 @@ the S1 to S7 stages are untouched.
 - **Model.** Read from `RT_MODEL_ELEMENTS` (no model id in code); it needs a price row in `src/lib/ai/pricing.ts`. **No temperature is sent**: the
   5.5 models reject sampling parameters (see the book-tally README), and the same test that guards the other stages fails if one appears. Output
   is validated against the schema in code; effort `medium`.
-- **Input.** With `--s2-run <id>` a telling the S2 run covers is shown as the experiencer's own words only (S2 spans, `[another speaker]` where
-  anyone else spoke; first line `INPUT TYPE: EXPERIENCER_ONLY`); any other telling is shown whole (`INPUT TYPE: WHOLE_TRANSCRIPT`, and the prompt
-  says to count only the experiencer's words). Pilot with `--s2-run`: the people of the pilot S2 run (the S2 to S4 sample, sha record checked);
-  tellings S2 excluded leave and a person left with one telling drops out, as in S3. Full: the whole cohort from S1, nothing excluded.
+- **Input.** The default is the WHOLE transcript (`INPUT TYPE: WHOLE_TRANSCRIPT`; the prompt says to count only the experiencer's words), so the
+  pilot tests the full run's condition and E1 measures interviewer-word leakage. `--s2-run <pilot S2 run>` makes the pilot exactly the S2 to S4
+  sample (sha record checked; tellings S2 excluded leave and a person left with one telling drops out, as in S3), still shown whole.
+  `--input experiencer` (needs `--s2-run`) shows the experiencer's own words only (S2 spans, `[another speaker]` where anyone else spoke; first
+  line `INPUT TYPE: EXPERIENCER_ONLY`). Without `--s2-run` the pilot is every telling of the pilot people from S1; full: the whole cohort from S1.
 - **Checks.** A quote must be a contiguous run of at least 5 whole words of the text the model saw, after the S3 normalisation (case, accents,
   punctuation, apostrophes ignored); for experiencer-only input it must lie in the experiencer's spans. An answer is asked again (the engine's
   retry rules: allowance 10% of the requests, at most 3 attempts) when it is not JSON, breaks the schema, misses or repeats an item, or has an item with
@@ -1029,24 +1030,30 @@ the S1 to S7 stages are untouched.
   **Written for review, not applied by any script.** No existing table can hold the answers (`rt_details`, `rt_alignments` and `rt_marks` have fixed
   vocabularies and a segment foreign key). Until it is applied `--estimate` and all tests work; `--submit` and `--resume` refuse with a message.
   `rt_runs.stage` allows only S0 to S7, so the runs use stage `S3` with `params.elements` set (run ids `rt-el-pilot-20261211`, `rt-el-full-20261211`,
-  never an S3 id). Raw responses go to `rt_raw_responses` and the prompt to `rt_prompts`, as for every paid stage.
+  never an S3 id); every reader of an S3 run (S3 upstream checks, S4 planning, S3 cards, pilot marking, the audit builder) refuses such a run. Raw responses go to `rt_raw_responses` and the prompt to `rt_prompts`, as for every paid stage.
 - **Analysis** (`el/analyze.ts`, read-only, aggregates only): retention = described in both / described in the earlier one; additions = described only in
   the later / described in the later; overlap = both / either. Each with a Wilson 95% interval (treats elements as independent) and a seeded
   person-level bootstrap interval. Consecutive and first-last pairs are never pooled. By element group (Greyson 16, other, distressing), by years
   between (stated dates when both tellings have one, else upload dates), length-matched (within 20%, experiencer words when both have them) against
-  the rest, and volunteered-only. Cells with fewer than 5 people are not shown. Element-level contradiction candidates (F01, F02, X09 / X10) are only
+  the rest, and volunteered-only (an element the earlier telling gave only when asked leaves the pair; a later mention counts as retained whether or
+  not it was asked). A cell, and each of its three measures, is shown only when at least 5 people stand behind it (for a measure: behind its
+  denominator); otherwise it is blanked, with the pooled counts. Contradiction candidate counts follow the same rule. Element-level contradiction candidates (F01, F02, X09 / X10) are only
   counted; the pairs with their quotes go to a review file under `out/`.
 - **Marking** (`el/marking.ts`): builds the pilot checks E1 to E4 under `out/el/<run>/marking/` (gitignored): `items.json` (E1, E2, E4; E2 and E4 carry
-  nothing of the model's answers), `items-after.json` (E3, to be shown after E1), `key.json` (never given to a marker), `transcripts.json` (the text
-  the model saw, by opaque telling reference). Fixed seeds in `CHECKS`. `--score --marks <file>` scores a marks file (JSON array of
+  nothing of the model's answers; neutral labels; E1 shows the quote with the words around it; E2 also holds 15 described cells as decoys; E4 lists
+  the cause vocabulary and the age format), `items-after.json` (E3, to be shown after E1), `key.json` (never given to a marker), `transcripts.json`
+  (the WHOLE transcript by opaque telling reference, the experiencer's S2 passages between `<<` and `>>`; `--s2-run` names the S2 run when the
+  plan used none). Fixed seeds in `CHECKS`. `--out` of `analyze.ts` and `marking.ts` must lie inside `scripts/retelling-study/out/`. `--score --marks <file>` scores a marks file (JSON array of
   `{item, marker_id, marker_role: 'ai_marker'|'owner', answer, fields?}`) against the key with Wilson intervals, the thresholds and the
-  agreement and kappa of the second checker on their 20%. These marks live in files; nothing is written to `rt_marks`.
+  agreement and kappa of the second checker on their 20% (for E4, between the two markers' own readings). A marks file with an unknown item, a
+  second mark of one role for an item, an unknown role or an invalid answer is refused. A model F01 / F02 value outside the vocabulary counts as not
+  confirmed. These marks live in files; nothing is written to `rt_marks`.
 
 Commands (`T="npx tsx scripts/retelling-study/el"`; `<CAP>` in USD, the same in estimate and submit):
 
 ```
-RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --dry-run --budget-usd <CAP> --s2-run rt-s2-pilot-20261207   # no API call, no write
-RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --budget-usd <CAP> --s2-run rt-s2-pilot-20261207             # free token count, records rt_runs
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --dry-run --budget-usd <CAP>   # whole transcripts; no API call, no write (add --s2-run rt-s2-pilot-20261207 for the S2 to S4 sample)
+RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --estimate --budget-usd <CAP>             # free token count, records rt_runs
 RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --submit --budget-usd <CAP>                                            # SPENDS; needs the migration
 RT_MODEL_ELEMENTS=<model> $T/elements.ts --pilot --resume                                                               # collect, parse, store; retries via --submit again
 $T/analyze.ts --run-id rt-el-pilot-20261211

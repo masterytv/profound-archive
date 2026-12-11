@@ -189,8 +189,10 @@ export interface PlanElementsOptions {
   pilotFile?: string;
   pilotSha?: string;
   pilotShaFile?: string;
-  /** A completed S2 run: tellings it covers are shown as the experiencer's own words only. */
+  /** A completed S2 run: in pilot mode its plan is the sample and the tellings it excluded leave (as in S3); with `input: 'experiencer'` the tellings it covers are shown as the experiencer's own words only. */
   s2RunId?: string;
+  /** What the model is shown: 'whole' (default: the full run's input condition, so the pilot measures interviewer-word leakage) or 'experiencer' (needs s2RunId). */
+  input?: InputKind;
   promptVersion?: string;
   env: Env;
 }
@@ -225,6 +227,8 @@ export async function planElements(ctx: EngineCtx, o: PlanElementsOptions): Prom
   const prompt = loadStagePrompt(ELEMENTS.promptName, o.promptVersion ?? ELEMENTS.promptVersion);
   const model = requireEnv(ELEMENTS.modelEnv, o.env);
   const spanRule = SPAN_RULE_DEFAULT;
+  const input: InputKind = o.input ?? 'whole';
+  if (input === 'experiencer' && !o.s2RunId) throw new Error('experiencer-only input needs an S2 run (--s2-run)');
   let s2Id: string | null = null;
   let people: StudyPerson[];
   let snapshotRunId: string;
@@ -269,7 +273,7 @@ export async function planElements(ctx: EngineCtx, o: PlanElementsOptions): Prom
     s2Id = s2.id;
     const r = applyS2(people, await readS2SegmentsFor(ctx.db, { s2_run_id: s2.id }, people.flatMap((p) => p.videos)), o.mode);
     people = r.people;
-    s2Videos = r.s2Videos;
+    s2Videos = input === 'experiencer' ? r.s2Videos : [];
     notes.push(...r.notes);
     exclusions = r.exclusions;
   }
@@ -282,7 +286,7 @@ export async function planElements(ctx: EngineCtx, o: PlanElementsOptions): Prom
     extra: {
       model_env: ELEMENTS.modelEnv,                       // overrides the S3 stage's own variable that stageParams writes
       elements: {
-        kind: 'nde-elements-v1', checklist: ELEMENT_CODES, retry: RETRY, input_kinds: { experiencer: s2Videos.length, whole: keys.length - s2Videos.length },
+        kind: 'nde-elements-v1', input, checklist: ELEMENT_CODES, retry: RETRY, input_kinds: { experiencer: s2Videos.length, whole: keys.length - s2Videos.length },
       },
       seeds,
       ...(pilotSha ? { pilot_sample_sha256: pilotSha } : {}),

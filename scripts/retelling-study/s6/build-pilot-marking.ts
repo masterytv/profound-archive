@@ -52,7 +52,7 @@ import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } f
 import { ALIGN_ORDER_SEED, DETAIL_RULE_REASSIGN, S4V4, SPAN_RULE_TILED, detailSegmentRuleOfRun, spanRuleOfRun } from '../lib/config';
 import { fetchRun, type EngineCtx, type RunRow } from '../lib/engine';
 import { canonicalJson, compareStr, sha256Hex } from '../lib/hash';
-import { chunk } from '../lib/stage-common';
+import { assertNotElementsRun, chunk } from '../lib/stage-common';
 import { readSnapshot, fetchVerifiedTranscripts, type SnapshotRow } from '../lib/snapshot';
 import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase';
 import type { TimestampedSegment } from '../../book-tally/lib/transcript';
@@ -114,6 +114,7 @@ async function loadRun(db: Db, id: string, stage: 'S2' | 'S3' | 'S4'): Promise<R
   if (!run) throw new CliError(`run ${id} is not recorded in rt_runs`);
   if (run.stage !== stage) throw new CliError(`run ${id} is stage ${run.stage}, not ${stage}`);
   if (run.status !== 'completed') throw new CliError(`run ${id} has status "${run.status}", not "completed"`);
+  assertNotElementsRun(run, 'pilot marking');
   return run;
 }
 

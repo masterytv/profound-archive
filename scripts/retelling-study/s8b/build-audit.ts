@@ -33,7 +33,7 @@ import { CliError, helpText, isDirectRun, parseCli, runCli, str, type OptDef } f
 import { ALIGN_ORDER_SEED, DETAIL_RULE_REASSIGN, SPAN_RULE_TILED, detailSegmentRuleOfRun, spanRuleOfRun } from '../lib/config';
 import { fetchRun, type RunRow } from '../lib/engine';
 import { canonicalJson, compareStr, sha256Hex } from '../lib/hash';
-import { chunk } from '../lib/stage-common';
+import { assertNotElementsRun, chunk } from '../lib/stage-common';
 import { readSnapshot, fetchVerifiedTranscripts, type SnapshotRow } from '../lib/snapshot';
 import { createRtServiceClient, selectAllKeyset, type Db } from '../lib/supabase';
 import type { TimestampedSegment } from '../../book-tally/lib/transcript';
@@ -82,6 +82,7 @@ async function loadRun(db: Db, id: string, stage: 'S3' | 'S4', allowNonFull: boo
   if (!run) throw new CliError(`run ${id} is not recorded in rt_runs`);
   if (run.stage !== stage) throw new CliError(`run ${id} is stage ${run.stage}, not ${stage}`);
   if (run.status !== 'completed') throw new CliError(`run ${id} has status "${run.status}", not "completed"`);
+  assertNotElementsRun(run, 's8b audit');
   if (run.scope !== 'full' && !allowNonFull) throw new CliError(`run ${id} has scope ${String(run.scope)}, not "full": the audit is for the full run (--allow-pilot-scope for a rehearsal)`);
   return run;
 }

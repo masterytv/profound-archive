@@ -17,7 +17,7 @@ export interface ReportMeta {
 const pct = (x: number | null): string => (x === null ? 'n/a' : `${(x * 100).toFixed(1)}%`);
 const interval = (lo: number | null, hi: number | null): string => (lo === null || hi === null ? 'n/a' : `${pct(lo)} to ${pct(hi)}`);
 const prop = (p: Proportion): string => (p.n === 0 ? 'n/a (no elements)' : `${pct(p.p)} (${p.k}/${p.n}; Wilson ${interval(p.lo, p.hi)})`);
-const meas = (m: Measure): string => (m.n === 0 ? 'n/a (no elements)' : `${pct(m.p)} (${m.k}/${m.n}; Wilson ${interval(m.lo, m.hi)}; people-bootstrap ${m.boot ? interval(m.boot.lo, m.boot.hi) : 'n/a'})`);
+const meas = (m: Measure): string => (m.suppressed ? `not shown (fewer than ${ANALYSIS.minPeople} people behind it)` : m.n === 0 ? 'n/a (no elements)' : `${pct(m.p)} (${m.k}/${m.n}; Wilson ${interval(m.lo, m.hi)}; people-bootstrap ${m.boot ? interval(m.boot.lo, m.boot.hi) : 'n/a'})`);
 
 function cellRows(label: string, c: Cell): string[] {
   if (c.suppressed) return [`| ${label} | ${c.people} | ${c.pairs} | not shown (fewer than ${ANALYSIS.minPeople} people) | | |`];
@@ -47,10 +47,12 @@ export function reportMarkdown(a: Analysis, meta: ReportMeta): string {
     for (const b of ANALYSIS.yearBands) L.push(...cellRows(b.label, a.byYears[kind][b.label]));
     L.push('', `### Length-matched pairs (story length within ${ANALYSIS.lengthMatchMaxShare * 100}%) against the rest (all 33 elements)`, '', ...HEAD);
     L.push(...cellRows('length-matched', a.byLength[kind].matched), ...cellRows('not length-matched', a.byLength[kind].other));
-    L.push('', '### Volunteered elements only (items given only in answer to a question are left out)', '', ...HEAD, ...cellRows('volunteered only', a.volunteered[kind]), '');
+    L.push('', '### Volunteered elements only (an element the EARLIER telling gave only in answer to a question that names it is left out; a later mention counts as described again whether or not it was asked)', '', ...HEAD, ...cellRows('volunteered only', a.volunteered[kind]), '');
     const cc = a.contradictionCandidates[kind];
     L.push('### Element-level contradiction candidates (counts of pairs; each is to be reviewed by a person before it counts; "at least")', '');
-    for (const k of Object.keys(cc.pairsCompared)) L.push(`- ${k}: ${cc.candidates[k]} candidate pair(s) of ${cc.pairsCompared[k]} compared`);
+    for (const k of Object.keys(cc.pairsCompared)) {
+      L.push(cc.pairsCompared[k] === null ? `- ${k}: not shown (fewer than ${ANALYSIS.minPeople} people behind it)` : `- ${k}: ${cc.candidates[k]} candidate pair(s) of ${cc.pairsCompared[k]} compared`);
+    }
     L.push('');
   }
   return L.join('\n');
