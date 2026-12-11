@@ -572,3 +572,116 @@ tests pass unchanged).
   draw); `s4/recall.ts` and the align-v1/v2 stage refuse align-v4 runs.
 - The marking page (`s6/pilot-marking.html`) is unchanged: it shows a supplementary side as an ordinary side and does not
   show the enrich checks.
+
+## Build notes (in-session answers)
+
+Built on branch `claude/intelligent-gates-9pfm8m`, 2026-12-11, for the owner's decision of that day (PROTOCOL §13, last
+row): steps 3 (code) and 4 (contra) of the pilot chain `rt-s4v4-pilot-1210` are answered by Claude subagents in a Claude Code
+session instead of the Batch API. No API call, no database write, no migration while building. Code:
+`scripts/retelling-study/s4/v4-insession.ts` (export / import / status), `s4/v4-stage.ts` (the chain's choice of run), the
+readers in `s6/build-pilot-marking.ts` and `s7/`; tests `tests/s4-v4-insession.test.ts` (the align-v4 test world moved to
+`tests/v4-world.ts`, shared with `s4-v4-pipeline.test.ts`). The Batch API path of every step and chain behaves as before.
+
+**Run ids and how the chain picks the run**
+
+- `rt_runs` rows cannot change after they are written (`rt_runs_guard_update`: only status, usage, cost, batch ids,
+  finished_at and model_version). The estimated `-code` row records Haiku, its cap and its params, so it cannot become the
+  in-session run. An in-session step is therefore **its own run, `<base>-<step>i`** (`-codei`, `-contrai`; at most 32
+  characters, since the base is at most 24 and `-contrai` is 8). Its params are those an API run of the step records
+  (`params.v4.step`, the chain, `keys_sha256`, the prompt) plus `params.v4.answers = 'in_session'` and `params.v4.in_session`
+  (the model and tool that answered, the API run it stands in for, the request-set fingerprint, a note on what is not
+  controlled). The row: `model` = `--answered-by`, `effort` null, cost $0, `budget_usd` 0, no batch ids, `script`
+  `s4/v4-insession.ts`.
+- `resolveStepRunV4` (v4-stage.ts): the chain reads code and contra from `<base>-<step>i` when that run is recorded, else from
+  `<base>-<step>`. It refuses a run under the `i` id that is not marked in session, and a step with answers from both: an API
+  run "has answers" when it records a batch id or pending marker, or has a raw response. An API row that was only estimated
+  has none, so the estimated `rt-s4v4-pilot-1210-code` stays untouched and blocks nothing.
+- Once `<base>-<step>i` is recorded, the API path of that step refuses (`--estimate`, `--submit`, `--resume` of
+  `s4/align-v4.ts`), and an in-session run is never submitted or collected. In-session export and import refuse a step whose
+  API run has answers.
+- **Budget:** `runCommitmentUsd` counts nothing for an S2 to S4 run with no batch id and no unresolved pending marker,
+  whatever its status. So the estimated-only `-code` row ($9 cap) commits $0, and so do the in-session runs. The budget logic
+  is unchanged (checked on the real rows, read only: `-code` status `estimated`, 0 batch ids, commitment 0).
+
+**Export (`--export`)**
+
+- The requests are built by the stage's own `build()` from the chain's completed runs, exactly as for the API; the export
+  refuses when an earlier step is not complete (contra before code). On the real chain it gives the 1,286 code requests of the
+  estimate (the same `keys_sha256`).
+- Files go to `scripts/retelling-study/out/insession/<run id>/` (gitignored by `scripts/retelling-study/.gitignore`):
+  `packets/packet-NNN.json` (15 requests by default, `--packet-size`), `WORKER.md`, `answers/` (empty), `manifest.json`.
+- A packet holds only what the model sees: `system` (the prompt's system text), `output_schema`, `max_tokens`, `prompt_sha256`,
+  and `requests: [{ key, user }]`. The system prompt, schema and max_tokens are shared by every request of a step, so they are
+  given once per packet.
+- **custom_id:** `<run>_<key>_<pass>_<attempt>`, with code keys `p<pair index>-q<n>` / `-s<n>` and contra keys `p<idx>-c<n>`.
+  It holds the run id (the chain base) and the pair's index in the plan, never a pair id or a person code. Enrich keys
+  would hold a video id. The model never sees a custom_id through the API, and the pair index lets a reader group the
+  requests of one pair. So packets use **opaque packet-local keys `k01`, `k02`, ...**. The mapping to custom_id, key and
+  attempt lives only in the manifest, which the worker does not read. This is tested: no run id, pair id or person code in
+  a packet.
+- The manifest records the request-set fingerprint: sha256 of the run, step, prompt hash, system text hash, schema hash and
+  every key with its user message's hash and max_tokens.
+- `WORKER.md` tells the subagent to:
+  - read only WORKER.md and its own packet: no other file, packet, answer, manifest, database, transcript or key; no web, no
+    commands;
+  - answer each request on its own, from its system prompt and user message only, as one JSON value valid against the
+    schema;
+  - not revise an answer after a later request;
+  - write `answers/packet-NNN.answers.json` as `{ "packet": ..., "answers": { "k01": {...} } }`, and leave a key out rather
+    than guess.
+
+**Import (`--import --answered-by "<model id> (claude-code)"`)**
+
+- Refusals, all before the first write:
+  - no manifest, or a manifest of another run;
+  - **a request-set fingerprint that no longer matches** (the steps before changed);
+  - API answers for the step;
+  - a recorded in-session run with other `keys_sha256` or another fingerprint;
+  - **another `--answered-by` than the run's model** (one model per run).
+- Each new answer becomes an `rt_raw_responses` row in the API message shape the engine reads:
+  - `response` = `{ type: 'message', role: 'assistant', model, content: [{ type: 'text', text: <the answer JSON> }],
+    stop_reason: 'end_turn', usage: null }`;
+  - `result_type` 'succeeded', `batch_id` null, tokens null;
+  - `model` and `model_version` = `--answered-by` (the model id comes from the flag, never from code);
+  - `request` = the stage's request metadata plus `in_session: true` and the packet.
+- Then the engine's own `storeInputsOf` and the stage's `store()` write the receipts. This is **the same check as an API
+  answer**: `v3_ok`, or `v3_bad:<reason>`, reported per key.
+- Idempotent and resumable:
+  - an answer whose `(run, custom_id, attempt)` is stored already is skipped;
+  - one that differs from the stored answer is reported, and the stored one stands;
+  - packets without an answers file are just missing.
+- No run row is written before the first answer.
+- The run's status moves estimated → collecting → completed (cost 0, `actual_usage.in_session`, `model_version`). It
+  completes when every key is accepted or finally bad.
+- `--dry-run` checks and reports and writes nothing.
+
+**Re-asking (`--export --reask`) follows the engine's retry rules**
+
+- A missing key is asked again at the same attempt.
+- A bad key is asked again at the next attempt (custom_id `_2`, `_3`), at most `RT_MAX_ATTEMPTS` (3). A bad answer at
+  attempt 3 is final, and the chain uses it as it uses a final bad API answer.
+- Re-asks stay within the run's retry allowance (`retryAllowanceFor`, 10% of the requests, recorded in the run's
+  `estimate`). The allowed keys are chosen with `allocateRetries` and the same seed. Keys beyond the allowance get the
+  `retry_allowance_exhausted` marker at import, as the engine marks them at collect.
+- The allowance is decided only when every key has an answer, as the engine decides it only when no batch is running. So a
+  bad key waits while other keys are missing.
+
+**Downstream**
+
+- Contra: once `-codei` completes, both `align-v4.ts --step contra --estimate` (the API) and the in-session contra export
+  work from it (tested).
+- Compose:
+  - `params.v4.step_runs` names the run used for each step (`-codei`, `-contrai`);
+  - a new `params.v4.answered_in_session` (`{ step: { run, model } }`) is written only when a step was answered in session,
+    so the params of an all-API compose are unchanged;
+  - the compose report has a line "steps answered in session (Claude Code subagents, not the Batch API ...)".
+- Each composed row records the model of its own decision, so code rows carry the in-session model.
+- s6: `key.align_v4.answered_in_session` and a report line; the build id is unchanged.
+- s7: `meta.answered_in_session` and a row in the report's run table.
+
+**Not built**
+
+- Enrich and look-up in session. The export and import code is generic over the step, but `chainStateV4` reads enrich from
+  `chain.enrich_run` and look-up from `<base>-lookup` directly. Those reads would first have to go through
+  `resolveStepRunV4`, and `V4_IN_SESSION_STEPS` would need the step added.
+- Throughput per usage window is not measured by the tool. The orchestrating session reports it.
