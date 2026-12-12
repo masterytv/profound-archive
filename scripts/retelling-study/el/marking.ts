@@ -41,6 +41,7 @@ const OPTIONS: Record<string, OptDef> = {
   score: { type: 'boolean', help: 'score a marks file against the key' },
   'run-id': { type: 'string', help: 'the completed elements run (required)' },
   marks: { type: 'string', help: '--score: the marks file (JSON array)' },
+  'allow-incomplete': { type: 'boolean', help: '--build: build from a run that is not completed (requests still unanswered are left out of the sets; say so in any report)' },
   's2-run': { type: 'string', help: '--build: a completed S2 run whose experiencer spans are marked in transcripts.json (default: the run the plan used, if any; none: the text is unmarked)' },
   out: { type: 'string', help: 'output folder, inside scripts/retelling-study/out/ only (default out/el/<run id>/marking)' },
   'no-transcripts': { type: 'boolean', help: '--build: leave transcripts.json out (and the quote context of the items)' },
@@ -92,7 +93,7 @@ export async function main(argv: string[], deps: { db?: Db; log?: (l: string) =>
   }
 
   const db = deps.db ?? createRtServiceClient();
-  const loaded = await loadRun(db, runId, { log });
+  const loaded = await loadRun(db, runId, { allowIncomplete: v['allow-incomplete'] === true, log });
   const s2Id = str(v['s2-run']) ?? loaded.plan.s2_run_id;
   // the S2 run whose spans are marked must be the elements run's own world: same snapshot and mode, and the span rule is the S2 run's own
   let spanRule = loaded.plan.span_rule;
