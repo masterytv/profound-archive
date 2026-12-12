@@ -60,7 +60,7 @@ describe('parseElements', () => {
     expect(p.faulty).toBe(3);
     expect(answerError(p)).toBe('elements_faulty:3');
     expect(isRetryableAnswerError(answerError(p))).toBe(true);
-    expect(RETRY.minFaultyElements).toBe(1);
+    expect(RETRY.minFaultyElements).toBe(3);                              // v2: one or two faulty items keep the answer (see the row-building tests)
   });
 
   it('in an experiencer-only input a quote must lie inside the experiencer spans; in a whole transcript anywhere', () => {
@@ -142,10 +142,29 @@ describe('row building', () => {
     for (const r of rows) expect(Object.keys(r).sort()).toEqual([...keys].sort());
     expect(rows.find((r) => r.item_code === 'F01')).toMatchObject({ item_group: 'frame', value: 'not said' });
   });
-  it('a faulty answer is stored with its items marked invalid and the answer row says why', () => {
-    const rows = elementRows(ctx, parse([{ code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false }]));
-    expect(rows[0]).toMatchObject({ valid: false, error: 'elements_faulty:1' });
+  it('one or two faulty items: the answer is accepted (not asked again) and only those items are invalid', () => {
+    expect(RETRY.minFaultyElements).toBe(3);
+    const one = parse([{ code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false }]);
+    expect(one.kind === 'ok' && one.faulty).toBe(1);
+    expect(answerError(one)).toBeNull();
+    const rows = elementRows(ctx, one);
+    expect(rows[0]).toMatchObject({ valid: true, error: null });
     expect(rows.find((r) => r.item_code === 'G08')).toMatchObject({ valid: false, quote_verified: false, error: 'quote_not_found' });
+    expect(rows.filter((r) => r.row_kind === 'element' && r.valid === false)).toHaveLength(1);
+    const two = parse([
+      { code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false },
+      { code: 'G09', status: 'described', quote: 'every colour was sharper than any colour on earth', asked: false },
+    ]);
+    expect(answerError(two)).toBeNull();
+  });
+  it('three faulty items: the answer row says why and the answer is asked again', () => {
+    const rows = elementRows(ctx, parse([
+      { code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false },
+      { code: 'G09', status: 'described', quote: 'every colour was sharper than any colour on earth', asked: false },
+      { code: 'G06', status: 'described', quote: 'pure joy washed over all of me at once', asked: false },
+    ]));
+    expect(rows[0]).toMatchObject({ valid: false, error: 'elements_faulty:3' });
+    expect(isRetryableAnswerError(String(rows[0].error))).toBe(true);
   });
   it('a failed parse, a failure and a marker are single answer rows', () => {
     const failed = elementRows(ctx, { kind: 'failed', error: 'json_parse_error' });

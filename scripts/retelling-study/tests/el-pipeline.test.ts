@@ -25,7 +25,14 @@ import type { StoredSegment } from '../s2/logic';
 
 const S2_ID = 'rt-s2-pilot-20261207';
 const EL_ENV = { ...ENV, RT_MODEL_ELEMENTS: MODEL };
-const BAD: Item[] = [{ code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false }];
+/** Three quotes that are not in the text: at the retry threshold (RETRY.minFaultyElements), so the answer is asked again. */
+const BAD: Item[] = [
+  { code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false },
+  { code: 'G09', status: 'described', quote: 'every colour was sharper than any colour on earth', asked: false },
+  { code: 'G06', status: 'described', quote: 'pure joy washed over all of me at once', asked: false },
+];
+/** One quote that is not in the text: below the threshold, so the answer is kept and only that item is invalid. */
+const ONE_BAD: Item[] = [BAD[0]];
 const GOOD: Item[] = [
   { code: 'G12', status: 'described', quote: 'Then I floated above my body and saw them working on me', asked: false },
   { code: 'X01', status: 'described', quote: 'I went through a tunnel toward a bright light', asked: true },
@@ -151,12 +158,26 @@ describe('estimate, run, store', () => {
     const p = await w.plan('rt-el-pilot-20261211', S2_ID);
     expect(await w.cycle(p.def, p.params)).toBe('completed');
     const a2 = rowsOf(w, 'rt-el-pilot-20261211').filter((r) => r.video_id === 'a2');
-    expect(a2.filter((r) => r.row_kind === 'answer' && r.seq === 0).map((r) => [r.attempt, r.valid, r.error])).toEqual([[1, false, 'elements_faulty:1'], [2, true, null]]);
+    expect(a2.filter((r) => r.row_kind === 'answer' && r.seq === 0).map((r) => [r.attempt, r.valid, r.error])).toEqual([[1, false, 'elements_faulty:3'], [2, true, null]]);
     expect(a2.find((r) => r.attempt === 1 && r.item_code === 'G08')).toMatchObject({ valid: false, quote_verified: false, error: 'quote_not_found' });
     expect(a2.filter((r) => r.row_kind === 'answer' && r.seq === 1)).toHaveLength(0);
     const l = await loadRun(w.f.db, 'rt-el-pilot-20261211');
     const fa = l.rows.get('a2')!;
     expect(Math.max(...fa.map((r) => r.attempt))).toBe(2);
+  });
+
+  it('one quote that is not in the text is not asked again: the answer is kept and only that item is left out', async () => {
+    const w = await elWorld((video) => (video === 'a2' ? ONE_BAD.concat(GOOD) : GOOD));
+    const p = await w.plan('rt-el-pilot-20261211', S2_ID);
+    expect(await w.cycle(p.def, p.params)).toBe('completed');
+    const a2 = rowsOf(w, 'rt-el-pilot-20261211').filter((r) => r.video_id === 'a2');
+    expect(a2.filter((r) => r.row_kind === 'answer').map((r) => [r.attempt, r.seq, r.valid, r.error])).toEqual([[1, 0, true, null]]);
+    expect(sent(w, 'rt-el-pilot-20261211').filter((q) => q.custom_id.includes('_a2_'))).toHaveLength(1);
+    const l = await loadRun(w.f.db, 'rt-el-pilot-20261211');
+    const fa = tellingsOf(l, await experiencerWords(l)).find((t) => t.video_id === 'a2')!.answer!;
+    expect(fa.ok && fa.faulty).toBe(1);
+    expect(fa.ok && fa.elements.get('G08')!.valid).toBe(false);
+    expect(fa.ok && fa.elements.get('G12')!.valid).toBe(true);
   });
 
   it('the interviewer\'s words are accepted in a whole-transcript run and refused in an experiencer-only one', async () => {
@@ -189,7 +210,7 @@ describe('estimate, run, store', () => {
     expect(a.flow.withAnswer).toBe(5);
     expect(a.flow.items).toBeNull();                                     // 2 people: the element-level totals are not shown
     const c1Answer = tellingsOf(l, words).find((t) => t.video_id === 'c1')!.answer!;
-    expect(c1Answer.ok && c1Answer.faulty).toBe(1);                      // the one faulty element of c1 is left out of the pairs, not counted either way
+    expect(c1Answer.ok && c1Answer.faulty).toBe(3);                      // the faulty elements of c1 are left out of the pairs, not counted either way
   });
 
   it('when two tellings fail and the allowance (10% of 5 requests, rounded up = 1) covers one, the other gets a "not retried" marker, written once', async () => {

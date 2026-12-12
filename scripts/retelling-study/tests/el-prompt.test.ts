@@ -33,9 +33,25 @@ describe('the generated prompt and schema', () => {
   const text = buildPromptText();
   it('are exactly the committed files (regenerate with a NEW version when the checklist changes)', () => {
     const g = generatedFiles();
-    expect(readFileSync(path.join(__dirname, '..', 'prompts', 'elements-v1.md'), 'utf8')).toBe(g.md);
-    expect(readFileSync(path.join(__dirname, '..', 'prompts', 'elements-v1.schema.json'), 'utf8')).toBe(g.schema);
-    expect(committedMatches('v1')).toBe(true);
+    expect(ELEMENTS_SETTINGS.promptVersion).toBe('v2');
+    expect(readFileSync(path.join(__dirname, '..', 'prompts', 'elements-v2.md'), 'utf8')).toBe(g.md);
+    expect(readFileSync(path.join(__dirname, '..', 'prompts', 'elements-v2.schema.json'), 'utf8')).toBe(g.schema);
+    expect(committedMatches('v2')).toBe(true);
+  });
+  it('keeps v1 (the pilots that ran on it) unchanged beside v2, with the same schema', () => {
+    const dir = path.join(__dirname, '..', 'prompts');
+    const v1 = readFileSync(path.join(dir, 'elements-v1.md'), 'utf8');
+    expect(v1).not.toBe(buildPromptText());
+    expect(v1).toContain('copied character for character');
+    expect(readFileSync(path.join(dir, 'elements-v1.schema.json'), 'utf8')).toBe(readFileSync(path.join(dir, 'elements-v2.schema.json'), 'utf8'));
+  });
+  it('v2 carries the pilot fixes: fillers copied, during-the-experience rule, cause order, confirmed host statement, more than one experience', () => {
+    expect(text).toMatch(/including fillers and repeats/);
+    expect(text).toMatch(/during the experience itself/);
+    expect(text).toMatch(/in this order: suicide attempt, childbirth, surgery or anaesthesia, drowning, accident, cardiac arrest, illness, other/);
+    expect(text).toMatch(/the experiencer confirms it/);
+    expect(text).toMatch(/more than one near-death experience/);
+    expect(text).not.toMatch(/\b(CRITICAL|MUST|NEVER|EXPECTED)\b/);
   });
   it('names every item once as a code, has no placeholder, no banned word, no model id', () => {
     for (const code of ELEMENT_CODES) expect(text.match(new RegExp(`\\b${code}\\b`, 'g'))!.length, code).toBeGreaterThanOrEqual(1);

@@ -34,7 +34,11 @@ const GOOD: Item[] = [
   { code: 'X01', status: 'described', quote: 'I went through a tunnel toward a bright light', asked: true },
   { code: 'F01', status: 'described', quote: 'the accident happened on a rainy night in March', asked: false, value: 'accident' },
 ];
-const BAD: Item[] = [{ code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false }];   // a quote that is not in the transcript
+const BAD: Item[] = [   // three quotes that are not in the transcript: at the retry threshold (RETRY.minFaultyElements)
+  { code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false },
+  { code: 'G09', status: 'described', quote: 'every colour was sharper than any colour on earth', asked: false },
+  { code: 'G06', status: 'described', quote: 'pure joy washed over all of me at once', asked: false },
+];
 
 // ---- a fake OpenAI client -------------------------------------------------------------------------------------------
 
@@ -306,7 +310,7 @@ describe('the elements stage on OpenAI (shared engine)', () => {
     expect(tellingsOf(loaded, new Map()).every((t) => t.answer !== null && t.answer.ok)).toBe(true);
     expect(analyse(tellingsOf(loaded, new Map()), { resamples: 20 }).flow.withAnswer).toBe(5);
   });
-  it('a bad answer (a quote that is not in the transcript) is asked again, input paid again, then stored', async () => {
+  it('a bad answer (three quotes that are not in the transcript) is asked again, input paid again, then stored', async () => {
     const w = await world((key, attempt) => (key === 'c1' && attempt === 1 ? { text: answerJson(BAD) } : good()));
     const r = await w.cycle();
     expect(r.status).toBe('completed');

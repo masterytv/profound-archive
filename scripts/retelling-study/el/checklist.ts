@@ -107,10 +107,12 @@ export const QUOTE_MIN_WORDS = 5;
 /**
  * An answer is asked again (the engine's retry rules: at most 2 retries, inside the retry allowance of the estimate) when it is not usable:
  * not JSON, not the schema, an element missing / repeated / unknown, or at least `minFaultyElements` elements with a fault (a quote that is not
- * in the text, a value that breaks its rule). Answers still faulty when the allowance is used keep their rows; each faulty element is
- * flagged invalid and the analysis leaves that element out of the pairs it is in (never counts it as described or as not described).
+ * in the text, a value that breaks its rule). Below that, and for answers still faulty when the allowance is used, the answer is kept: each
+ * faulty element is flagged invalid and the analysis leaves that element out of the pairs it is in (never counts it as described or as not
+ * described); the telling's other elements count. Pilot rt-el-pilot-20261211 ran with 1 (one bad quote asked the whole telling again and used
+ * up the 10% allowance on single-item faults); from prompt v2 it is 3, so a retry is spent only on an answer with several faults.
  */
-export const RETRY = Object.freeze({ minFaultyElements: 1 });
+export const RETRY = Object.freeze({ minFaultyElements: 3 });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pass checks of the pilot (design section 4; thresholds fixed BEFORE any mark; [OWNER] to confirm)
@@ -163,27 +165,44 @@ export const PROMPT_TEXT = Object.freeze({
   intro:
     'You are a careful research assistant working on an academic study of how people describe near-death experiences (NDEs) when they tell them more than once. ' +
     'This step answers a fixed checklist for ONE telling. This is a descriptive study of what is said. It is not a test of whether the experience was real, ' +
-    'and nothing here judges anyone. Do not use your own beliefs or what is typical in NDE accounts, and do not infer: use only what the words say.',
+    'and nothing here judges anyone. Use only what the words of the transcript say, not your own beliefs or what is typical in NDE accounts.',
   input: [
     'You will receive one transcript and its INPUT TYPE on the first line:',
     '- EXPERIENCER_ONLY: only the experiencer\'s own words. A line [another speaker] stands where someone else spoke (their words are not shown).',
-    '- WHOLE_TRANSCRIPT: the full transcript, which may include a host, interviewer or narrator. Count ONLY what the experiencer says about their own experience. Never count an element that only a host, interviewer, narrator or another person mentions, suggests or asks about.',
+    '- WHOLE_TRANSCRIPT: the full transcript, which may include a host, interviewer or narrator. Count only what the experiencer says about their own experience. An element that only a host, interviewer, narrator or another person mentions, suggests or asks about does not count (F01 and F02 have one exception, below).',
   ],
   task: [
-    'For EVERY item of the checklist below, give exactly one answer, in the order of the checklist. Each answer has:',
+    'Read the whole transcript before you answer. Then, for every item of the checklist below, give exactly one answer, in the order of the checklist. Each answer has:',
     '- code: the item code.',
     '- status: described, not_described or unclear.',
     '  - described: the experiencer says it, in their own words, about their own experience, so that it meets the item\'s definition.',
-    '  - not_described: the experiencer does not say it anywhere in the transcript. This is the EXPECTED answer for most items in most tellings: a telling mentions only some of the items, and "not described" never means "did not happen". Do not guess, do not fill in what is typical, and do not count a vague word that does not meet the definition.',
+    '  - not_described: the experiencer does not say it anywhere in the transcript. Most tellings mention only some of the items, and "not described" never means "did not happen". Do not fill in what is typical, and do not count a vague word that does not meet the definition. Items are often mentioned only briefly, late in the telling, or in answer to a later question, so look through the whole transcript before you give this answer.',
     '  - unclear: the experiencer says something that might be this item, but it is not clear that the definition is meant (a passing word, a hedge, a different sense). Use it rarely.',
-    '- quote: for described and unclear, the experiencer\'s exact words that show it: copied character for character from the transcript, one unbroken stretch (never joined from two places, no ellipsis), at least 5 words (take the whole phrase around the key words so that it reads as a sentence part). Use the single clearest passage. For not_described, null.',
+    '- quote: for described and unclear, one unbroken stretch of the transcript that shows the item, copied exactly as it is written there: every word in its place, including fillers and repeats ("um", "uh", "like", "you know", "I, I"), false starts and transcription errors. Never leave out, add, correct or reorder a word, never join two places, and never use an ellipsis. Transcripts are often messy; copy the mess as it stands. At least 5 words: take the whole phrase around the key words. Use the single clearest passage. For not_described, null.',
     '- asked: true only when the experiencer brings the item up only as the answer to a question that names it (for example "was there a light?" then "yes, there was a light"). false when they bring it up on their own, when you cannot tell, and always for not_described.',
     '- value: null for every item except F01 and F02 (see below).',
   ],
+  during: [
+    'What counts for the items of Parts 1 to 3 (G, X and D):',
+    '- Count only what the experiencer says they perceived, felt or went through during the experience itself, from when it began until they were back in their body. Do not count what they believe, conclude, teach or have come to understand since. For example, "we are all connected" said as a present-day belief is not G07; G07 counts when they describe feeling that unity while it was happening.',
+    '- When a telling describes more than one near-death experience, an item counts if it is described for any of them.',
+    '- F03 and F04 are about the time after the experience, so this rule does not apply to them.',
+  ],
   frame: [
     'The items F01 to F04 describe the story, not the experience itself:',
-    '- F01 (cause or circumstance): value is exactly one of: cardiac arrest, surgery or anaesthesia, accident, drowning, illness, childbirth, suicide attempt, other, not said. When the experiencer says what brought the experience on, status is described, value is that cause (other when none of the named ones fits) and quote is the words. When they do not say, status is not_described and value is "not said".',
-    '- F02 (age at the time): value is the age in years as a whole number ("34"), or two numbers when only a range is said ("30-35"), as stated by the experiencer for the time of the experience. When it is not said, status is not_described and value is "not said". Do not work out an age from dates or ages of other people.',
+    '- F01 (cause or circumstance): value is exactly one of these strings, written exactly as here: "cardiac arrest", "surgery or anaesthesia", "accident", "drowning", "illness", "childbirth", "suicide attempt", "other", "not said". When the experiencer says what brought the experience on, status is described, value is that cause and quote is the words. When they do not say, status is not_described and value is "not said". The causes:',
+    '  - cardiac arrest: the heart stopped, or a heart attack, outside an operation and outside childbirth.',
+    '  - surgery or anaesthesia: during or just after an operation or an anaesthetic, whatever happened in it (the heart stopping on the table included).',
+    '  - childbirth: giving birth or its complications, a caesarean included.',
+    '  - drowning: drowning or nearly drowning.',
+    '  - accident: an injury or mishap, such as a crash, a fall, an electric shock, or an overdose or poisoning that was not meant.',
+    '  - illness: a disease, infection, allergic reaction, asthma attack, stroke, bleeding or other medical condition, a coma from one included.',
+    '  - suicide attempt: they say they tried to end their life.',
+    '  - other: they say what brought it on and none of the above fits (for example meditation or prayer).',
+    '  When more than one fits, use the first that fits in this order: suicide attempt, childbirth, surgery or anaesthesia, drowning, accident, cardiac arrest, illness, other.',
+    '- F02 (age at the time): value is the age in years at the time of the experience as a whole number ("34"). Give a range "N-M" only when only a range is said: "4 or 5" is "4-5", "in my thirties" is "30-39". Do not work out an age from dates, years or other people\'s ages, and do not round a stated age. When it is not said, status is not_described and value is "not said".',
+    '- For F01 and F02 only: when a host or interviewer states the cause or the age and the experiencer confirms it (for example "you were 34?" then "yes"), it counts; quote the statement and the reply together as one unbroken stretch.',
+    '- When a telling describes more than one near-death experience, give F01 and F02 for the one the telling spends the most words on (the first one when they are about equal), and give both values for that same experience.',
     '- F03 and F04 are answered like the other items; their value is null.',
   ],
   rules: [
@@ -210,7 +229,7 @@ export function buildPromptText(): string {
     if (e.group !== group) { group = e.group; lines.push('', heading[group]); }
     lines.push(`${e.code} | ${e.label} | ${e.counts}`);
   }
-  lines.push('', ...PROMPT_TEXT.frame, '', ...PROMPT_TEXT.rules, '', PROMPT_TEXT.output, '');
+  lines.push('', ...PROMPT_TEXT.during, '', ...PROMPT_TEXT.frame, '', ...PROMPT_TEXT.rules, '', PROMPT_TEXT.output, '');
   return lines.join('\n');
 }
 

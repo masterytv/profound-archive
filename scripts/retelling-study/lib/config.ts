@@ -554,7 +554,8 @@ export const ELEMENTS = Object.freeze({
   stage: 'S3' as PaidStage,
   tag: 'el',
   promptName: 'elements',
-  promptVersion: 'v1',
+  /** v1: the two pilots of 2026-12-11 (PROTOCOL 13). v2 (2026-12-12): quotes copied with fillers, only what happened during the experience, cause rules and order, confirmed host-stated cause or age, more than one experience. */
+  promptVersion: 'v2',
   modelEnv: 'RT_MODEL_ELEMENTS',
   effort: 'medium' as const,
   maxTokens: 16_000,
