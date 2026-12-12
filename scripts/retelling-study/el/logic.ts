@@ -118,7 +118,9 @@ export function parseElements(text: string, stopReason: string | null | undefine
 /** The error of the answer as a whole: a failed parse, or too many faulty items (asked again); null when the answer is accepted. */
 export function answerError(p: ElementsParse): string | null {
   if (p.kind === 'failed') return p.error;
-  return p.faulty >= RETRY.minFaultyElements ? `elements_faulty:${p.faulty}` : null;
+  // a faulty F01 / F02 (bad quote or off-list value) is always asked again: the E4 check counts an invalid value as a miss, not as missing
+  const valueItemFaulty = p.elements.some((e) => (VALUE_ITEMS as readonly string[]).includes(e.code) && !e.valid);
+  return p.faulty >= RETRY.minFaultyElements || valueItemFaulty ? `elements_faulty:${p.faulty}` : null;
 }
 
 // ---- rows -------------------------------------------------------------------------------------------------------

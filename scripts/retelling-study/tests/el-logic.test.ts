@@ -157,6 +157,14 @@ describe('row building', () => {
     ]);
     expect(answerError(two)).toBeNull();
   });
+  it('a faulty F01 or F02 alone is asked again (E4 would count an invalid value as a miss)', () => {
+    const offList = parse([{ code: 'F01', status: 'described', quote: 'when my heart stopped on the table', asked: false, value: 'overdose' }]);
+    expect(byCode(offList, 'F01')).toMatchObject({ valid: false, error: 'value_invalid' });
+    expect(answerError(offList)).toBe('elements_faulty:1');
+    const badQuote = parse([{ code: 'F02', status: 'described', quote: 'I was thirty four years old that spring', asked: false, value: '34' }]);
+    expect(byCode(badQuote, 'F02')).toMatchObject({ valid: false, error: 'quote_not_found' });
+    expect(answerError(badQuote)).toBe('elements_faulty:1');
+  });
   it('three faulty items: the answer row says why and the answer is asked again', () => {
     const rows = elementRows(ctx, parse([
       { code: 'G08', status: 'described', quote: 'a dazzling golden light filled the entire room', asked: false },
