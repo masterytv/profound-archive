@@ -7,8 +7,10 @@
  * Part B: every tolerant quote placement of the run, with the transcript words it was placed on.
  *
  * Read-only: selects il_readings, il_quotes and nde_vids through the guarded client; writes nothing to the database.
- * Everything it writes is person-level and goes to scripts/identity-linking/out/g4/blind/ (gitignored): the sheet
- * markdown and the answer key (item -> reading / quote). Nothing here is committed output.
+ * Everything it writes is person-level and goes to scripts/identity-linking/out/g4/blind/<runId>/ (gitignored): the
+ * sheet items, the answer key (item -> reading / quote) and a marker pack (marker/: the items in chunks, plus per item
+ * the transcript and, for Part A, the title, channel and description the fingerprint model saw). Nothing here is
+ * committed output.
  */
 import { createHash } from 'crypto';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -21,13 +23,15 @@ import { normalize } from '../../book-tally/lib/quote';
 export const BLIND_SEED = 'il-fp-blind-v1';
 export const PART_A_SIZE = 50;
 const CONTEXT_WORDS = 15;
-const OUT = join(__dirname, '..', 'out', 'g4', 'blind');
+const BLIND = join(__dirname, '..', 'out', 'g4', 'blind');
+const A_PER_DOC = 10;
+const B_PER_DOC = 23;
 
 const rankKey = (...parts: Array<string | number>) => createHash('sha256').update([BLIND_SEED, ...parts].join(':')).digest('hex');
 
 interface Reading { id: number; video_id: string; speaker_idx: number; label: string; valid: boolean; stated_name: string | null; name_source: string | null; fingerprint: any }
 interface Quote { id: number; owner_id: number; field: string; quote: string; word_edits: number | null; norm_offset: number | null }
-interface Video { videoId: string; title: string | null; channelName: string | null; [k: string]: unknown }
+interface Video { videoId: string; title: string | null; channelName: string | null; description?: string | null; [k: string]: unknown }
 
 /** Seeded order of (reading, fingerprint index) units; first `n` with distinct videos. */
 export function sampleFingerprints(readings: Reading[], n = PART_A_SIZE): Array<{ r: Reading; fp: number }> {
@@ -78,7 +82,15 @@ export function itemA(no: string, r: Reading, fpIdx: number, v: Video | undefine
   list('Identity clues', fp.identity_clues, (c) => `${c.kind}: ${c.value ?? c.detail ?? ''}${q(c.quote)}`);
   const o = f.other_ndes_mentioned;
   L.push(`**Other NDEs mentioned:** ${o?.count ?? 0}${o?.description ? `: ${esc(o.description)}` : ''}`, '');
+  L.push(siblingLine(f.fingerprints ?? [], fpIdx), '');
   return L.join('\n');
+}
+
+/** A person who tells several NDEs gets one fingerprint each; the sheet shows one, so the marker is told of the others
+ *  ("Other NDEs mentioned" counts only NDEs mentioned but not told). */
+export function siblingLine(fps: Array<{ nde_label?: string }>, fpIdx: number): string {
+  const others = fps.map((x, i) => ({ l: esc(x?.nde_label ?? '?'), i })).filter((x) => x.i !== fpIdx).map((x) => x.l);
+  return `**Fingerprints of this person in this video:** ${fps.length} (this is number ${fpIdx + 1}${others.length ? `; the other${others.length > 1 ? 's' : ''}: ${others.join(', ')}` : ''}).`;
 }
 
 /** Original transcript words aligned to normalised tokens, so a placement can be shown with its punctuation. */
@@ -136,11 +148,12 @@ async function main() {
   const videos = new Map<string, Video>();
   for (let i = 0; i < videoIds.length; i += 20) {
     const { data, error } = await db.from('nde_vids')
-      .select('videoId, title, channelName, subtitles_punctuated, subtitles_cleaned, subtitles').in('videoId', videoIds.slice(i, i + 20));
+      .select('videoId, title, channelName, description, subtitles_punctuated, subtitles_cleaned, subtitles').in('videoId', videoIds.slice(i, i + 20));
     if (error) throw new Error(`read nde_vids failed: ${error.message}`);
     for (const v of (data ?? []) as Video[]) videos.set(v.videoId, v);
   }
 
+  const OUT = join(BLIND, runId);
   mkdirSync(OUT, { recursive: true });
   const key: Record<string, unknown> = { runId, seed: BLIND_SEED, builtAt: new Date().toISOString(), partA: {}, partB: {} };
   const aItems = partA.map((u, i) => {
@@ -159,10 +172,41 @@ async function main() {
   writeFileSync(join(OUT, 'partA.json'), JSON.stringify(aItems, null, 1));
   writeFileSync(join(OUT, 'partB.json'), JSON.stringify(bItems, null, 1));
   writeFileSync(join(OUT, 'key.json'), JSON.stringify(key, null, 1));
+  const pack = writeMarkerPack(join(OUT, 'marker'), aItems, bItems, key, videos);
   const fields = quotes.reduce<Record<string, number>>((m, x) => { const f = /start_quote/.test(x.field) ? 'start' : /name_quote/.test(x.field) ? 'name' : 'evidence'; m[f] = (m[f] ?? 0) + 1; return m; }, {});
   console.log(JSON.stringify({ runId, readings: readings.length, partA: aItems.length, partAWords: aItems.join(' ').split(/\s+/).length,
     partALabels: partA.reduce<Record<string, number>>((m, u) => { m[u.r.label] = (m[u.r.label] ?? 0) + 1; return m; }, {}),
-    partB: bItems.length, partBByKind: fields, partBWords: bItems.join(' ').split(/\s+/).length, out: OUT }, null, 1));
+    partB: bItems.length, partBByKind: fields, partBWords: bItems.join(' ').split(/\s+/).length, pack, out: OUT }, null, 1));
+}
+
+/** Chunks of `n` items, joined as one markdown sheet each. */
+export function chunkDocs(items: string[], n: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < items.length; i += n) out.push(items.slice(i, i + n).join('\n\n'));
+  return out;
+}
+
+/** What a marker reads: the item sheets in chunks, the transcript per item, and for Part A what the model saw besides it. */
+function writeMarkerPack(dir: string, aItems: string[], bItems: string[], key: any, videos: Map<string, Video>) {
+  mkdirSync(join(dir, 'transcripts'), { recursive: true });
+  mkdirSync(join(dir, 'descriptions'), { recursive: true });
+  chunkDocs(aItems, A_PER_DOC).forEach((d, i) => writeFileSync(join(dir, `docA${i + 1}.md`), d));
+  chunkDocs(bItems, B_PER_DOC).forEach((d, i) => writeFileSync(join(dir, `docB${i + 1}.md`), d));
+  let missing = 0, emptyDescriptions = 0, transcriptWords = 0;
+  for (const [item, k] of [...Object.entries(key.partA), ...Object.entries(key.partB)] as Array<[string, any]>) {
+    const v = videos.get(k.videoId);
+    const t = v ? pickTranscript(v as Record<string, unknown>) : null;
+    if (!t) { missing++; continue; }
+    transcriptWords += t.text.split(/\s+/).length;
+    writeFileSync(join(dir, 'transcripts', `${item}.txt`), t.text);
+  }
+  for (const [item, k] of Object.entries(key.partA) as Array<[string, any]>) {
+    const v = videos.get(k.videoId);
+    const d = String(v?.description ?? '').trim();
+    if (!d) emptyDescriptions++;
+    writeFileSync(join(dir, 'descriptions', `${item}.txt`), [`Title: ${v?.title ?? ''}`, `Channel: ${v?.channelName ?? ''}`, 'Description:', d || '(none)'].join('\n'));
+  }
+  return { missing, emptyDescriptions, transcriptWords };
 }
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

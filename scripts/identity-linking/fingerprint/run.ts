@@ -26,8 +26,12 @@ const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'out', 'g4');
 /** v1 (runs il-fp-pilot-*-v1) was refused by the API: 18 nullable fields, limit 16. v2 lists stated facts instead.
  *  v3 (owner's choice after the v2 pilot): the start quote is the person's first words, introduction included, so
- *  names, identity clues and backstory facts fall inside their span. Schema unchanged from v2. */
-export const PROMPT_VERSION = 'v3';
+ *  names, identity clues and backstory facts fall inside their span. Schema unchanged from v2.
+ *  v4 (after the G4 blind marking of v3): rules on whose words a fact comes from (host's own stories, narrators
+ *  reading viewer accounts), on the people met (only in the experience, one entry per being, deceased only when
+ *  stated), on other NDEs (told = own fingerprint, mentioned = counted) and on stating only what is said. Schema
+ *  unchanged from v2. */
+export const PROMPT_VERSION = 'v4';
 const PROMPT_FILE = path.join(ROOT, 'prompts', `fingerprint-${PROMPT_VERSION}.md`);
 const SCHEMA_FILE = path.join(ROOT, 'prompts', `fingerprint-${PROMPT_VERSION}.schema.json`);
 const SAMPLE_FILE = path.join(OUT, 'pilot_sample.json');
