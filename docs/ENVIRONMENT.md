@@ -18,7 +18,8 @@
 ### AI & Analysis
 | Variable | Description | Scope |
 |---|---|---|
-| `OPENAI_API_KEY` | OpenAI API Key (GPT-4o-mini, text-embedding-3-small) | Server-only |
+| `OPENAI_API_KEY` | OpenAI API Key (gpt-6-luna, gpt-5.6-luna, text-embedding-3-small) | Server-only |
+| `OPENAI_MODEL` | Optional. OpenAI chat model for every call except the compassionate chat (default `gpt-6-luna`, `src/lib/ai/openai-model.ts`). Written into `analysis_model` columns. | Server-only |
 
 ### Search
 > **Note:** Search is powered by PostgreSQL full-text search via Supabase RPCs (`keyword_search_videos`, `keyword_search_facets`). No external search service env vars are required.

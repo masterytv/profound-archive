@@ -31,6 +31,7 @@ import { analyzeUapTransformationScore } from '../src/lib/ai/uap-transformation'
 import { generateUapSummary } from '../src/lib/ai/uap-summary';
 import { addTimestampsToProgramIntel, addTimestampsToPhenomenology } from '../src/lib/ai/match-quote-timestamp';
 import { computeVideoStats, mergeEncounterStats } from '../src/lib/pipeline/compute-video-stats';
+import { openAIModel } from '../src/lib/ai/openai-model';
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
@@ -205,7 +206,7 @@ async function reanalyzeVideo(video: AnalyzedVideo): Promise<ReanalysisResult> {
       await supabase.from('uap_analysis').upsert({
         video_id: video.video_id,
         program_intel_breakdown: programIntelResult,
-        analysis_model: 'gpt-4o-mini',
+        analysis_model: openAIModel(),
         analyzed_at: new Date().toISOString(),
       }, { onConflict: 'video_id' });
       result.intel = true;
@@ -291,7 +292,7 @@ async function reanalyzeVideo(video: AnalyzedVideo): Promise<ReanalysisResult> {
 
           // Build update record
           const updateRow: Record<string, any> = {
-            analysis_model: 'gpt-4o-mini',
+            analysis_model: openAIModel(),
             analyzed_at: new Date().toISOString(),
           };
 

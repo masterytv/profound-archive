@@ -7,13 +7,14 @@
  * Evaluates the evidential strength of UAP encounter claims
  * across 7 criteria (each scored 1-4, total 7-28).
  *
- * Uses gpt-4o-mini + OpenAI JSON mode (~$0.001/call).
+ * Uses openAIModel() (gpt-6-luna; gpt-4o-mini before 2026-12) + OpenAI JSON mode.
  * Tier 1 only (first-person encounter accounts).
  */
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Lazy OpenAI client ─────────────────────────────────────────────────────
 
@@ -189,14 +190,14 @@ export async function analyzeUapEvidenceScore(
 ): Promise<UAPEvidenceAnalysisResult | null> {
   if (!subtitles) return null;
 
-  // Truncate to stay within token limits (gpt-4o-mini handles 128k, but
+  // Truncate to stay within token limits (the model handles far more, but
   // 50k chars covers most hour-long videos and keeps costs reasonable)
   const truncatedSubtitles = subtitles.slice(0, 50000);
 
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      ...openAIChatParams({ temperature: 0.1 }), // Low for consistent scoring
       messages: [
         { role: 'system', content: UAP_EVIDENCE_PROMPT },
         {
@@ -205,7 +206,6 @@ export async function analyzeUapEvidenceScore(
         },
       ],
       response_format: { type: 'json_object' },
-      temperature: 0.1, // Low for consistent scoring
     });
 
     const content = completion.choices[0].message.content;

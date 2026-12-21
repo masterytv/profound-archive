@@ -4,7 +4,7 @@
  * POST /api/uap/generate-entity-summaries
  *
  * Generates AI descriptions for all canonical entities (orgs, persons, programs)
- * that are currently missing descriptions. Uses GPT-4o-mini with context from
+ * that are currently missing descriptions. Uses openAIModel() with context from
  * linked video titles and entity metadata.
  *
  * Auth: Requires CRON_SECRET header for production safety.
@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import OpenAI from 'openai';
 import { wrapAiClient } from '@/lib/ai/usage-tracker';
+import { openAIChatParams } from '../../../../lib/ai/openai-model';
 
 // Lazy client creation — avoids crashing during Next.js static page collection
 // when env vars aren't available (Firebase App Hosting build)
@@ -82,13 +83,11 @@ Rules:
 - Do NOT mention Project Profound or "this archive" in the description`;
 
     const response = await getOpenAI().chat.completions.create({
-        model: 'gpt-4o-mini',
+        ...openAIChatParams({ temperature: 0.3, maxTokens: 200 }),
         messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: contextParts.join('\n') },
         ],
-        temperature: 0.3,
-        max_tokens: 200,
     });
 
     return response.choices[0]?.message?.content?.trim() || '';

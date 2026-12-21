@@ -1,0 +1,482 @@
+{
+  "out": [
+    {
+      "videoId": "SGsDJUBbJIg",
+      "stored": 30,
+      "luna_none": {
+        "total": 17,
+        "items": 24
+      },
+      "luna_low": {
+        "total": 27,
+        "items": 27
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 27,
+        "items": 27
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 30,
+        "items": 30
+      }
+    },
+    {
+      "videoId": "sHoqa7u-yUs",
+      "stored": 27,
+      "luna_none": {
+        "total": 15,
+        "items": 14
+      },
+      "luna_low": {
+        "total": 14,
+        "items": 14
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 12,
+        "items": 12
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 27,
+        "items": 22
+      }
+    },
+    {
+      "videoId": "EODDzooJ6Nw",
+      "stored": 24,
+      "luna_none": {
+        "total": 13,
+        "items": 15
+      },
+      "luna_low": {
+        "total": 17,
+        "items": 17
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 16,
+        "items": 16
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 22,
+        "items": 26
+      }
+    },
+    {
+      "videoId": "cj-VcYggIKQ",
+      "stored": 24,
+      "luna_none": {
+        "total": 17,
+        "items": 16
+      },
+      "luna_low": {
+        "total": 12,
+        "items": 12
+      },
+      "luna_low_cvnde": 10,
+      "luna_medium": {
+        "total": 11,
+        "items": 11
+      },
+      "luna_medium_cvnde": 10,
+      "mini": {
+        "total": 24,
+        "items": 26
+      }
+    },
+    {
+      "videoId": "IZ6aA5YM50w",
+      "stored": 30,
+      "luna_none": {
+        "total": 17,
+        "items": 22
+      },
+      "luna_low": {
+        "total": 25,
+        "items": 25
+      },
+      "luna_low_cvnde": 10,
+      "luna_medium": {
+        "total": 25,
+        "items": 25
+      },
+      "luna_medium_cvnde": 15,
+      "mini": {
+        "total": 30,
+        "items": 31
+      }
+    },
+    {
+      "videoId": "NLRwL4zkRsc",
+      "stored": 24,
+      "luna_none": {
+        "total": 13,
+        "items": 14
+      },
+      "luna_low": {
+        "total": 14,
+        "items": 16
+      },
+      "luna_low_cvnde": 10,
+      "luna_medium": {
+        "total": 18,
+        "items": 18
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 25,
+        "items": 25
+      }
+    },
+    {
+      "videoId": "D7Yxikrla4M",
+      "stored": 22,
+      "luna_none": {
+        "total": 6,
+        "items": 6
+      },
+      "luna_low": {
+        "total": 3,
+        "items": 4
+      },
+      "luna_low_cvnde": 9,
+      "luna_medium": {
+        "total": 6,
+        "items": 6
+      },
+      "luna_medium_cvnde": 10,
+      "mini": {
+        "total": 22,
+        "items": 17
+      }
+    },
+    {
+      "videoId": "2TTeDsZNdZs",
+      "stored": 30,
+      "luna_none": {
+        "total": 17,
+        "items": 21
+      },
+      "luna_low": {
+        "total": 19,
+        "items": 19
+      },
+      "luna_low_cvnde": 11,
+      "luna_medium": {
+        "total": 20,
+        "items": 20
+      },
+      "luna_medium_cvnde": 13,
+      "mini": {
+        "total": 30,
+        "items": 29
+      }
+    },
+    {
+      "videoId": "zDSKHHuC-go",
+      "stored": 30,
+      "luna_none": {
+        "total": 25,
+        "items": 25
+      },
+      "luna_low": {
+        "total": 22,
+        "items": 22
+      },
+      "luna_low_cvnde": 18,
+      "luna_medium": {
+        "total": 22,
+        "items": 22
+      },
+      "luna_medium_cvnde": 18,
+      "mini": {
+        "total": 30,
+        "items": 31
+      }
+    },
+    {
+      "videoId": "-UFGpeiJFNQ",
+      "stored": 30,
+      "luna_none": {
+        "total": 20,
+        "items": 20
+      },
+      "luna_low": {
+        "total": 18,
+        "items": 18
+      },
+      "luna_low_cvnde": 14,
+      "luna_medium": {
+        "total": 18,
+        "items": 18
+      },
+      "luna_medium_cvnde": 14,
+      "mini": {
+        "total": 30,
+        "items": 31
+      }
+    },
+    {
+      "videoId": "SyeHC2wGdAY",
+      "stored": 22,
+      "luna_none": {
+        "total": 6,
+        "items": 5
+      },
+      "luna_low": {
+        "total": 4,
+        "items": 4
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 11,
+        "items": 11
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 20,
+        "items": 18
+      }
+    },
+    {
+      "videoId": "KiMTEJrUVhs",
+      "stored": 12,
+      "luna_none": {
+        "total": 4,
+        "items": 4
+      },
+      "luna_low": {
+        "total": 6,
+        "items": 6
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 4,
+        "items": 4
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 14,
+        "items": 17
+      }
+    },
+    {
+      "videoId": "0H7pQCqJygc",
+      "stored": 24,
+      "luna_none": {
+        "total": 10,
+        "items": 11
+      },
+      "luna_low": {
+        "total": 11,
+        "items": 11
+      },
+      "luna_low_cvnde": 12,
+      "luna_medium": {
+        "total": 10,
+        "items": 10
+      },
+      "luna_medium_cvnde": 12,
+      "mini": {
+        "total": 25,
+        "items": 23
+      }
+    },
+    {
+      "videoId": "rKk5PGyWlBA",
+      "stored": 24,
+      "luna_none": {
+        "total": 16,
+        "items": 17
+      },
+      "luna_low": {
+        "total": 20,
+        "items": 19
+      },
+      "luna_low_cvnde": 8,
+      "luna_medium": {
+        "total": 17,
+        "items": 17
+      },
+      "luna_medium_cvnde": 13,
+      "mini": {
+        "total": 24,
+        "items": 26
+      }
+    },
+    {
+      "videoId": "gGskXMmNgZY",
+      "stored": 30,
+      "luna_none": {
+        "total": 25,
+        "items": 23
+      },
+      "luna_low": {
+        "total": 20,
+        "items": 20
+      },
+      "luna_low_cvnde": 13,
+      "luna_medium": {
+        "total": 21,
+        "items": 21
+      },
+      "luna_medium_cvnde": 16,
+      "mini": {
+        "total": 30,
+        "items": 32
+      }
+    },
+    {
+      "videoId": "8TPU3V5gjsY",
+      "stored": 30,
+      "luna_none": {
+        "total": 16,
+        "items": 13
+      },
+      "luna_low": {
+        "total": 12,
+        "items": 12
+      },
+      "luna_low_cvnde": 11,
+      "luna_medium": {
+        "total": 13,
+        "items": 13
+      },
+      "luna_medium_cvnde": 8,
+      "mini": {
+        "total": 30,
+        "items": 26
+      }
+    },
+    {
+      "videoId": "PDHcU1yEKJY",
+      "stored": 24,
+      "luna_none": {
+        "total": 8,
+        "items": 8
+      },
+      "luna_low": {
+        "total": 7,
+        "items": 7
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 5,
+        "items": 5
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 24,
+        "items": 25
+      }
+    },
+    {
+      "videoId": "83c07_8MNsI",
+      "stored": 30,
+      "luna_none": {
+        "total": 20,
+        "items": 24
+      },
+      "luna_low": {
+        "total": 25,
+        "items": 25
+      },
+      "luna_low_cvnde": 12,
+      "luna_medium": {
+        "total": 24,
+        "items": 24
+      },
+      "luna_medium_cvnde": 10,
+      "mini": {
+        "total": 30,
+        "items": 31
+      }
+    },
+    {
+      "videoId": "oNXF64y4z0U",
+      "stored": 29,
+      "luna_none": {
+        "total": 14,
+        "items": 16
+      },
+      "luna_low": {
+        "total": 14,
+        "items": 14
+      },
+      "luna_low_cvnde": 7,
+      "luna_medium": {
+        "total": 15,
+        "items": 15
+      },
+      "luna_medium_cvnde": 7,
+      "mini": {
+        "total": 27,
+        "items": 26
+      }
+    },
+    {
+      "videoId": "bVCccQgD-Hs",
+      "stored": 25,
+      "luna_none": {
+        "total": 10,
+        "items": 13
+      },
+      "luna_low": {
+        "total": 15,
+        "items": 15
+      },
+      "luna_low_cvnde": 13,
+      "luna_medium": {
+        "total": 17,
+        "items": 17
+      },
+      "luna_medium_cvnde": 14,
+      "mini": {
+        "total": 30,
+        "items": 25
+      }
+    }
+  ],
+  "usage": {
+    "luna_noneg": {
+      "in": 150053,
+      "out": 14091,
+      "reason": 0,
+      "n": 20
+    },
+    "luna_lowg": {
+      "in": 150053,
+      "out": 19508,
+      "reason": 5668,
+      "n": 20
+    },
+    "luna_lowc": {
+      "in": 156713,
+      "out": 11643,
+      "reason": 2991,
+      "n": 20
+    },
+    "luna_mediumg": {
+      "in": 150053,
+      "out": 28046,
+      "reason": 14150,
+      "n": 20
+    },
+    "luna_mediumc": {
+      "in": 156713,
+      "out": 16776,
+      "reason": 8090,
+      "n": 20
+    },
+    "minig": {
+      "in": 150073,
+      "out": 12706,
+      "reason": 0,
+      "n": 20
+    }
+  }
+}

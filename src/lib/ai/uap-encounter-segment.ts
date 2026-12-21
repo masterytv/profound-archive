@@ -8,13 +8,14 @@
  * - Encounter label (human-readable summary)
  * - Approximate character ranges in the transcript
  * 
- * This is a lightweight gpt-4o-mini call (~$0.002/video).
+ * This is a lightweight openAIModel() call (gpt-6-luna; gpt-4o-mini before 2026-12).
  * For single-encounter videos, the pipeline skips this and uses the full transcript.
  */
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -140,7 +141,7 @@ export async function segmentEncounters(
   const openai = getOpenAIClient();
 
   // Use full transcript for better segmentation accuracy
-  // gpt-4o-mini handles up to 128K tokens, so even 2-hour transcripts fit
+  // The model handles well over 128K tokens, so even 2-hour transcripts fit
   const transcriptToSend = transcript.slice(0, 100000); // 100K char safety limit
 
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [
@@ -160,11 +161,9 @@ export async function segmentEncounters(
 
   try {
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      ...openAIChatParams({ temperature: 0.1, maxTokens: 2000 }),
       messages,
       response_format: { type: 'json_object' },
-      temperature: 0.1,
-      max_tokens: 2000,
     });
 
     const content = completion.choices[0].message.content;
@@ -295,7 +294,7 @@ If no names need merging, return: { "merges": [] }`;
 
 /**
  * Detect and merge duplicate encounter names caused by ASR misspellings.
- * Ultra-cheap gpt-4o-mini call (~$0.001).
+ * Ultra-cheap openAIModel() call.
  * 
  * Returns the deduplicated segments with merged character ranges.
  */
@@ -310,7 +309,7 @@ export async function deduplicateEncounterNames(
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      ...openAIChatParams({ temperature: 0, maxTokens: 300 }),
       messages: [
         { role: 'system', content: NAME_DEDUP_PROMPT },
         {
@@ -323,8 +322,6 @@ export async function deduplicateEncounterNames(
         },
       ],
       response_format: { type: 'json_object' },
-      temperature: 0,
-      max_tokens: 300,
     });
 
     const content = completion.choices[0].message.content;

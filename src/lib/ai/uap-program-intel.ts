@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Lazy OpenAI init ────────────────────────────────────────────────────────
 const getOpenAIClient = () => {
@@ -597,13 +598,12 @@ export async function analyzeUapProgramIntel(subtitles: string): Promise<UapProg
 async function callPass(openai: OpenAI, systemPrompt: string, transcript: string): Promise<Record<string, any> | null> {
   try {
     const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+      ...openAIChatParams({ temperature: 0.2 }),
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Extract structured intelligence from this UAP program/research transcript:\n\n${transcript}` },
       ],
       response_format: { type: "json_object" },
-      temperature: 0.2,
     });
     const content = completion.choices[0].message.content;
     if (!content) return null;

@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 import { analyzeUapProgramIntel } from '../src/lib/ai/uap-program-intel';
 import { generateUapSummary } from '../src/lib/ai/uap-summary';
+import { openAIModel } from '../src/lib/ai/openai-model';
 
 // Load env vars
 dotenv.config({ path: '.env.local' });
@@ -100,7 +101,7 @@ async function main() {
           const { error: upsertError } = await supabase.from('uap_analysis').upsert({
             video_id: video.video_id,
             program_intel_breakdown: programIntelResult,
-            analysis_model: 'gpt-4o-mini',
+            analysis_model: openAIModel(),
             analyzed_at: new Date().toISOString()
           }, { onConflict: 'video_id' });
 

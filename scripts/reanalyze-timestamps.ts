@@ -17,6 +17,7 @@ import { analyzeUapProgramIntel } from '../src/lib/ai/uap-program-intel';
 import { analyzeUapPhenomenology } from '../src/lib/ai/uap-phenomenology';
 import { analyzeUapEncounterContext } from '../src/lib/ai/uap-encounter-context';
 import { addTimestampsToProgramIntel, addTimestampsToPhenomenology } from '../src/lib/ai/match-quote-timestamp';
+import { openAIModel } from '../src/lib/ai/openai-model';
 
 const VIDEO_IDS = [
   '8R5llIAxRqw',   // Mantis Being (T1 first_person) — testing claims expansion
@@ -51,7 +52,7 @@ async function main() {
     console.log(`   Has caption segments: ${video.raw_timestamped_subtitles ? 'yes' : 'no'}`);
 
     const updatePayload: Record<string, unknown> = {
-      analysis_model: 'gpt-4o-mini',
+      analysis_model: openAIModel(),
       analyzed_at: new Date().toISOString(),
     };
 

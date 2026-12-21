@@ -16,6 +16,13 @@ const h = vi.hoisted(() => ({
     configSingle: vi.fn(),
     historyLimit: vi.fn(),
     insert: vi.fn(),
+    claudeChat: vi.fn(),
+}));
+
+// The fallback lane is Claude (a different provider from the OpenAI primary).
+vi.mock('@/lib/ai/claude', () => ({
+    BLOG_CLAUDE_MODEL: 'claude-sonnet-5-5',
+    claudeChat: h.claudeChat,
 }));
 
 vi.mock('openai', () => ({
@@ -77,6 +84,7 @@ beforeEach(() => {
     h.rpc.mockResolvedValue({ data: [{ content: 'A first-person account about light.' }], error: null });
     h.embeddingsCreate.mockResolvedValue({ data: [{ embedding: [0.1, 0.2, 0.3] }] });
     h.completionsCreate.mockResolvedValue({ choices: [{ message: { content: 'A compassionate reply.' } }] });
+    h.claudeChat.mockResolvedValue({ text: 'A compassionate reply from Claude.', truncated: false });
 });
 
 describe('POST /api/chat-compassionate (current behavior)', () => {
@@ -104,6 +112,11 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
 
         const completionArgs = h.completionsCreate.mock.calls[0][0];
         expect(completionArgs.model).toBe('gpt-5.6-luna');
+        // Luna rejects temperature 0.7 unless reasoning effort is 'none' (live 400,
+        // 2026-12-21); without it every primary call failed over to the fallback.
+        expect(completionArgs.reasoning_effort).toBe('none');
+        expect(completionArgs.temperature).toBe(0.7);
+        expect(completionArgs).not.toHaveProperty('max_tokens');
         // Retrieved context is interpolated into the system prompt as <video_N> blocks.
         expect(completionArgs.messages[0].role).toBe('system');
         expect(completionArgs.messages[0].content).toContain('<video_1>A first-person account about light.</video_1>');
@@ -169,7 +182,13 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
         expect(res.status).toBe(200);
     });
 
-    it('falls back to gpt-4o-mini when the primary model call fails, instead of surfacing an error', async () => {
+    it('falls back to Claude when the primary model call fails, instead of surfacing an error', async () => {
+        h.historyLimit.mockResolvedValue({
+            data: [
+                { message: 'earlier bot reply', sender: 'bot' },
+                { message: 'earlier user message', sender: 'user' },
+            ],
+        });
         h.completionsCreate.mockRejectedValueOnce(
             Object.assign(new Error('The model `gpt-5.6-luna` does not exist'), {
                 status: 404,
@@ -179,33 +198,43 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
 
         const res = await post({ sessionId: 's-1', chatInput: 'hello' });
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ output: 'A compassionate reply.' });
+        expect(await res.json()).toEqual({ output: 'A compassionate reply from Claude.' });
 
-        expect(h.completionsCreate).toHaveBeenCalledTimes(2);
+        expect(h.completionsCreate).toHaveBeenCalledTimes(1);
         expect(h.completionsCreate.mock.calls[0][0].model).toBe('gpt-5.6-luna');
-        expect(h.completionsCreate.mock.calls[1][0].model).toBe('gpt-4o-mini');
+        expect(h.claudeChat).toHaveBeenCalledTimes(1);
+
         // The retry answers from the identical prompt, context and history.
-        expect(h.completionsCreate.mock.calls[1][0].messages).toEqual(
-            h.completionsCreate.mock.calls[0][0].messages
-        );
+        const primary = h.completionsCreate.mock.calls[0][0].messages;
+        const args = h.claudeChat.mock.calls[0][0];
+        expect(args.model).toBe('claude-sonnet-5-5');
+        expect(args.system).toBe(primary[0].content);
+        expect(args.history).toEqual(primary.slice(1, -1));
+        expect(args.user).toBe(primary[primary.length - 1].content);
+        expect(args.maxTokens).toBe(1200);
+        expect(args.operation).toBe('chat-compassionate.fallback');
         // Both turns are still logged once the fallback succeeds.
         expect(h.insert).toHaveBeenCalledTimes(2);
     });
 
-    it('returns 500 with the OpenAI error code when the primary AND fallback models both fail', async () => {
+    it('returns 500 with the provider error code when the primary AND fallback models both fail', async () => {
         h.completionsCreate.mockRejectedValue(
             Object.assign(new Error('You exceeded your current quota'), {
                 status: 429,
                 code: 'insufficient_quota',
             })
         );
+        h.claudeChat.mockRejectedValue(
+            Object.assign(new Error('Overloaded'), { status: 529, code: 'overloaded_error' })
+        );
 
         const res = await post({ sessionId: 's-1', chatInput: 'hello' });
         expect(res.status).toBe(500);
         const body = await res.json();
-        expect(body.error).toBe('You exceeded your current quota');
-        expect(body.code).toBe('insufficient_quota');
-        expect(h.completionsCreate).toHaveBeenCalledTimes(2);
+        expect(body.error).toBe('Overloaded');
+        expect(body.code).toBe('overloaded_error');
+        expect(h.completionsCreate).toHaveBeenCalledTimes(1);
+        expect(h.claudeChat).toHaveBeenCalledTimes(1);
     });
 
     it('does not throw when the model returns no choices — it degrades to the canned reply', async () => {

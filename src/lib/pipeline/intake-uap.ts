@@ -50,6 +50,7 @@ import { addTimestampsToProgramIntel, addTimestampsToPhenomenology } from '@/lib
 import { computeVideoStats, mergeEncounterStats } from '@/lib/pipeline/compute-video-stats';
 import { generateMissingSummariesForVideo } from '@/lib/pipeline/entity-summaries';
 import { syncEntitiesForVideo } from '@/lib/pipeline/entity-sync';
+import { openAIModel } from '@/lib/ai/openai-model';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -107,7 +108,7 @@ function getOpenAIClient() {
 }
 
 // Classification is handled by imported classifyUapContent() from classify-uap.ts
-// (see imports above — includes CoT reasoning, few-shot examples, gpt-4o)
+// (see imports above — includes CoT reasoning, few-shot examples; model from openai-model.ts)
 
 // ─── Main Pipeline ───────────────────────────────────────────────────────────
 
@@ -304,7 +305,7 @@ export async function processUapVideoIntake(
         await upsertUapVideoRecord(supabase, videoId, metadata, transcripts, null, null, null, 'classifying');
 
         // ─── Step 8: Classify (tier/track/content_type) ──────────────
-        // Uses classify-uap.ts with CoT reasoning, few-shot examples, and gpt-4o
+        // Uses classify-uap.ts with CoT reasoning and few-shot examples (model: openAIModel())
         const startClassify = Date.now();
         logStep('Classify Content', 'running');
 
@@ -338,6 +339,9 @@ export async function processUapVideoIntake(
                 content_type: classification.content_type,
                 source_type: classification.source_type,
                 classified_at: new Date().toISOString(),
+                // The model that classified this row. Live intake never wrote it
+                // before 2026-12 (those rows are NULL; classify-uap.ts called gpt-4o then).
+                classifier_model: openAIModel(),
                 experiencer_name: experiencerNamesStr,
             })
             .eq('video_id', videoId);
@@ -430,7 +434,7 @@ export async function processUapVideoIntake(
             // Save program intel to uap_analysis
             const analysisRecord: Record<string, any> = {
                 video_id: videoId,
-                analysis_model: 'gpt-4o-mini',
+                analysis_model: openAIModel(),
                 analyzed_at: new Date().toISOString(),
             };
             if (programIntelResult) {
@@ -719,7 +723,7 @@ export async function processUapVideoIntake(
                         encounter_label: seg.encounter_label,
                         encounter_index: seg.index,
                         segment_text: seg.text !== transcript ? seg.text : null, // Don't duplicate full transcript
-                        analysis_model: 'gpt-4o-mini',
+                        analysis_model: openAIModel(),
                         analyzed_at: new Date().toISOString(),
                     };
 

@@ -1,6 +1,7 @@
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // Lazy initialization to avoid build-time errors (see LEARNINGS.md)
 const getOpenAIClient = () => {
@@ -212,20 +213,19 @@ function normalizeElement(element: string): JourneyElement {
 export async function analyzeJourneyFlow(subtitles: string): Promise<JourneyFlowAnalysisResult | null> {
     if (!subtitles) return null;
 
-    // Truncate to keep costs reasonable. GPT-4o-mini handles 128k context,
+    // Truncate to keep costs reasonable. The model handles far more context,
     // but 50k chars covers most hour-long videos.
     const truncatedSubtitles = subtitles.slice(0, 50000);
 
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            ...openAIChatParams({ temperature: 0.2 }), // Slightly higher than scale scoring for nuanced sequence detection
             messages: [
                 { role: "system", content: JOURNEY_FLOW_PROMPT },
                 { role: "user", content: `Extract the journey flow from this NDE video transcript:\n\n${truncatedSubtitles}` }
             ],
             response_format: { type: "json_object" },
-            temperature: 0.2, // Slightly higher than scale scoring for nuanced sequence detection
         });
 
         const content = completion.choices[0].message.content;

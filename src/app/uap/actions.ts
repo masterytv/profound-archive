@@ -5,6 +5,7 @@ import OpenAI from 'openai';
 import { wrapAiClient } from '@/lib/ai/usage-tracker';
 import { headers } from 'next/headers';
 import { isRateLimited, getClientIpFromHeaders } from '@/lib/rate-limit';
+import { openAIChatParams } from '../../lib/ai/openai-model';
 
 // Per-IP throttle (S-1 addendum): this server action is a publicly invokable
 // POST endpoint that bills OpenAI. It shares the 'uap-chat' bucket with
@@ -133,7 +134,7 @@ export async function getUapChatResponse(question: string): Promise<UapChatRespo
 
     // 5. Generate response
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      ...openAIChatParams({ temperature: 0.3, maxTokens: 1000 }),
       messages: [
         { role: 'system', content: UAP_SYSTEM_PROMPT },
         {
@@ -141,8 +142,6 @@ export async function getUapChatResponse(question: string): Promise<UapChatRespo
           content: `Based on the following UAP archive excerpts, answer the user's question.\n\n## Context:\n${contextBlocks}\n\n## Question:\n${question}`,
         },
       ],
-      temperature: 0.3,
-      max_tokens: 1000,
     });
 
     const answer = completion.choices[0]?.message?.content || 'I was unable to generate a response.';

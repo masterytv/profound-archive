@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import { wrapAiClient } from '@/lib/ai/usage-tracker';
 import { createClient } from '@supabase/supabase-js';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { openAIChatParams } from '../../../../lib/ai/openai-model';
 
 // Per-IP throttle (S-1): this route bills OpenAI on every request.
 const RATE_LIMIT = { name: 'uap-chat', windowMs: 60_000, max: 10 };
@@ -150,10 +151,8 @@ Now, following all your rules and using the context provided, generate your rese
 
         // 7. Call OpenAI for chat completion
         const completion = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            ...openAIChatParams({ temperature: 0.4, maxTokens: 1200 }),
             messages: messages,
-            temperature: 0.4,
-            max_tokens: 1200,
         });
 
         const botResponse = completion.choices[0].message.content || "I apologize, but I couldn't generate a response.";

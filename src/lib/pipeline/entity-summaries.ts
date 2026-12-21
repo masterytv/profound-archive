@@ -8,6 +8,7 @@
 
 import OpenAI from 'openai';
 import { SupabaseClient } from '@supabase/supabase-js';
+import { openAIChatParams } from '../ai/openai-model';
 
 // ─── Summary Generation ─────────────────────────────────────────────────────
 
@@ -50,13 +51,11 @@ Rules:
 - Do NOT mention Project Profound or "this archive" in the description`;
 
     const response = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+        ...openAIChatParams({ temperature: 0.3, maxTokens: 200 }),
         messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: contextParts.join('\n') },
         ],
-        temperature: 0.3,
-        max_tokens: 200,
     });
 
     return response.choices[0]?.message?.content?.trim() || '';

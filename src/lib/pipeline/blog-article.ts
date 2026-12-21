@@ -32,6 +32,7 @@ import {
     buildVoicePassSystemPrompt,
     SEO_REFRESH_PROMPT,
 } from './blog-prompts';
+import { openAIChatParams } from '../ai/openai-model';
 
 
 
@@ -78,7 +79,7 @@ function getSupabaseAdmin() {
 }
 
 /**
- * Direct OpenAI, for the small gpt-4o-mini passes. Claude calls go through
+ * Direct OpenAI, for the small OpenAI passes (openAIModel()). Claude calls go through
  * claudeChat() in src/lib/ai/claude.ts. Both used to be routed via OpenRouter,
  * whose key is retired.
  */
@@ -352,13 +353,11 @@ async function voicePass(draft: ArticleDraft): Promise<ArticleDraft> {
     // json_object replaces the '{' prefill: OpenAI has native JSON mode, and
     // the prefill only ever worked because OpenRouter passed it through.
     const seoResponse = await getOpenAI().chat.completions.create({
-        model: 'gpt-4o-mini',
+        ...openAIChatParams({ temperature: 0.2, maxTokens: 400 }),
         messages: [
             { role: 'user', content: `${SEO_REFRESH_PROMPT}\n\nQUESTION: ${draft.title}\n\nARTICLE BODY:\n${revisedBody.slice(0, 3000)}` },
         ],
         response_format: { type: 'json_object' },
-        max_tokens: 400,
-        temperature: 0.2,
     });
 
     let seoFields = { lead_paragraph: draft.lead_paragraph, seo_description: draft.seo_description };

@@ -61,7 +61,7 @@ interface FilteredChunk {
  * Similarity thresholds:
  * Both curated and user questions now use 0.50.
  * - Curated: backed by a pre-written HyDE passage (LEARNINGS.md §17C).
- * - User: backed by a GPT-4o-mini HyDE passage generated at submission time.
+ * - User: backed by an OpenAI (openAIModel()) HyDE passage generated at submission time.
  * Both are rich NDE passages in the same vector space as the corpus.
  */
 const MIN_SIMILARITY_CURATED = 0.50;

@@ -66,7 +66,7 @@ export const PROCESS_REGISTRY: ProcessSpec[] = [
         services: [
             { provider: 'brightdata', label: 'Bright Data (transcripts)', envVar: 'BRIGHTDATA_API_KEY', costModel: 'quota', quotaLimit: 5000, quotaPeriod: 'month', unit: 'records', pricingNote: 'Primary transcript source. ~$0.75–1.50 / 1,000 records after free allowance.' },
             { provider: 'supadata', label: 'Supadata (transcript fallback)', envVar: 'SUPADATA_API_KEY', costModel: 'quota', quotaLimit: 100, quotaPeriod: 'month', unit: 'credits', pricingNote: 'Free tier — fallback only when Bright Data errors.' },
-            { provider: 'openai', label: 'OpenAI (classify / extract / embed)', envVar: 'OPENAI_API_KEY', costModel: 'tokens', pricingNote: 'gpt-4o, gpt-4o-mini, text-embedding-3-small.' },
+            { provider: 'openai', label: 'OpenAI (classify / extract / embed)', envVar: 'OPENAI_API_KEY', costModel: 'tokens', pricingNote: 'gpt-6-luna ($0.10 in / $0.01 cached / $0.50 out per Mtok; model in src/lib/ai/openai-model.ts), text-embedding-3-small. Was gpt-4o / gpt-4o-mini until 2026-12.' },
         ],
     },
     {
@@ -87,7 +87,7 @@ export const PROCESS_REGISTRY: ProcessSpec[] = [
         operationPrefixes: ['blog-story', 'blog-article', 'blog-verify', 'blog-research', 'uap-blog', 'blog-questions'],
         services: [
             { provider: 'anthropic', label: 'Anthropic (Claude Sonnet)', envVar: 'ANTHROPIC_API_KEY', costModel: 'tokens', pricingNote: 'claude-sonnet-5-5 drafting (CLAUDE_MODEL). $2/$10 per Mtok.' },
-            { provider: 'openai', label: 'OpenAI (voice + fact-check)', envVar: 'OPENAI_API_KEY', costModel: 'tokens', pricingNote: 'gpt-4o-mini SEO/claim passes, gpt-4o link check, embeddings.' },
+            { provider: 'openai', label: 'OpenAI (voice + fact-check)', envVar: 'OPENAI_API_KEY', costModel: 'tokens', pricingNote: 'gpt-6-luna SEO/claim passes and link check, embeddings. Was gpt-4o-mini / gpt-4o until 2026-12.' },
             { provider: 'tavily', label: 'Tavily (research)', envVar: 'TAVILY_API_KEY', costModel: 'quota', quotaLimit: 1000, quotaPeriod: 'month', unit: 'credits', pricingNote: '1 credit/query. 1,000 free/mo.' },
         ],
     },

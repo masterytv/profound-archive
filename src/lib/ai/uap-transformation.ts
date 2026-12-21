@@ -9,13 +9,14 @@
  * - Full Score: 0-60 (all 12 domains)
  * - Comparable Score: 0-50 (10 mappable domains, for NDE-TI comparison)
  *
- * Uses gpt-4o-mini + OpenAI JSON mode (~$0.001/call).
+ * Uses openAIModel() (gpt-6-luna; gpt-4o-mini before 2026-12) + OpenAI JSON mode.
  * Tier 1 only (first-person encounter accounts).
  */
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Lazy OpenAI client ─────────────────────────────────────────────────────
 
@@ -215,7 +216,7 @@ export async function analyzeUapTransformationScore(
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      ...openAIChatParams({ temperature: 0.1 }), // Low for consistent scoring
       messages: [
         { role: 'system', content: UAP_TRANSFORMATION_PROMPT },
         {
@@ -224,7 +225,6 @@ export async function analyzeUapTransformationScore(
         },
       ],
       response_format: { type: 'json_object' },
-      temperature: 0.1, // Low for consistent scoring
     });
 
     const content = completion.choices[0].message.content;
@@ -232,7 +232,7 @@ export async function analyzeUapTransformationScore(
 
     const raw = JSON.parse(content);
 
-    // gpt-4o-mini often omits domains that score 0 — backfill missing ones
+    // The model often omits domains that score 0 (seen on gpt-4o-mini) — backfill missing ones
     const ALL_DOMAIN_CODES: UAPTransformationDomainCode[] = [
       'AL', 'SI', 'CC', 'VP', 'SA', 'CO', 'EO', 'PE', 'RS', 'PD', 'DA', 'ES',
     ];

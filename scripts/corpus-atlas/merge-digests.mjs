@@ -21,7 +21,7 @@
  *   --out <dir>          output root (default research/corpus-atlas/merged)
  *   --group-size N       batch digests per section (default 20)
  *   --limit N            only the first N groups (group numbering is unaffected)
- *   --model <id>         primary model (default gpt-5.6-luna; falls back to gpt-4o-mini)
+ *   --model <id>         primary model (default gpt-5.6-luna; falls back to gpt-6-luna)
  *   --concurrency N      parallel requests (default 3)
  *   --force              regenerate sections whose output file already exists
  *   --dry-run            list groups, files, estimated input tokens (chars/4) and cost; write nothing
@@ -51,19 +51,23 @@ const DEFAULTS = {
     out: path.join(ROOT, 'research/corpus-atlas/merged'),
     groupSize: 20,
     model: 'gpt-5.6-luna',
-    fallbackModel: 'gpt-4o-mini',
+    // gpt-4o-mini shut off 2027-01-14; gpt-6-luna is OpenAI's named replacement and
+    // still a different generation from the primary, so one outage can't take out both.
+    fallbackModel: 'gpt-6-luna',
     concurrency: 3,
     timeoutMs: 300_000,      // a 30k-token prompt with a 3k-token answer takes 1-3 minutes on Luna
     maxAttempts: 5,          // per model, on 429/5xx/network/timeout
     maxOutputTokens: 8000,   // hard cap; target is 2,500-3,500 visible tokens plus reasoning tokens
-    // Sent only to non-gpt-5 models: gpt-5.6-luna rejects any temperature other than the
+    // Sent only to non-gpt-5/6 models: gpt-5.6-luna and gpt-6-luna reject any temperature other than the
     // default (HTTP 400). fixRejectedParam() still covers surprises.
     temperature: 0.4,
     estOutputTokensPerGroup: 3500, // dry-run assumption: 2,500-3,500 target plus reasoning tokens
 };
 
-// USD per 1M tokens. Mirrors src/lib/ai/pricing.ts (2026-09). Keep in sync by hand.
+// USD per 1M tokens. Mirrors src/lib/ai/pricing.ts (2026-12). Keep in sync by hand.
 const MODEL_PRICES = {
+    // gpt-6-luna: $0.10 in / $0.01 cached in / $0.50 out (model page, 2026-12).
+    'gpt-6-luna': { inputPerM: 0.1, outputPerM: 0.5 },
     'gpt-5.6-luna': { inputPerM: 0.2, outputPerM: 1.2 },
     'gpt-5-6-luna': { inputPerM: 0.2, outputPerM: 1.2 },
     'gpt-5.6-terra': { inputPerM: 2, outputPerM: 12 },
@@ -342,7 +346,7 @@ function fixRejectedParam(body, err, log) {
 /** One model, with retries on 429/5xx/network/timeout (honours Retry-After) and in-place parameter fixes. */
 async function completeWithModel(model, messages, opts, log) {
     const body = { model, messages, max_completion_tokens: DEFAULTS.maxOutputTokens };
-    if (!/^gpt-5/.test(model)) body.temperature = DEFAULTS.temperature;
+    if (!/^gpt-[56]/.test(model)) body.temperature = DEFAULTS.temperature;
     let attempt = 0, paramFixes = 0, lastErr = null;
     while (attempt < opts.maxAttempts) {
         attempt++;

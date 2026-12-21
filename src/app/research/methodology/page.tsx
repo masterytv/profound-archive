@@ -514,9 +514,9 @@ export default function MethodologyPage() {
               <p>
                 Before running the computationally expensive full analysis suite, a lightweight classification
                 pass screens each video transcript to determine whether it contains a genuine first-person
-                account of a profound experience. This gate uses OpenAI GPT-4o with a focused prompt,
-                examining only the first ~15,000 characters of the transcript at a temperature of 0.1 for
-                maximum consistency.
+                account of a profound experience. This gate uses OpenAI GPT-6 Luna (GPT-4o-mini for videos
+                processed before December 2026; see §6.5) with a focused prompt, examining only the first
+                ~15,000 characters of the transcript at a temperature of 0.1 for maximum consistency.
               </p>
               <p>The NDE classifier outputs:</p>
               <ul className="list-disc pl-6 space-y-1">
@@ -627,11 +627,14 @@ export default function MethodologyPage() {
               <p>
                 Each video that passes the classification gate is subjected to <strong>seven parallel
                 analysis passes</strong>, each implemented as an independent LLM call with a domain-specific
-                system prompt and structured JSON output schema. All passes use GPT-4o-mini with{' '}
+                system prompt and structured JSON output schema. All passes use OpenAI GPT-6 Luna with{' '}
                 <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
                   response_format: {'{'}type: &quot;json_object&quot;{'}'}
                 </code>{' '}
-                at low temperature (0.2) for scoring consistency.
+                at low temperature (0.1–0.3) for scoring consistency. Videos analyzed before December 2026
+                were scored by GPT-4o-mini; every record stores the model that scored it. Scores from the two
+                models differ systematically and should not be pooled without accounting for the model
+                (see §6.5).
               </p>
             </Prose>
 
@@ -646,7 +649,9 @@ export default function MethodologyPage() {
                 The validated 16-item Greyson NDE Scale is the most widely used instrument in NDE research.
                 Our implementation scores each of the 16 items (across 4 subscales: Cognitive, Affective,
                 Paranormal, Transcendental) as 0 (not present), 1 (mildly/ambiguously present), or 2
-                (definitely present), yielding a total score of 0–32.
+                (definitely present), yielding a total score of 0–32. From December 2026 the total and its
+                classification are computed from the 16 item scores rather than taken from the model&apos;s
+                own stated total, which often disagreed with its item scores.
               </p>
               <p>
                 <strong>Classification thresholds:</strong> Not NDE (0–6), Mild NDE (7–12), Moderate NDE
@@ -807,7 +812,7 @@ export default function MethodologyPage() {
               <ul className="list-disc pl-6 space-y-1">
                 <li><strong>Application:</strong> Next.js 14+ (App Router), deployed to Vercel</li>
                 <li><strong>Database:</strong> Supabase (PostgreSQL) with pgvector extension</li>
-                <li><strong>LLM Provider:</strong> OpenAI API (GPT-4o-mini for analysis; GPT-4o for UAP classification)</li>
+                <li><strong>LLM Provider:</strong> OpenAI API: GPT-6 Luna for all analysis passes from December 2026 (until then GPT-4o-mini for analysis and GPT-4o for UAP classification; see §6.5)</li>
                 <li><strong>Embedding Model:</strong> OpenAI text-embedding-3-small (1536-dimension vectors)</li>
                 <li><strong>Transcript Source:</strong> YouTube subtitle API via third-party caption service</li>
               </ul>
@@ -837,6 +842,36 @@ export default function MethodologyPage() {
                 Transcripts are truncated to manage costs: classification gate uses the first 15K characters,
                 analysis passes use 50K characters (sufficient for most hour-long videos), summary generation
                 uses 30K characters, and full-text embedding uses 8K characters.
+              </p>
+            </Prose>
+
+            <SubHeading>6.5 Model Change (December 2026)</SubHeading>
+            <Prose>
+              <p>
+                OpenAI retires GPT-4o-mini and GPT-4o on January 14, 2027, and names GPT-6 Luna as their
+                replacement. From December 2026 every analysis pass runs on GPT-6 Luna, with its reasoning
+                effort set to &quot;none&quot; so that each pass keeps the same prompt, temperature and output
+                limits it had before. Records analyzed earlier keep their original scores and their original
+                model label (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">analysis_ai_model_used</code> for
+                NDE records, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">analysis_model</code> and{' '}
+                <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">classifier_model</code> for UAP records);
+                new records are labeled with the model that actually scored them.
+              </p>
+              <p>
+                Before the change, we re-scored a sample of 20 already-analyzed NDE videos and 20 UAP videos with
+                both models. GPT-4o-mini, re-run, reproduced its stored Greyson scores closely (correlation 0.97).
+                GPT-6 Luna ranked the same videos similarly (correlation about 0.8) but scored them markedly
+                lower: a mean Greyson total of about 16 against about 26 for GPT-4o-mini, so most accounts that
+                GPT-4o-mini placed in the Deep NDE band fall in the Moderate or Mild band under GPT-6 Luna. Mean
+                cvNDE scores were close (about 10 under both), with more video-to-video disagreement
+                (correlation about 0.7). For UAP classification, GPT-6 Luna matched the stored tier for 16 of 20
+                videos, against 14 of 20 for GPT-4o re-run on the same videos.
+              </p>
+              <p>
+                Because of this shift, Greyson scores (and, to a lesser degree, other scores) from records
+                analyzed before and after December 2026 are not directly comparable. Analyses that span the
+                corpus should either group records by model or use a corpus re-analyzed with a single model
+                (§12.1).
               </p>
             </Prose>
 
@@ -905,7 +940,7 @@ export default function MethodologyPage() {
               <ol className="list-decimal pl-6 space-y-2">
                 <li><strong>Initial design</strong> based on academic literature and validated instruments.</li>
                 <li><strong>Manual testing</strong> against a diverse sample of transcripts spanning high-confidence NDEs, ambiguous cases, non-NDE content, and edge cases.</li>
-                <li><strong>Model comparison</strong> across multiple LLM providers and sizes. GPT-4o-mini was selected for its balance of accuracy, cost, and structured output reliability.</li>
+                <li><strong>Model comparison</strong> across multiple LLM providers and sizes. GPT-4o-mini was selected for its balance of accuracy, cost, and structured output reliability. It was replaced by GPT-6 Luna in December 2026, when OpenAI retired it (§6.5).</li>
                 <li><strong>Error analysis</strong> — manual review to identify systematic biases (e.g., score inflation, interviewer/experiencer confusion) and prompt revisions to mitigate them.</li>
                 <li><strong>Schema refinement</strong> — iterative adjustment to capture the right level of granularity while minimizing hallucination.</li>
               </ol>
@@ -1005,11 +1040,12 @@ export default function MethodologyPage() {
             <Prose>
               <p>
                 Now that the analytical pipeline is built and validated, the team intends to: (1) re-analyze
-                the full corpus with more capable models — the current pipeline uses GPT-4o-mini for cost
-                efficiency, and its text and language skills were deemed viable for these tasks; however,
-                re-analysis with GPT-4o, Claude 3.5 Sonnet, or Gemini 3.1 Pro (or cutting-edge frontier
-                models) would likely improve overall accuracy; (2) implement ensemble scoring to reduce
-                model-specific biases.
+                the full corpus with a single, more capable model — most of the corpus was scored with
+                GPT-4o-mini for cost efficiency, and new videos have been scored with GPT-6 Luna since
+                December 2026 (§6.5), so re-analysis would also give the corpus one consistent scorer.
+                GPT-4o-mini&apos;s text and language skills were deemed viable for these tasks; however,
+                re-analysis with current frontier models (for example Claude or Gemini) would likely
+                improve overall accuracy; (2) implement ensemble scoring to reduce model-specific biases.
               </p>
             </Prose>
 
@@ -1058,16 +1094,16 @@ export default function MethodologyPage() {
                 </thead>
                 <tbody className="text-slate-600 dark:text-slate-400">
                   {[
-                    ['Classification Gate', 'GPT-4o-mini', '0.1', '15K chars'],
-                    ['Greyson Scale', 'GPT-4o-mini', '0.1', '50K chars'],
-                    ['cvNDE Scale', 'GPT-4o-mini', '0.1', '50K chars'],
-                    ['NDE-TI', 'GPT-4o-mini', '0.1', '50K chars'],
-                    ['Core Elements', 'GPT-4o-mini', '0.2', '50K chars'],
-                    ['Phenomenology/Entities', 'GPT-4o-mini', '0.2', '50K chars'],
-                    ['Journey Flow', 'GPT-4o-mini', '0.2', '50K chars'],
-                    ['NDE Summary', 'GPT-4o-mini', '0.3', '30K chars'],
-                    ['UAP Classification', 'GPT-4o', '0.1', '5K chars'],
-                    ['UAP CET Triad', 'GPT-4o-mini', '0.1', '50K chars'],
+                    ['Classification Gate', 'GPT-6 Luna (was GPT-4o-mini)', '0.1', '15K chars'],
+                    ['Greyson Scale', 'GPT-6 Luna (was GPT-4o-mini)', '0.1', '50K chars'],
+                    ['cvNDE Scale', 'GPT-6 Luna (was GPT-4o-mini)', '0.1', '50K chars'],
+                    ['NDE-TI', 'GPT-6 Luna (was GPT-4o-mini)', '0.1', '50K chars'],
+                    ['Core Elements', 'GPT-6 Luna (was GPT-4o-mini)', '0.2', '50K chars'],
+                    ['Phenomenology/Entities', 'GPT-6 Luna (was GPT-4o-mini)', '0.2', '50K chars'],
+                    ['Journey Flow', 'GPT-6 Luna (was GPT-4o-mini)', '0.2', '50K chars'],
+                    ['NDE Summary', 'GPT-6 Luna (was GPT-4o-mini)', '0.3', '30K chars'],
+                    ['UAP Classification', 'GPT-6 Luna (was GPT-4o)', '0.1', '5K chars'],
+                    ['UAP CET Triad', 'GPT-6 Luna (was GPT-4o-mini)', '0.1', '50K chars'],
                     ['Embeddings', 'text-embedding-3-small', 'N/A', '8K tokens'],
                   ].map(([pass, model, temp, input], i) => (
                     <tr key={pass} className={i % 2 === 0 ? '' : 'bg-slate-50/30 dark:bg-slate-800/20'}>
@@ -1124,7 +1160,7 @@ export default function MethodologyPage() {
                     contact us
                   </Link>.
                 </p>
-                <p className="text-xs text-muted-foreground mt-2">Last updated: May 27, 2026</p>
+                <p className="text-xs text-muted-foreground mt-2">Last updated: December 21, 2026</p>
               </div>
             </div>
           </article>

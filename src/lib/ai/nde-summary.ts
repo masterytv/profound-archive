@@ -1,6 +1,7 @@
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // Lazy OpenAI client initialization
 const getOpenAIClient = () => {
@@ -69,13 +70,12 @@ export async function generateNdeSummary(subtitles: string): Promise<NdeSummaryR
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            ...openAIChatParams({ temperature: 0.3 }), // Slightly higher for more natural writing
             messages: [
                 { role: "system", content: NDE_SUMMARY_PROMPT },
                 { role: "user", content: `Analyze this NDE transcript and return ONLY a JSON object with the summary:\n\n${truncatedSubtitles}` }
             ],
             response_format: { type: "json_object" },
-            temperature: 0.3, // Slightly higher for more natural writing
         });
 
         const content = completion.choices[0].message.content;

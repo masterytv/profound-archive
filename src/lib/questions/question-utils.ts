@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { wrapAiClient } from '../ai/usage-tracker';
+import { openAIChatParams } from '../ai/openai-model';
 
 /**
  * Shared utilities for question processing.
@@ -42,9 +43,7 @@ export async function generateHyde(question: string): Promise<string> {
     // ── Step 1: relevance gate ────────────────────────────────────────────────
     try {
         const gateResponse = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
-            temperature: 0,
-            max_tokens: 3,
+            ...openAIChatParams({ temperature: 0, maxTokens: 3 }),
             messages: [
                 {
                     role: 'system',
@@ -73,9 +72,7 @@ export async function generateHyde(question: string): Promise<string> {
     // ── Step 2: generate specific HyDE passage ────────────────────────────────
     try {
         const hydeResponse = await openai.chat.completions.create({
-            model: 'gpt-4o',
-            temperature: 0.85,
-            max_tokens: 200,
+            ...openAIChatParams({ temperature: 0.85, maxTokens: 200 }),
             messages: [
                 {
                     role: 'system',

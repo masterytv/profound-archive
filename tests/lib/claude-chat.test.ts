@@ -160,3 +160,30 @@ describe('claudeChat on another current model (claude-sonnet-5)', () => {
         expect(body).not.toHaveProperty('thinking');
     });
 });
+
+describe('claudeChat history (multi-turn callers)', () => {
+    it('sends earlier turns before the user turn, dropping leading assistant turns', async () => {
+        const { claudeChat } = await load();
+        reply('ok');
+        await claudeChat({
+            ...base,
+            history: [
+                { role: 'assistant', content: 'greeting' },
+                { role: 'user', content: 'u1' },
+                { role: 'assistant', content: 'a1' },
+            ],
+        });
+        expect(h.stream.mock.calls[0][0].messages).toEqual([
+            { role: 'user', content: 'u1' },
+            { role: 'assistant', content: 'a1' },
+            { role: 'user', content: 'USER' },
+        ]);
+    });
+
+    it('without history sends just the user turn', async () => {
+        const { claudeChat } = await load();
+        reply('ok');
+        await claudeChat(base);
+        expect(h.stream.mock.calls[0][0].messages).toEqual([{ role: 'user', content: 'USER' }]);
+    });
+});

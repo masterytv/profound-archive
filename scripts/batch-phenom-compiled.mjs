@@ -4,11 +4,20 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __commonJS = (cb, mod) => function __require() {
-  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -14068,9 +14077,9 @@ var multipartFormRequestOptions = async (opts, fetch2) => {
 var supportsFormDataMap = /* @__PURE__ */ new WeakMap();
 function supportsFormData(fetchObject) {
   const fetch2 = typeof fetchObject === "function" ? fetchObject : fetchObject.fetch;
-  const cached = supportsFormDataMap.get(fetch2);
-  if (cached)
-    return cached;
+  const cached2 = supportsFormDataMap.get(fetch2);
+  if (cached2)
+    return cached2;
   const promise = (async () => {
     try {
       const FetchResponse = "Response" in fetch2 ? fetch2.Response : (await fetch2("data:,")).constructor;
@@ -19468,6 +19477,226 @@ OpenAI.Containers = Containers;
 OpenAI.Skills = Skills;
 OpenAI.Videos = Videos;
 
+// src/lib/ai/pricing.ts
+var GPT_56_SOL = { inputPerM: 5, outputPerM: 30 };
+var GPT_56_TERRA = { inputPerM: 2, outputPerM: 12 };
+var GPT_56_LUNA = { inputPerM: 0.2, outputPerM: 1.2 };
+var GPT_55 = { inputPerM: 5, outputPerM: 30 };
+var GPT_6_LUNA = { inputPerM: 0.1, outputPerM: 0.5 };
+var MODEL_PRICES = {
+  // OpenRouter (Anthropic)
+  "anthropic/claude-sonnet-4-5": { inputPerM: 3, outputPerM: 15 },
+  // Direct Anthropic. Batch API calls bill at 50% of these — halve at the call site.
+  // claude-sonnet-5 has intro pricing of $2/$10 through 2026-08-31; list price below.
+  "claude-haiku-4-5": { inputPerM: 1, outputPerM: 5 },
+  "claude-sonnet-5": { inputPerM: 3, outputPerM: 15 },
+  "claude-sonnet-5-5": { inputPerM: 2, outputPerM: 10 },
+  // blog pipeline default from 2026-11
+  "claude-sonnet-4-5": { inputPerM: 3, outputPerM: 15 },
+  // blog pipeline
+  // OpenRouter (OpenAI passthrough)
+  "openai/gpt-4o": { inputPerM: 2.5, outputPerM: 10 },
+  "openai/gpt-4o-mini": { inputPerM: 0.15, outputPerM: 0.6 },
+  // Direct OpenAI
+  // gpt-6-luna: default OpenAI chat model from 2026-12 (src/lib/ai/openai-model.ts),
+  // OpenAI's named replacement for gpt-4o / gpt-4o-mini / gpt-4.1 / gpt-4.1-mini.
+  // One key is enough: the id has no '.', so a dated snapshot
+  // (gpt-6-luna-YYYYMMDD) normalizes straight back to it.
+  "gpt-6-luna": GPT_6_LUNA,
+  // RETIRED by OpenAI on 2027-01-14. Kept so historical api_usage_log rows still price.
+  "gpt-4o": { inputPerM: 2.5, outputPerM: 10 },
+  "gpt-4o-mini": { inputPerM: 0.15, outputPerM: 0.6 },
+  // GPT-5.6 family (GA 2026-07-09). Sol/Terra/Luna are durable capability
+  // tiers, not dated snapshots. Prices below are post-2026-07-30 cut: Luna
+  // -80% ($1/$6 -> $0.20/$1.20), Terra -20% ($2.50/$15 -> $2/$12), Sol flat.
+  // Cached input reads bill at 10% of the input rate on all three.
+  //
+  // Each is listed twice on purpose. normalizeModelKey() rewrites '.' to '-'
+  // (for claude-sonnet-4.5), so a dated snapshot echoed back by the API as
+  // gpt-5.6-luna-20260709 normalizes to gpt-5-6-luna. Without the dashed key
+  // that lookup misses and the call logs $0 — a silent undercount, which is
+  // the one thing this table exists to prevent.
+  "gpt-5.6-sol": GPT_56_SOL,
+  "gpt-5-6-sol": GPT_56_SOL,
+  "gpt-5.6-terra": GPT_56_TERRA,
+  "gpt-5-6-terra": GPT_56_TERRA,
+  "gpt-5.6-luna": GPT_56_LUNA,
+  "gpt-5-6-luna": GPT_56_LUNA,
+  "gpt-5.5": GPT_55,
+  "gpt-5-5": GPT_55,
+  "gpt-5-mini": { inputPerM: 0.25, outputPerM: 2 },
+  "gpt-5-nano": { inputPerM: 0.05, outputPerM: 0.4 },
+  // RETIRED alias, kept so historical api_usage_log rows still price. OpenAI
+  // has been removing the `*-chat-latest` aliases (gpt-5.2/5.3 on 2026-08-10).
+  // This rate predates that and was never re-verified — treat rows priced
+  // against it as approximate.
+  "gpt-5-chat-latest": { inputPerM: 5, outputPerM: 15 },
+  "text-embedding-3-small": { inputPerM: 0.02, outputPerM: 0 },
+  "text-embedding-3-large": { inputPerM: 0.13, outputPerM: 0 }
+};
+function normalizeModelKey(model) {
+  return model.replace(/^[a-z0-9-]+\//, "").replace(/-\d{8}$/, "").replace(/\./g, "-");
+}
+var CACHE_WRITE_FACTOR = 1.25;
+var CACHE_READ_FACTOR = 0.1;
+function estimateCost(model, usage) {
+  const promptTokens = usage?.prompt_tokens ?? 0;
+  const completionTokens = usage?.completion_tokens ?? 0;
+  const totalTokens = usage?.total_tokens ?? promptTokens + completionTokens;
+  const price = model ? MODEL_PRICES[model] ?? MODEL_PRICES[normalizeModelKey(model)] : void 0;
+  if (!price) {
+    return { costUsd: 0, isEstimate: true, promptTokens, completionTokens, totalTokens };
+  }
+  const cacheWrite = usage?.cache_write_tokens ?? 0;
+  const cacheRead = usage?.cache_read_tokens ?? 0;
+  const plainInput = Math.max(0, promptTokens - cacheWrite - cacheRead);
+  const costUsd = (plainInput + cacheWrite * CACHE_WRITE_FACTOR + cacheRead * CACHE_READ_FACTOR) / 1e6 * price.inputPerM + completionTokens / 1e6 * price.outputPerM;
+  return {
+    costUsd: Math.round(costUsd * 1e6) / 1e6,
+    isEstimate: true,
+    promptTokens,
+    completionTokens,
+    totalTokens
+  };
+}
+
+// src/lib/ai/openai-model.ts
+var DEFAULT_OPENAI_MODEL = "gpt-6-luna";
+function openAIModel() {
+  return process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
+}
+var LEGACY_MODEL = /^(openai\/)?(gpt-4o|gpt-4\.1|gpt-4-|gpt-4$|gpt-3\.5)/;
+function isLegacyOpenAIModel(model) {
+  return LEGACY_MODEL.test(model);
+}
+function openAIChatParams(args = {}) {
+  const model = args.model ?? openAIModel();
+  if (isLegacyOpenAIModel(model)) {
+    return {
+      model,
+      ...args.temperature !== void 0 ? { temperature: args.temperature } : {},
+      ...args.maxTokens !== void 0 ? { max_tokens: args.maxTokens } : {}
+    };
+  }
+  const effort = args.reasoningEffort ?? "none";
+  return {
+    model,
+    reasoning_effort: effort,
+    // Reasoning models reject a non-default temperature unless effort is 'none'.
+    ...args.temperature !== void 0 && effort === "none" ? { temperature: args.temperature } : {},
+    ...args.maxTokens !== void 0 ? { max_completion_tokens: args.maxTokens } : {}
+  };
+}
+
+// src/lib/ai/usage-tracker.ts
+var cached = null;
+function serviceClient() {
+  if (cached) return cached;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  cached = createClient(url, key);
+  return cached;
+}
+async function logUsage(row) {
+  try {
+    const supabase2 = serviceClient();
+    if (!supabase2) return;
+    const est = estimateCost(row.model, row.usage);
+    const { error } = await supabase2.from("api_usage_log").insert({
+      provider: row.provider,
+      model: row.model ?? null,
+      operation: row.operation,
+      prompt_tokens: est.promptTokens,
+      completion_tokens: est.completionTokens,
+      total_tokens: est.totalTokens,
+      cost_usd: est.costUsd,
+      cost_is_estimate: est.isEstimate,
+      status: row.status ?? "success",
+      metadata: row.metadata ?? null
+    });
+    if (error && process.env.NODE_ENV !== "production") {
+      console.warn("[usage-tracker] log skipped:", error.message);
+    }
+  } catch {
+  }
+}
+function withOpenAICacheTokens(usage, model) {
+  if (!usage || model && isLegacyOpenAIModel(model)) return usage;
+  const details = usage.prompt_tokens_details;
+  if (!details) return usage;
+  return {
+    ...usage,
+    cache_read_tokens: usage.cache_read_tokens ?? details.cached_tokens ?? 0,
+    cache_write_tokens: usage.cache_write_tokens ?? details.cache_write_tokens ?? 0
+  };
+}
+async function trackedChat(client, params, ctx, opts) {
+  try {
+    const res = await client.chat.completions.create(params, opts);
+    void logUsage({
+      provider: ctx.provider,
+      model: res.model ?? params.model,
+      operation: ctx.operation,
+      usage: withOpenAICacheTokens(res.usage, res.model ?? params.model),
+      status: "success",
+      metadata: ctx.metadata
+    });
+    return res;
+  } catch (err) {
+    void logUsage({
+      provider: ctx.provider,
+      model: params.model,
+      operation: ctx.operation,
+      status: "error",
+      metadata: { ...ctx.metadata, error: err instanceof Error ? err.message : String(err) }
+    });
+    throw err;
+  }
+}
+function wrapAiClient(client, ctx) {
+  return new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop === "chat") {
+        return {
+          completions: {
+            create: (params, opts) => trackedChat(target, params, ctx, opts)
+          }
+        };
+      }
+      if (prop === "embeddings") {
+        return {
+          create: (params) => trackedEmbedding(target, params, ctx)
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    }
+  });
+}
+async function trackedEmbedding(client, params, ctx) {
+  try {
+    const res = await client.embeddings.create(params);
+    void logUsage({
+      provider: ctx.provider,
+      model: res.model ?? params.model,
+      operation: ctx.operation,
+      usage: res.usage,
+      status: "success",
+      metadata: ctx.metadata
+    });
+    return res;
+  } catch (err) {
+    void logUsage({
+      provider: ctx.provider,
+      model: params.model,
+      operation: ctx.operation,
+      status: "error",
+      metadata: { ...ctx.metadata, error: err instanceof Error ? err.message : String(err) }
+    });
+    throw err;
+  }
+}
+
 // node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -23513,7 +23742,7 @@ var NEVER = INVALID;
 var getOpenAIClient = () => {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("Missing OPENAI_API_KEY environment variable");
-  return new OpenAI({ apiKey });
+  return wrapAiClient(new OpenAI({ apiKey }), { provider: "openai", operation: "uap-phenomenology" });
 };
 var EncounterPhaseEnum = external_exports.enum([
   "precursor",
@@ -23522,7 +23751,9 @@ var EncounterPhaseEnum = external_exports.enum([
   "immersion",
   "communication",
   "separation",
-  "aftermath"
+  "aftermath",
+  "not_stated",
+  "unknown"
 ]);
 var UapEntityTypeEnum = external_exports.enum([
   "grey",
@@ -23542,12 +23773,13 @@ var UapEntityTypeEnum = external_exports.enum([
   "hooded_cloaked",
   "robotic",
   "amorphous",
-  "unknown"
+  "unknown",
+  "not_stated"
 ]);
-var EntityCountEnum = external_exports.enum(["single", "few", "many"]);
-var LuminosityEnum = external_exports.enum(["radiant", "glowing", "normal", "dark", "translucent", "not_stated"]);
-var DemeanorEnum = external_exports.enum(["benevolent", "neutral", "clinical", "menacing", "curious", "authoritative", "not_stated"]);
-var CommMethodEnum = external_exports.enum(["telepathy", "verbal", "gesture", "emotional", "technological", "presence_only", "none", "not_stated"]);
+var EntityCountEnum = external_exports.enum(["single", "few", "many", "unknown", "not_stated"]);
+var LuminosityEnum = external_exports.enum(["radiant", "glowing", "normal", "dark", "translucent", "not_stated", "unknown"]);
+var DemeanorEnum = external_exports.enum(["benevolent", "neutral", "clinical", "menacing", "curious", "authoritative", "not_stated", "unknown"]);
+var CommMethodEnum = external_exports.enum(["telepathy", "verbal", "gesture", "emotional", "technological", "presence_only", "none", "not_stated", "unknown"]);
 var InteractionTypeEnum = external_exports.enum([
   "observation",
   "medical_exam",
@@ -23558,14 +23790,15 @@ var InteractionTypeEnum = external_exports.enum([
   "warning",
   "task_assignment",
   "none",
-  "not_stated"
+  "not_stated",
+  "unknown"
 ]);
-var ConsciousnessStateEnum = external_exports.enum(["normal_waking", "heightened", "trance", "paralysis", "hyper_lucid", "dissociated", "not_stated"]);
-var TimePerceptionEnum = external_exports.enum(["normal", "dilated", "compressed", "missing_time", "timeless", "not_stated"]);
-var ThoughtClarityEnum = external_exports.enum(["enhanced", "normal", "diminished", "overwhelmed", "controlled_by_other", "not_stated"]);
-var MemoryQualityEnum = external_exports.enum(["perfect_recall", "vivid", "partial", "fragmentary", "screen_memory", "recovered", "not_stated"]);
-var AgencyEnum = external_exports.enum(["full_control", "partial_control", "no_control", "directed", "not_stated"]);
-var RealityAssessmentEnum = external_exports.enum(["more_real", "equally_real", "dreamlike", "surreal", "hyperreal", "not_stated"]);
+var ConsciousnessStateEnum = external_exports.enum(["normal_waking", "heightened", "trance", "paralysis", "hyper_lucid", "dissociated", "not_stated", "unknown"]);
+var TimePerceptionEnum = external_exports.enum(["normal", "dilated", "compressed", "missing_time", "timeless", "not_stated", "unknown"]);
+var ThoughtClarityEnum = external_exports.enum(["enhanced", "normal", "diminished", "overwhelmed", "controlled_by_other", "not_stated", "unknown"]);
+var MemoryQualityEnum = external_exports.enum(["perfect_recall", "vivid", "partial", "fragmentary", "screen_memory", "recovered", "not_stated", "unknown"]);
+var AgencyEnum = external_exports.enum(["full_control", "partial_control", "no_control", "directed", "not_stated", "unknown"]);
+var RealityAssessmentEnum = external_exports.enum(["more_real", "equally_real", "dreamlike", "surreal", "hyperreal", "not_stated", "unknown"]);
 var CraftShapeEnum = external_exports.enum([
   "disc",
   "triangle",
@@ -23579,134 +23812,216 @@ var CraftShapeEnum = external_exports.enum([
   "irregular",
   "morphing",
   "other",
+  "unknown",
   "none",
   "not_stated"
 ]);
-var CraftLuminosityEnum = external_exports.enum(["self_luminous", "reflective", "dark", "pulsating", "color_shifting", "not_stated"]);
-var CraftSoundEnum = external_exports.enum(["silent", "humming", "buzzing", "roaring", "pulsing", "other", "not_stated"]);
-var DurationEstimateEnum = external_exports.enum(["seconds", "minutes", "hours", "days", "weeks", "unknown", "missing_time"]);
+var CraftLuminosityEnum = external_exports.enum(["self_luminous", "reflective", "dark", "pulsating", "color_shifting", "not_stated", "unknown"]);
+var CraftSoundEnum = external_exports.enum(["silent", "humming", "buzzing", "roaring", "pulsing", "other", "not_stated", "unknown"]);
+var DurationEstimateEnum = external_exports.enum(["seconds", "minutes", "hours", "days", "weeks", "months", "years", "ongoing", "unknown", "missing_time", "not_stated"]);
+var RecurrencePatternEnum = external_exports.enum([
+  "single_event",
+  // One-time encounter
+  "recurring",
+  // Multiple encounters over time
+  "lifelong",
+  // Ongoing since childhood
+  "clustered",
+  // Multiple events in a short period
+  "not_stated"
+]).catch("not_stated");
+var NOT_STATED_SYNONYMS = /* @__PURE__ */ new Set([
+  "not stated",
+  "not_described",
+  "not described",
+  "n/a",
+  "na",
+  "none stated",
+  "not available",
+  "not applicable",
+  "not mentioned",
+  "not specified",
+  "unspecified",
+  "undetermined",
+  "not reported",
+  "not provided"
+]);
 function normalizeLlmOutput(raw) {
   return JSON.parse(
     JSON.stringify(raw, (_key, value) => {
       if (typeof value !== "string") return value;
       const lower = value.toLowerCase().trim();
-      if (lower === "not stated" || lower === "not described" || lower === "not_described") {
+      if (NOT_STATED_SYNONYMS.has(lower)) {
         return "not_stated";
       }
-      if (lower.includes(" ") && !lower.includes("\n")) {
-        const underscored = lower.replace(/ /g, "_");
-        return underscored;
+      if (lower.includes(" ") && lower.length <= 30 && !/[.,;:!?]/.test(lower)) {
+        return lower.replace(/ /g, "_");
       }
       return value;
     })
   );
 }
+var defaultSensory = { active: false, description: "", extraordinary: false, intensity: 0 };
 var EncounterFlowPhaseSchema = external_exports.object({
-  phase: EncounterPhaseEnum,
-  label: external_exports.string(),
-  present: external_exports.boolean(),
-  duration_estimate: DurationEstimateEnum,
-  description: external_exports.string(),
-  key_quote: external_exports.string()
+  phase: EncounterPhaseEnum.catch("unknown"),
+  label: external_exports.string().catch(""),
+  present: external_exports.boolean().catch(false),
+  duration_estimate: DurationEstimateEnum.catch("unknown"),
+  description: external_exports.string().catch(""),
+  key_quote: external_exports.string().catch(""),
+  key_quote_timestamp_seconds: external_exports.number().optional()
 });
 var SensoryChannelSchema = external_exports.object({
-  active: external_exports.boolean(),
-  description: external_exports.string(),
-  extraordinary: external_exports.boolean(),
-  intensity: external_exports.number().min(0).max(10)
+  active: external_exports.boolean().catch(false),
+  description: external_exports.string().catch(""),
+  extraordinary: external_exports.boolean().catch(false),
+  intensity: external_exports.number().min(0).max(10).catch(0)
 });
 var EmotionEntrySchema = external_exports.object({
-  emotion: external_exports.string(),
-  intensity: external_exports.number().min(1).max(10),
-  context: external_exports.string(),
-  phase: EncounterPhaseEnum.optional()
+  emotion: external_exports.string().catch(""),
+  intensity: external_exports.number().min(0).max(10).catch(1),
+  context: external_exports.string().catch(""),
+  phase: EncounterPhaseEnum.optional().catch(void 0)
 });
 var ConsciousnessAlterationSchema = external_exports.object({
-  state_of_consciousness: ConsciousnessStateEnum,
-  time_perception: TimePerceptionEnum,
-  thought_clarity: ThoughtClarityEnum,
-  memory_quality: MemoryQualityEnum,
-  screen_memory_details: external_exports.string(),
-  agency: AgencyEnum,
-  reality_assessment: RealityAssessmentEnum,
-  reality_quote: external_exports.string(),
-  oz_factor: external_exports.boolean(),
-  ontological_shock_rating: external_exports.number().min(1).max(10)
+  state_of_consciousness: ConsciousnessStateEnum.catch("not_stated"),
+  time_perception: TimePerceptionEnum.catch("not_stated"),
+  thought_clarity: ThoughtClarityEnum.catch("not_stated"),
+  memory_quality: MemoryQualityEnum.catch("not_stated"),
+  screen_memory_details: external_exports.string().catch(""),
+  agency: AgencyEnum.catch("not_stated"),
+  reality_assessment: RealityAssessmentEnum.catch("not_stated"),
+  reality_quote: external_exports.string().catch(""),
+  reality_quote_timestamp_seconds: external_exports.number().optional(),
+  oz_factor: external_exports.boolean().catch(false),
+  ontological_shock_rating: external_exports.number().min(1).max(10).catch(5)
 });
 var UapEntityEncounterSchema = external_exports.object({
-  order: external_exports.number(),
-  entity_type: UapEntityTypeEnum,
-  count: EntityCountEnum,
-  appearance: external_exports.string(),
-  height_estimate: external_exports.string(),
-  luminosity: LuminosityEnum,
-  demeanor: DemeanorEnum,
-  communication_method: CommMethodEnum,
-  interaction_type: InteractionTypeEnum,
-  message_summary: external_exports.string(),
-  message_quote: external_exports.string(),
-  behavior: external_exports.string(),
-  confidence: external_exports.number().min(0).max(100)
+  order: external_exports.number().catch(0),
+  entity_type: UapEntityTypeEnum.catch("unknown"),
+  count: EntityCountEnum.catch("unknown"),
+  appearance: external_exports.string().catch(""),
+  height_estimate: external_exports.string().catch("not_stated"),
+  luminosity: LuminosityEnum.catch("not_stated"),
+  demeanor: DemeanorEnum.catch("not_stated"),
+  communication_method: CommMethodEnum.catch("not_stated"),
+  interaction_type: InteractionTypeEnum.catch("not_stated"),
+  message_summary: external_exports.string().catch(""),
+  message_quote: external_exports.string().catch(""),
+  message_quote_timestamp_seconds: external_exports.number().optional(),
+  behavior: external_exports.string().catch(""),
+  confidence: external_exports.number().min(0).max(100).catch(50)
 });
 var FiveObservablesSchema = external_exports.object({
-  instantaneous_acceleration: external_exports.boolean(),
-  hypersonic_velocity: external_exports.boolean(),
-  low_observability: external_exports.boolean(),
-  trans_medium_travel: external_exports.boolean(),
-  positive_lift: external_exports.boolean()
+  instantaneous_acceleration: external_exports.boolean().catch(false),
+  hypersonic_velocity: external_exports.boolean().catch(false),
+  low_observability: external_exports.boolean().catch(false),
+  trans_medium_travel: external_exports.boolean().catch(false),
+  positive_lift: external_exports.boolean().catch(false)
 });
 var CraftObservationSchema = external_exports.object({
-  observed: external_exports.boolean(),
-  shape: CraftShapeEnum,
-  size_estimate: external_exports.string(),
-  color: external_exports.string(),
-  luminosity: CraftLuminosityEnum,
-  sound: CraftSoundEnum,
-  movement: external_exports.array(external_exports.string()),
-  five_observables: FiveObservablesSchema,
-  description: external_exports.string()
+  observed: external_exports.boolean().catch(false),
+  shape: CraftShapeEnum.catch("none"),
+  size_estimate: external_exports.string().catch("unknown"),
+  color: external_exports.string().catch("unknown"),
+  luminosity: CraftLuminosityEnum.catch("not_stated"),
+  sound: CraftSoundEnum.catch("not_stated"),
+  movement: external_exports.array(external_exports.string()).catch([]),
+  five_observables: FiveObservablesSchema.catch({
+    instantaneous_acceleration: false,
+    hypersonic_velocity: false,
+    low_observability: false,
+    trans_medium_travel: false,
+    positive_lift: false
+  }),
+  description: external_exports.string().catch("")
 });
 var PhysicalEffectsSchema = external_exports.object({
-  witness_physiological: external_exports.array(external_exports.string()),
-  vehicle_equipment: external_exports.array(external_exports.string()),
-  environmental: external_exports.array(external_exports.string()),
-  temporal: external_exports.array(external_exports.string()),
-  details: external_exports.string()
+  witness_physiological: external_exports.array(external_exports.string()).catch([]),
+  vehicle_equipment: external_exports.array(external_exports.string()).catch([]),
+  environmental: external_exports.array(external_exports.string()).catch([]),
+  temporal: external_exports.array(external_exports.string()).catch([]),
+  details: external_exports.string().catch("")
 });
 var SensoryChannelsSchema = external_exports.object({
-  visual: SensoryChannelSchema,
-  auditory: SensoryChannelSchema,
-  tactile: SensoryChannelSchema,
-  olfactory: SensoryChannelSchema,
-  gustatory: SensoryChannelSchema,
-  kinesthetic: SensoryChannelSchema,
-  electromagnetic: SensoryChannelSchema,
-  proprioceptive: SensoryChannelSchema,
-  noetic: SensoryChannelSchema
+  visual: SensoryChannelSchema.catch(defaultSensory),
+  auditory: SensoryChannelSchema.catch(defaultSensory),
+  tactile: SensoryChannelSchema.catch(defaultSensory),
+  olfactory: SensoryChannelSchema.catch(defaultSensory),
+  gustatory: SensoryChannelSchema.catch(defaultSensory),
+  kinesthetic: SensoryChannelSchema.catch(defaultSensory),
+  electromagnetic: SensoryChannelSchema.catch(defaultSensory),
+  proprioceptive: SensoryChannelSchema.catch(defaultSensory),
+  noetic: SensoryChannelSchema.catch(defaultSensory)
 });
 var UapPhenomenologySchema = external_exports.object({
   // Encounter Flow
-  encounter_flow: external_exports.array(EncounterFlowPhaseSchema),
-  encounter_duration_estimate: external_exports.string(),
+  encounter_flow: external_exports.array(EncounterFlowPhaseSchema).catch([]),
+  encounter_duration_estimate: external_exports.string().catch("unknown"),
   // Sensory Channels
-  sensory_channels: SensoryChannelsSchema,
+  sensory_channels: SensoryChannelsSchema.catch({
+    visual: defaultSensory,
+    auditory: defaultSensory,
+    tactile: defaultSensory,
+    olfactory: defaultSensory,
+    gustatory: defaultSensory,
+    kinesthetic: defaultSensory,
+    electromagnetic: defaultSensory,
+    proprioceptive: defaultSensory,
+    noetic: defaultSensory
+  }),
   // Emotional Arc
-  emotional_progression: external_exports.array(EmotionEntrySchema),
-  dominant_emotion: external_exports.string(),
+  emotional_progression: external_exports.array(EmotionEntrySchema).catch([]),
+  dominant_emotion: external_exports.string().catch("not_stated"),
   // Consciousness
-  consciousness_alteration: ConsciousnessAlterationSchema,
+  consciousness_alteration: ConsciousnessAlterationSchema.catch({
+    state_of_consciousness: "not_stated",
+    time_perception: "not_stated",
+    thought_clarity: "not_stated",
+    memory_quality: "not_stated",
+    screen_memory_details: "",
+    agency: "not_stated",
+    reality_assessment: "not_stated",
+    reality_quote: "",
+    oz_factor: false,
+    ontological_shock_rating: 5
+  }),
   // Entities
-  entities: external_exports.array(UapEntityEncounterSchema),
-  entity_count: external_exports.number(),
-  dominant_entity_type: external_exports.string(),
+  entities: external_exports.array(UapEntityEncounterSchema).catch([]),
+  entity_count: external_exports.number().catch(0),
+  dominant_entity_type: external_exports.string().catch("none"),
   // Craft
-  craft_observation: CraftObservationSchema,
+  craft_observation: CraftObservationSchema.catch({
+    observed: false,
+    shape: "none",
+    size_estimate: "unknown",
+    color: "unknown",
+    luminosity: "not_stated",
+    sound: "not_stated",
+    movement: [],
+    five_observables: {
+      instantaneous_acceleration: false,
+      hypersonic_velocity: false,
+      low_observability: false,
+      trans_medium_travel: false,
+      positive_lift: false
+    },
+    description: ""
+  }),
   // Physical Effects
-  physical_effects: PhysicalEffectsSchema,
+  physical_effects: PhysicalEffectsSchema.catch({
+    witness_physiological: [],
+    vehicle_equipment: [],
+    environmental: [],
+    temporal: [],
+    details: ""
+  }),
   // Meta
-  distinguishing_features: external_exports.string(),
-  encounter_modality: external_exports.string(),
-  hynek_classification: external_exports.string()
+  distinguishing_features: external_exports.string().catch(""),
+  encounter_modality: external_exports.string().catch("unknown"),
+  hynek_classification: external_exports.string().catch("unknown"),
+  witness_count: external_exports.number().min(1).optional(),
+  recurrence_pattern: RecurrencePatternEnum
 });
 var UAP_PHENOMENOLOGY_PROMPT = `You are an expert UAP researcher specializing in phenomenological quality assessment, entity encounter documentation, and craft observation analysis from first-person encounter transcripts.
 
@@ -23721,9 +24036,10 @@ OUTPUT SCHEMA:
       "phase": "precursor" | "onset" | "approach" | "immersion" | "communication" | "separation" | "aftermath",
       "label": "human readable label",
       "present": true/false,
-      "duration_estimate": "seconds" | "minutes" | "hours" | "days" | "weeks" | "unknown" | "missing_time",
+      "duration_estimate": "seconds" | "minutes" | "hours" | "days" | "weeks" | "months" | "years" | "ongoing" | "unknown" | "missing_time",
       "description": "1-2 sentence summary of what happened in this phase",
-      "key_quote": "direct quote from transcript (max 40 words)"
+      "key_quote": "direct quote from transcript (max 40 words)",
+      "key_quote_timestamp_seconds": "number (optional, integer seconds of when this quote appears in the video)"
     }
   ],
   "encounter_duration_estimate": "total estimated duration of the encounter",
@@ -23754,6 +24070,7 @@ OUTPUT SCHEMA:
     "agency": "full_control" | "partial_control" | "no_control" | "directed" | "not_stated",
     "reality_assessment": "more_real" | "equally_real" | "dreamlike" | "surreal" | "hyperreal" | "not_stated",
     "reality_quote": "supporting quote about how real the experience felt, or empty string",
+    "reality_quote_timestamp_seconds": "number (optional, integer seconds of when this quote appears in the video)",
     "oz_factor": true/false,
     "ontological_shock_rating": 1-10
   },
@@ -23771,6 +24088,7 @@ OUTPUT SCHEMA:
       "interaction_type": "observation" | "medical_exam" | "teaching" | "abduction" | "consensual_contact" | "guided_tour" | "warning" | "task_assignment" | "none" | "not_stated",
       "message_summary": "key content conveyed, or 'none'",
       "message_quote": "direct quote from transcript (max 40 words), or empty string",
+      "message_quote_timestamp_seconds": "number (optional, integer seconds of when this quote appears in the video)",
       "behavior": "narrative description of what the entity DID",
       "confidence": 0-100
     }
@@ -23780,7 +24098,7 @@ OUTPUT SCHEMA:
 
   "craft_observation": {
     "observed": true/false,
-    "shape": "disc" | "triangle" | "sphere" | "cigar" | "tic_tac" | "chevron" | "diamond" | "delta" | "boomerang" | "irregular" | "morphing" | "other" | "none" | "not_stated",
+    "shape": "disc" | "triangle" | "sphere" | "cigar" | "tic_tac" | "chevron" | "diamond" | "delta" | "boomerang" | "irregular" | "morphing" | "other" | "unknown" | "none" | "not_stated",
     "size_estimate": "car-sized" | "football field" | "unknown" | other description,
     "color": "primary color or description",
     "luminosity": "self_luminous" | "reflective" | "dark" | "pulsating" | "color_shifting" | "not_stated",
@@ -23806,7 +24124,9 @@ OUTPUT SCHEMA:
 
   "distinguishing_features": "1-2 sentence summary of what makes THIS encounter phenomenologically unique",
   "encounter_modality": "physical_sighting" | "close_encounter" | "abduction" | "dream_vision" | "meditation_ce5" | "ongoing_contact",
-  "hynek_classification": "CE1" | "CE2" | "CE3" | "CE4" | "CE5" | "NL" | "DD"
+  "hynek_classification": "CE1" | "CE2" | "CE3" | "CE4" | "CE5" | "NL" | "DD",
+  "witness_count": 1,
+  "recurrence_pattern": "single_event" | "recurring" | "lifelong" | "clustered" | "not_stated"
 }
 
 EXTRACTION RULES:
@@ -23848,6 +24168,19 @@ Physical Effects:
 - Arrays should contain only the specific subcategory keys that were described.
 - If no physical effects, use empty arrays and empty details string.
 
+Witness Count:
+- Count ALL witnesses mentioned as present during the encounter, including the primary experiencer (minimum 1).
+- If the experiencer says "my friend and I," witness_count = 2. If "a group of us," estimate based on context.
+- If truly unknown or not stated, omit the field entirely.
+
+Recurrence Pattern:
+- 'single_event': One-time encounter, never happened before or after.
+- 'recurring': Multiple separate encounters over time (months to years).
+- 'lifelong': Ongoing since childhood, often with multiple distinct encounters.
+- 'clustered': Multiple events in a short period (days to weeks).
+- 'not_stated': Cannot determine from transcript.
+- Base this ONLY on what the experiencer says. If they only describe one event without mentioning others, use 'single_event'.
+
 ANTI-HALLUCINATION RULE: If a section is not described in the transcript, use empty arrays, "not_stated", false, 0, or empty strings. NEVER infer or fabricate data that is not explicitly stated in the transcript.`;
 async function analyzeUapPhenomenology(subtitles) {
   if (!subtitles) return null;
@@ -23855,7 +24188,7 @@ async function analyzeUapPhenomenology(subtitles) {
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+      ...openAIChatParams({ temperature: 0.2 }),
       messages: [
         { role: "system", content: UAP_PHENOMENOLOGY_PROMPT },
         {
@@ -23865,8 +24198,7 @@ async function analyzeUapPhenomenology(subtitles) {
 ${truncatedSubtitles}`
         }
       ],
-      response_format: { type: "json_object" },
-      temperature: 0.2
+      response_format: { type: "json_object" }
     });
     const content = completion.choices[0].message.content;
     if (!content) {
@@ -23874,13 +24206,38 @@ ${truncatedSubtitles}`
       return null;
     }
     const raw = JSON.parse(content);
+    console.log("[uap-phenomenology] [DEBUG] RAW LLM OUTPUT DIAGNOSTICS:");
+    console.log("  Top-level keys:", Object.keys(raw));
+    console.log("  encounter_flow:", Array.isArray(raw.encounter_flow) ? `${raw.encounter_flow.length} phases` : typeof raw.encounter_flow);
+    console.log("  entities:", Array.isArray(raw.entities) ? `${raw.entities.length} entities` : typeof raw.entities);
+    console.log("  entity_count:", raw.entity_count);
+    console.log("  craft_observation.observed:", raw.craft_observation?.observed);
+    console.log("  craft_observation.shape:", raw.craft_observation?.shape);
+    if (raw.sensory_channels) {
+      const active = Object.entries(raw.sensory_channels).filter(([, ch]) => ch?.active).map(([name]) => name);
+      console.log("  Active sensory channels:", active.length > 0 ? active.join(", ") : "NONE");
+    } else {
+      console.log("  sensory_channels: MISSING FROM OUTPUT");
+    }
+    console.log("  emotional_progression:", Array.isArray(raw.emotional_progression) ? `${raw.emotional_progression.length} entries` : typeof raw.emotional_progression);
+    console.log("  Raw JSON preview (first 500 chars):", JSON.stringify(raw).slice(0, 500));
     const normalized = normalizeLlmOutput(raw);
     const parsed = UapPhenomenologySchema.safeParse(normalized);
     if (!parsed.success) {
-      console.error("[uap-phenomenology] Zod validation failed:", JSON.stringify(parsed.error.issues, null, 2));
+      console.error("[uap-phenomenology] Zod validation failed (unexpected with .catch() guards):");
+      for (const issue of parsed.error.issues) {
+        console.error(`  Path: ${issue.path.join(".")} | Code: ${issue.code} | ${issue.message}`);
+      }
       console.error("[uap-phenomenology] Raw output keys:", Object.keys(raw));
       return null;
     }
+    console.log("[uap-phenomenology] \u2705 Parsed successfully:");
+    console.log("  Encounter flow phases:", parsed.data.encounter_flow.length, "(present:", parsed.data.encounter_flow.filter((p) => p.present).length, ")");
+    console.log("  Entities:", parsed.data.entity_count, "| Dominant:", parsed.data.dominant_entity_type);
+    console.log("  Craft observed:", parsed.data.craft_observation.observed, "| Shape:", parsed.data.craft_observation.shape);
+    const activeSensory = Object.entries(parsed.data.sensory_channels).filter(([, ch]) => ch.active).map(([n]) => n);
+    console.log("  Active sensory (post-parse):", activeSensory.length > 0 ? activeSensory.join(", ") : "NONE");
+    console.log("  Emotions:", parsed.data.emotional_progression.length, "| Dominant:", parsed.data.dominant_emotion);
     return parsed.data;
   } catch (error) {
     console.error("[uap-phenomenology] Analysis error:", error);
