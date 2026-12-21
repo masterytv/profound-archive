@@ -13,6 +13,7 @@
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Lazy OpenAI init (avoids build-time env errors — see LEARNINGS.md) ──────
 
@@ -70,7 +71,7 @@ const RecurrencePatternEnum = z.enum([
 ]).catch('not_stated');
 
 // ─── LLM Output Normalizer ───────────────────────────────────────────────────
-// gpt-4o-mini frequently returns values like "not stated", "N/A", "none",
+// The model (notably gpt-4o-mini) frequently returns values like "not stated", "N/A", "none",
 // or "not described" instead of the underscored enum values. This preprocessor
 // normalizes common LLM drift patterns before Zod validation.
 
@@ -463,7 +464,7 @@ export async function analyzeUapPhenomenology(subtitles: string): Promise<UapPhe
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+      ...openAIChatParams({ temperature: 0.2 }),
       messages: [
         { role: "system", content: UAP_PHENOMENOLOGY_PROMPT },
         {
@@ -472,7 +473,6 @@ export async function analyzeUapPhenomenology(subtitles: string): Promise<UapPhe
         },
       ],
       response_format: { type: "json_object" },
-      temperature: 0.2,
     });
 
     const content = completion.choices[0].message.content;

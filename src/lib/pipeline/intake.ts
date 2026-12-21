@@ -36,6 +36,7 @@ import { analyzeCvndeScore } from '@/lib/ai/cvnde';
 import { generateNdeSummary } from '@/lib/ai/nde-summary';
 import { buildFingerprint } from '@/lib/ai/fingerprint';
 import { syncExperiencerProfile, refreshExperiencerPages } from '@/lib/pipeline/experiencer-sync';
+import { openAIModel } from '@/lib/ai/openai-model';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -663,7 +664,7 @@ async function saveNdeSummary(
     const update: Record<string, any> = {
         analysis_nde_summary: summary.nde_summary,
         analysis_status: 'completed',
-        analysis_ai_model_used: 'gpt-4o-mini',
+        analysis_ai_model_used: openAIModel(),
         analysis_generated_timestamp: new Date().toISOString(),
     };
 

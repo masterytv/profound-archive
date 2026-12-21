@@ -118,7 +118,8 @@ Output JSON Schema:
 
         try {
             const completion = await openai.chat.completions.create({
-                model: "gpt-4o-mini",
+                model: "gpt-6-luna", // gpt-4o-mini shuts off 2027-01-14
+                reasoning_effort: "none", // gpt-6-luna only accepts temperature 0.2 at effort "none"
                 messages: [
                     { role: "system", content: systemPrompt },
                     { role: "user", content: "Analyze this NDE account." }

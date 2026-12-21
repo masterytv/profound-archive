@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { wrapAiClient } from '@/lib/ai/usage-tracker';
+import { openAIChatParams } from '@/lib/ai/openai-model';
+import { BLOG_CLAUDE_MODEL, claudeChat } from '@/lib/ai/claude';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
@@ -18,13 +20,28 @@ const RATE_LIMIT = { name: 'chat-compassionate', windowMs: 60_000, max: 10 };
 // message on this route's prompt shape, and benchmarks above the previous
 // generation's flagship, so it is both the cheaper and the better answer.
 //
-// The fallback stays `gpt-4o-mini`: proven in production on the UAP twin, and a
-// different model generation, so one family's outage cannot take out both
-// lanes. If the primary call fails for ANY reason (model retired, this org not
-// entitled to it, a parameter the model rejects, a transient upstream error) we
+// Luna is a reasoning model and rejects `temperature: 0.7` with a 400 unless
+// `reasoning_effort` is 'none' (verified by live call, 2026-12-21). Before that
+// was set, every primary call failed and every reply came from the fallback.
+// openAIChatParams() sends effort 'none', which keeps the 0.7 temperature and
+// the conversational, no-deliberation behavior this route was tuned on.
+//
+// The fallback is Claude (src/lib/ai/claude.ts, model from CLAUDE_MODEL). It
+// used to be gpt-4o-mini, which OpenAI shuts off on 2027-01-14. The point of
+// the fallback is that one outage cannot take out both lanes, and a different
+// PROVIDER keeps that property better than a different OpenAI generation: it
+// also survives an OpenAI-wide outage, a revoked or over-quota OpenAI key, and
+// an org losing entitlement to OpenAI models. ANTHROPIC_API_KEY is already set
+// on App Hosting for the blog pipeline. If the primary call fails for ANY reason
+// (model retired, a parameter the model rejects, a transient upstream error) we
 // retry once on it rather than showing the client an error bubble.
+//
+// COMPASSIONATE_CHAT_FALLBACK_MODEL overrides it: a `claude-*` id stays on
+// Anthropic, anything else is sent to OpenAI.
 const PRIMARY_MODEL = process.env.COMPASSIONATE_CHAT_MODEL || 'gpt-5.6-luna';
-const FALLBACK_MODEL = process.env.COMPASSIONATE_CHAT_FALLBACK_MODEL || 'gpt-4o-mini';
+const FALLBACK_MODEL = process.env.COMPASSIONATE_CHAT_FALLBACK_MODEL || BLOG_CLAUDE_MODEL;
+const TEMPERATURE = 0.7; // Slightly creative but grounded
+const FALLBACK_MAX_TOKENS = 1200;
 
 // Request shape (S-12). chatInput is capped — it is embedded and fed to the
 // model verbatim, so an unbounded body is unbounded token spend.
@@ -61,28 +78,50 @@ function describeError(err: unknown) {
     };
 }
 
+type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+/** One completion on an OpenAI model; returns the reply text. */
+async function openAIReply(openai: OpenAI, model: string, messages: ChatMessage[], maxTokens?: number) {
+    const completion = await openai.chat.completions.create({
+        ...openAIChatParams({ model, temperature: TEMPERATURE, maxTokens }),
+        messages,
+    });
+    // Guard the indexing: a response with no choices must not throw a
+    // TypeError that the client can only render as a generic error.
+    return completion.choices?.[0]?.message?.content ?? null;
+}
+
+/** One completion on Claude, from the same system prompt, history and turn. */
+async function claudeReply(model: string, messages: ChatMessage[]) {
+    const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+    const turns = messages.filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => m.role !== 'system');
+    const last = turns[turns.length - 1];
+    const { text } = await claudeChat({
+        model,
+        system,
+        history: turns.slice(0, -1),
+        user: last?.content ?? '',
+        operation: 'chat-compassionate.fallback',
+        maxTokens: FALLBACK_MAX_TOKENS,
+        temperature: TEMPERATURE, // sent only to Claude models that still accept it
+    });
+    return text || null;
+}
+
 /** Run the completion on PRIMARY_MODEL, retrying once on FALLBACK_MODEL. */
-async function createChatCompletion(openai: OpenAI, messages: any[]) {
+async function createChatCompletion(openai: OpenAI, messages: ChatMessage[]) {
     try {
-        const completion = await openai.chat.completions.create({
-            model: PRIMARY_MODEL,
-            messages,
-            temperature: 0.7, // Slightly creative but grounded
-        });
-        return { completion, model: PRIMARY_MODEL };
+        return { text: await openAIReply(openai, PRIMARY_MODEL, messages), model: PRIMARY_MODEL };
     } catch (primaryError) {
         if (FALLBACK_MODEL === PRIMARY_MODEL) throw primaryError;
         console.error(
             `[chat-compassionate] model "${PRIMARY_MODEL}" failed; retrying on "${FALLBACK_MODEL}"`,
             describeError(primaryError)
         );
-        const completion = await openai.chat.completions.create({
-            model: FALLBACK_MODEL,
-            messages,
-            temperature: 0.7,
-            max_tokens: 1200,
-        });
-        return { completion, model: FALLBACK_MODEL };
+        const text = FALLBACK_MODEL.startsWith('claude-')
+            ? await claudeReply(FALLBACK_MODEL, messages)
+            : await openAIReply(openai, FALLBACK_MODEL, messages, FALLBACK_MAX_TOKENS);
+        return { text, model: FALLBACK_MODEL };
     }
 }
 
@@ -245,7 +284,7 @@ Here are videos from first-person NDE accounts that are relevant to the user's c
 
         // Format history for OpenAI messages
         const previousMessages = history.map((entry: any) => ({
-            role: entry.sender === 'user' ? 'user' : 'assistant',
+            role: (entry.sender === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
             content: entry.message,
         }));
 
@@ -259,7 +298,7 @@ Here are videos from first-person NDE accounts that are relevant to the user's c
 
 Now, following all your rules and using the context provided, generate your compassionate response.`;
 
-        const messages: any[] = [
+        const messages: ChatMessage[] = [
             { role: 'system', content: finalSystemPrompt },
             ...previousMessages,
             { role: 'user', content: userMessageContent }
@@ -275,14 +314,12 @@ Now, following all your rules and using the context provided, generate your comp
         });
 
         // 7. Call OpenAI for Chat Completion (retries on the fallback model)
-        const { completion, model: servedModel } = await createChatCompletion(openai, messages);
+        const { text, model: servedModel } = await createChatCompletion(openai, messages);
         if (servedModel !== PRIMARY_MODEL) {
             console.warn(`[chat-compassionate] answered with fallback model "${servedModel}"`);
         }
 
-        // Guard the indexing: a response with no choices must not throw a
-        // TypeError that the client can only render as a generic error.
-        const botResponse = completion.choices?.[0]?.message?.content || "I apologize, but I couldn't generate a response.";
+        const botResponse = text || "I apologize, but I couldn't generate a response.";
 
         // 8. Log Bot Response to Supabase
         await Promise.all([

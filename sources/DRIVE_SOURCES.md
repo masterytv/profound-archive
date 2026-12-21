@@ -112,9 +112,15 @@ never web-fetch the link, and the Drive tools cannot open it. The book text live
 doc and its Drive backups; this section holds pointers.
 
 - New sessions: read the **Notes for Claude** tab first.
-- Chapter tabs, one per chapter: Introduction, 1–36, Conclusion.
-- Working tabs: Book outline, Idea inbox, Style guide, Writing rubric, Title ideas, How this
-  book was made, Sources, Next coding pass, Chapter prompt, Notes for Claude.
+- Before any change to the book's structure (a part or chapter added, moved, cut or renamed,
+  a question moved, a cross-reference or a sourced quote added or removed), read the
+  **Structure map** tab and follow its checklist in the same conversation. Changes outside the
+  doc (Drive exports, this file) go in that tab's daily update queue, not straight in.
+- Chapter tabs, one per chapter: Introduction, 1–36, Conclusion. Part One also has an
+  overview tab.
+- Working tabs: Book outline, Outline review (bulleted), Structure map, Idea inbox, Style
+  guide, Writing rubric, Title ideas, How this book was made, Sources, Next coding pass,
+  Chapter prompt, Notes for Claude.
 
 Folder: [Book - Three Thousand Witnesses](https://drive.google.com/drive/folders/1IM5VKnJcNu5JH9qrHG9uNyWA2AH5eeZ-)
 — folder ID `1IM5VKnJcNu5JH9qrHG9uNyWA2AH5eeZ-` (under Project Profound). It holds the tally

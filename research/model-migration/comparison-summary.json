@@ -1,0 +1,140 @@
+{
+  "started": "2026-12-21T19:36:07.829Z",
+  "finished": "2026-12-21T19:37:37.551Z",
+  "sample": {
+    "nde": 20,
+    "uap": 20
+  },
+  "failures": {
+    "luna": {
+      "greyson": 0,
+      "cvnde": 0,
+      "classify": 0
+    },
+    "legacy": {
+      "greyson": 0,
+      "cvnde": 0,
+      "classify": 0
+    }
+  },
+  "greyson": {
+    "luna_vs_stored": {
+      "n": 20,
+      "meanStored": 26.05,
+      "meanRerun": 14.7,
+      "meanDiff": -11.35,
+      "meanAbsDiff": 11.35,
+      "exact": 0,
+      "within2": 1,
+      "r": 0.759
+    },
+    "mini_rerun_vs_stored": {
+      "n": 20,
+      "meanStored": 26.05,
+      "meanRerun": 26.45,
+      "meanDiff": 0.4,
+      "meanAbsDiff": 0.6,
+      "exact": 14,
+      "within2": 19,
+      "r": 0.97
+    },
+    "luna_vs_mini_rerun": {
+      "n": 20,
+      "meanStored": 26.45,
+      "meanRerun": 14.7,
+      "meanDiff": -11.75,
+      "meanAbsDiff": 11.75,
+      "exact": 0,
+      "within2": 1,
+      "r": 0.756
+    },
+    "class_agree_luna_vs_stored": 3
+  },
+  "cvnde": {
+    "luna_vs_stored": {
+      "n": 20,
+      "meanStored": 9.85,
+      "meanRerun": 9.5,
+      "meanDiff": -0.35,
+      "meanAbsDiff": 2.25,
+      "exact": 8,
+      "within2": 12,
+      "r": 0.739
+    },
+    "mini_rerun_vs_stored": {
+      "n": 20,
+      "meanStored": 9.85,
+      "meanRerun": 10.1,
+      "meanDiff": 0.25,
+      "meanAbsDiff": 0.25,
+      "exact": 17,
+      "within2": 19,
+      "r": 0.992
+    },
+    "luna_vs_mini_rerun": {
+      "n": 20,
+      "meanStored": 10.1,
+      "meanRerun": 9.5,
+      "meanDiff": -0.6,
+      "meanAbsDiff": 2.3,
+      "exact": 8,
+      "within2": 12,
+      "r": 0.736
+    },
+    "level_agree_luna_vs_stored": 14
+  },
+  "classify": {
+    "luna_vs_stored": {
+      "tier": {
+        "agree": 16,
+        "of": 20
+      },
+      "track": {
+        "agree": 16,
+        "of": 20
+      },
+      "content_type": {
+        "agree": 11,
+        "of": 20
+      },
+      "source_type": {
+        "agree": 12,
+        "of": 20
+      }
+    },
+    "gpt4o_rerun_vs_stored": {
+      "tier": {
+        "agree": 14,
+        "of": 20
+      },
+      "track": {
+        "agree": 16,
+        "of": 20
+      },
+      "content_type": {
+        "agree": 15,
+        "of": 20
+      },
+      "source_type": {
+        "agree": 17,
+        "of": 20
+      }
+    },
+    "luna_vs_gpt4o_rerun": {
+      "tier": {
+        "agree": 18,
+        "of": 20
+      },
+      "content_type": {
+        "agree": 11,
+        "of": 20
+      }
+    }
+  },
+  "latency_ms_mean": {
+    "nde_pair_luna": 5701,
+    "nde_pair_mini": 9173,
+    "classify_luna": 2317,
+    "classify_gpt4o": 2991
+  }
+}

@@ -132,7 +132,7 @@ The intake pipeline is an automated, multi-stage orchestrator that processes a s
 
 ### **3.1 Experience Classification Gate for NDE videos**
 
-Before running the computationally expensive full analysis suite, a lightweight classification pass screens each video transcript to determine whether it contains a genuine first-person account of a profound experience. This gate uses OpenAI GPT-4o with a focused prompt, examining only the first \~15,000 characters of the transcript at a temperature of 0.1 for maximum consistency.
+Before running the computationally expensive full analysis suite, a lightweight classification pass screens each video transcript to determine whether it contains a genuine first-person account of a profound experience. This gate uses OpenAI GPT-6 Luna (GPT-4o-mini for videos processed before December 2026; see 6.6) with a focused prompt, examining only the first \~15,000 characters of the transcript at a temperature of 0.1 for maximum consistency.
 
 The NDE classifier outputs:
 
@@ -182,13 +182,13 @@ The UAP pipeline follows a structurally similar architecture but with domain-spe
 
 ## **4\. NDE Analysis Instruments**
 
-Each video that passes the classification gate is subjected to **seven parallel analysis passes**, each implemented as an independent LLM call with a domain-specific system prompt and structured JSON output schema. All passes use OpenAI GPT-4o-mini with `response_format: { type: "json_object" }` at low temperature (0.2) for scoring consistency.
+Each video that passes the classification gate is subjected to **seven parallel analysis passes**, each implemented as an independent LLM call with a domain-specific system prompt and structured JSON output schema. All passes use OpenAI GPT-6 Luna with `response_format: { type: "json_object" }` at low temperature (0.1–0.3) for scoring consistency. Videos analyzed before December 2026 were scored by GPT-4o-mini; every record stores the model that scored it. Scores from the two models differ systematically and should not be pooled without accounting for the model (see 6.6).
 
 ### **4.1 Greyson NDE Scale**
 
 **Reference:** Greyson, B. (1983). "The Near-Death Experience Scale: Construction, Reliability, and Validity." *Journal of Nervous and Mental Disease*, 171(6), 369–375.
 
-**Implementation:** The validated 16-item Greyson NDE Scale is the most widely used instrument in NDE research. Our implementation scores each of the 16 items (across 4 subscales: Cognitive, Affective, Paranormal, Transcendental) as 0 (not present), 1 (mildly/ambiguously present), or 2 (definitely present), yielding a total score of 0–32.
+**Implementation:** The validated 16-item Greyson NDE Scale is the most widely used instrument in NDE research. Our implementation scores each of the 16 items (across 4 subscales: Cognitive, Affective, Paranormal, Transcendental) as 0 (not present), 1 (mildly/ambiguously present), or 2 (definitely present), yielding a total score of 0–32. From December 2026 the total and its classification are computed from the 16 item scores rather than taken from the model's own stated total, which often disagreed with its item scores.
 
 **Subscale items:**
 
@@ -375,7 +375,7 @@ Scores are recomputed weekly via automated jobs.
 
 - **Application:** Next.js 14+ (App Router), deployed to Vercel.  
 - **Database:** Supabase (PostgreSQL) with pgvector extension for similarity search.  
-- **LLM Provider:** OpenAI API (GPT-4o-mini for structured analysis; Claude for long-form synthesis where needed).  
+- **LLM Provider:** OpenAI API (GPT-6 Luna for structured analysis from December 2026, GPT-4o-mini before, see 6.6; Claude for long-form synthesis where needed).  
 - **Embedding Model:** OpenAI `text-embedding-3-small` (1536-dimension vectors).  
 - **Transcript Source:** YouTube subtitle API via third-party caption service.  
 - **Video Metadata:** YouTube Data API v3 and scraping fallbacks.
@@ -400,6 +400,14 @@ Transcripts are truncated to manage costs and stay within model context windows:
 - **Analysis passes:** First 50,000 characters (\~12,500 tokens), sufficient for most hour-long videos.  
 - **Summary generation:** First 30,000 characters.  
 - **Full-text embedding:** First 8,000 characters.
+
+### **6.6 Model Change (December 2026)**
+
+OpenAI retires GPT-4o-mini and GPT-4o on January 14, 2027, and names GPT-6 Luna as their replacement. From December 2026 every analysis pass runs on GPT-6 Luna, with its reasoning effort set to "none" so that each pass keeps the same prompt, temperature and output limits it had before. Records analyzed earlier keep their original scores and their original model label (`analysis_ai_model_used` for NDE records, `analysis_model` and `classifier_model` for UAP records); new records are labeled with the model that actually scored them.
+
+Before the change, we re-scored a sample of 20 already-analyzed NDE videos and 20 UAP videos with both models. GPT-4o-mini, re-run, reproduced its stored Greyson scores closely (correlation 0.97). GPT-6 Luna ranked the same videos similarly (correlation about 0.8) but scored them markedly lower: a mean Greyson total of about 16 against about 26 for GPT-4o-mini, so most accounts that GPT-4o-mini placed in the Deep NDE band fall in the Moderate or Mild band under GPT-6 Luna. Mean cvNDE scores were close (about 10 under both), with more video-to-video disagreement (correlation about 0.7). For UAP classification, GPT-6 Luna matched the stored tier for 16 of 20 videos, against 14 of 20 for GPT-4o re-run on the same videos.
+
+Because of this shift, Greyson scores (and, to a lesser degree, other scores) from records analyzed before and after December 2026 are not directly comparable. Analyses that span the corpus should either group records by model or use a corpus re-analyzed with a single model (section 12).
 
 ---
 
@@ -538,7 +546,7 @@ This methodology document is published openly. The analysis instruments, prompt 
 
 Now that the analytical pipeline is built and validated, the research team intends to:
 
-1. **Re-analyze the full corpus with more capable models.** The current pipeline uses GPT-4o-mini for cost efficiency during initial corpus processing. It’s text and language skills were deemed viable for these tasks. However, re-analysis with GPT-4o, Claude 3.5 Sonnet, or Gemini 3.1 Pro (or cutting edge frontier models) would likely improve overall accuracy.   
+1. **Re-analyze the full corpus with more capable models.** Most of the corpus was scored with GPT-4o-mini for cost efficiency during initial corpus processing; new videos have been scored with GPT-6 Luna since December 2026 (see 6.6), so re-analysis would also give the corpus one consistent scorer. GPT-4o-mini's text and language skills were deemed viable for these tasks. However, re-analysis with current frontier models (for example Claude or Gemini) would likely improve overall accuracy.   
 2. **Implement ensemble scoring.** Running multiple models on the same transcript and aggregating scores (e.g., via median or weighted average) would reduce model-specific biases.
 
 ### **12.2 Corpus Expansion**
@@ -581,16 +589,16 @@ The research team seeks to bring on board established researchers in consciousne
 
 | Pass | Model | Temperature | Max Input | Response Format |
 | :---- | :---- | :---- | :---- | :---- |
-| Classification Gate | GPT-4o-mini | 0.1 | 15K chars | json\_object |
-| Greyson Scale | GPT-4o-mini | 0.1 | 50K chars | json\_object |
-| cvNDE Scale | GPT-4o-mini | 0.1 | 50K chars | json\_object |
-| NDE-TI | GPT-4o-mini | 0.1 | 50K chars | json\_object |
-| Core Elements | GPT-4o-mini | 0.2 | 50K chars | json\_object |
-| Phenomenology/Entities | GPT-4o-mini | 0.2 | 50K chars | json\_object |
-| Journey Flow | GPT-4o-mini | 0.2 | 50K chars | json\_object |
-| NDE Summary | GPT-4o-mini | 0.3 | 30K chars | json\_object |
-| UAP Classification | GPT-4o | 0.1 | 5K chars | json\_object |
-| UAP CET Triad | GPT-4o-mini | 0.1 | 50K chars | json\_object |
+| Classification Gate | GPT-6 Luna (was GPT-4o-mini) | 0.1 | 15K chars | json\_object |
+| Greyson Scale | GPT-6 Luna (was GPT-4o-mini) | 0.1 | 50K chars | json\_object |
+| cvNDE Scale | GPT-6 Luna (was GPT-4o-mini) | 0.1 | 50K chars | json\_object |
+| NDE-TI | GPT-6 Luna (was GPT-4o-mini) | 0.1 | 50K chars | json\_object |
+| Core Elements | GPT-6 Luna (was GPT-4o-mini) | 0.2 | 50K chars | json\_object |
+| Phenomenology/Entities | GPT-6 Luna (was GPT-4o-mini) | 0.2 | 50K chars | json\_object |
+| Journey Flow | GPT-6 Luna (was GPT-4o-mini) | 0.2 | 50K chars | json\_object |
+| NDE Summary | GPT-6 Luna (was GPT-4o-mini) | 0.3 | 30K chars | json\_object |
+| UAP Classification | GPT-6 Luna (was GPT-4o) | 0.1 | 5K chars | json\_object |
+| UAP CET Triad | GPT-6 Luna (was GPT-4o-mini) | 0.1 | 50K chars | json\_object |
 | Embeddings | text-embedding-3-small | N/A | 8K tokens | vector (1536-dim) |
 
 ### **13.2 Database Schema Summary**

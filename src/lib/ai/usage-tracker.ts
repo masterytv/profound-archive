@@ -11,6 +11,7 @@
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { estimateCost, estimateQuotaCost, type TokenUsage } from './pricing';
+import { isLegacyOpenAIModel } from './openai-model';
 
 export type Provider = 'anthropic' | 'openrouter' | 'openai' | 'tavily' | 'fal' | 'resend' | 'youtube' | 'supadata' | 'brightdata' | 'google' | 'assemblyai';
 
@@ -101,6 +102,28 @@ export async function logQuota(args: {
     }
 }
 
+/**
+ * OpenAI reports prompt-cache hits and writes inside prompt_tokens_details;
+ * the price table reads cache_read_tokens / cache_write_tokens (the Anthropic
+ * shape claudeChat() builds). Copy them across so a cached gpt-6-luna prompt
+ * prices at its $0.01/M cached rate instead of the full $0.10/M.
+ *
+ * Skipped for the legacy gpt-4o / gpt-4.1 family: their cached input bills
+ * at 0.5x, not the 0.1x CACHE_READ_FACTOR, so they keep the old (full-price,
+ * slightly over-counted) estimate rather than an undercount.
+ */
+export function withOpenAICacheTokens(usage: TokenUsage | undefined, model?: string): TokenUsage | undefined {
+    if (!usage || (model && isLegacyOpenAIModel(model))) return usage;
+    const details = (usage as { prompt_tokens_details?: { cached_tokens?: number | null; cache_write_tokens?: number | null } })
+        .prompt_tokens_details;
+    if (!details) return usage;
+    return {
+        ...usage,
+        cache_read_tokens: usage.cache_read_tokens ?? details.cached_tokens ?? 0,
+        cache_write_tokens: usage.cache_write_tokens ?? details.cache_write_tokens ?? 0,
+    };
+}
+
 // Minimal structural types so we don't depend on the OpenAI SDK's shapes.
 interface ChatLike {
     chat: { completions: { create: (params: unknown, opts?: unknown) => Promise<ChatResponse> } };
@@ -135,7 +158,7 @@ export async function trackedChat<T extends ChatResponse>(
             provider: ctx.provider,
             model: res.model ?? params.model,
             operation: ctx.operation,
-            usage: res.usage,
+            usage: withOpenAICacheTokens(res.usage, res.model ?? params.model),
             status: 'success',
             metadata: ctx.metadata,
         });

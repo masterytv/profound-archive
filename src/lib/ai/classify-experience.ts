@@ -14,6 +14,7 @@
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -92,7 +93,7 @@ const getOpenAIClient = () => {
  * Classify whether a video transcript contains a profound experience.
  * Also extracts the experiencer's full name when identifiable.
  * 
- * Uses a lightweight GPT-4o-mini call with a focused prompt.
+ * Uses a lightweight openAIModel() call with a focused prompt.
  * Only examines the first ~15,000 characters (enough to determine content type).
  * 
  * @param transcript The punctuated transcript text
@@ -122,7 +123,7 @@ export async function classifyExperience(
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: 'gpt-4o-mini',
+            ...openAIChatParams({ temperature: 0.1, maxTokens: 200 }), // Low temp for consistent classification; classification is a short response
             messages: [
                 { role: 'system', content: CLASSIFICATION_PROMPT },
                 {
@@ -134,8 +135,6 @@ export async function classifyExperience(
                 },
             ],
             response_format: { type: 'json_object' },
-            temperature: 0.1, // Low temp for consistent classification
-            max_tokens: 200,  // Classification is a short response
         });
 
         const content = completion.choices[0].message.content;

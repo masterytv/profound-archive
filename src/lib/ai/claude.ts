@@ -66,6 +66,13 @@ function getClient(): Anthropic {
 export interface ClaudeChatArgs {
     system: string;
     user: string;
+    /**
+     * Earlier conversation turns, oldest first, sent before `user`. For
+     * multi-turn callers (the compassionate chat's fallback lane). Leading
+     * assistant turns are dropped, since the conversation must open on a user
+     * turn; consecutive same-role turns are merged by the API.
+     */
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
     /** Feature attribution for api_usage_log, e.g. 'blog-article.draft'. */
     operation: string;
     maxTokens: number;
@@ -97,7 +104,12 @@ export async function claudeChat(args: ClaudeChatArgs): Promise<ClaudeChatResult
     const legacy = LEGACY_PARAMS_MODEL.test(model);
     const usePrefill = Boolean(args.prefill) && legacy;
 
-    const messages: Anthropic.MessageParam[] = [{ role: 'user', content: args.user }];
+    const history = args.history ?? [];
+    const firstUser = history.findIndex((m) => m.role === 'user');
+    const messages: Anthropic.MessageParam[] = [
+        ...(firstUser === -1 ? [] : history.slice(firstUser)).map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user', content: args.user },
+    ];
     if (usePrefill) messages.push({ role: 'assistant', content: args.prefill! });
 
     const system =

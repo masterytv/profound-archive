@@ -115,7 +115,7 @@ tail -f research/corpus-atlas/logs/batch-digest-nde.log
 Flags: `--domain nde|uap` (required), `--data <dir>` (default `scratch/corpus-atlas`),
 `--out <dir>` (default `research/corpus-atlas/digests`), `--batch-size N` (40),
 `--limit N` (first N batches only), `--model <id>` (default `gpt-5.6-luna`, falls back to
-`gpt-4o-mini` when the primary fails), `--concurrency N` (4), `--force` (regenerate
+`gpt-6-luna` when the primary fails; was `gpt-4o-mini` until 2026-12), `--concurrency N` (4), `--force` (regenerate
 existing batches), `--dry-run`, `--print-cards N` (dry-run aid), `--help`.
 
 Outputs:
@@ -137,8 +137,8 @@ Behaviour worth knowing:
   up to 5 attempts per model, 120 s per request). A 400 for an unsupported parameter
   (for example `max_tokens` vs `max_completion_tokens`, or `temperature`) is fixed in the
   request and logged rather than treated as a model failure.
-- `gpt-5.6-luna` rejects any `temperature` other than the default, so none is sent to gpt-5
-  models (the fallback `gpt-4o-mini` still gets 0.6). Measured on batch-001 of each domain
+- `gpt-5.6-luna` and `gpt-6-luna` reject any `temperature` other than the default (at their
+  default reasoning effort), so none is sent to gpt-5/gpt-6 models. Measured on batch-001 of each domain
   (2026-09-08): about 24k/14k prompt tokens (nde/uap) and 2.0-2.2k completion tokens per
   batch including 250-300 reasoning tokens, roughly $0.005-0.008 per batch on Luna.
 - UAP cards average ~1.3k chars (most tier 1-2 videos have 0-1 encounters), so
@@ -230,7 +230,7 @@ NODE_USE_ENV_PROXY=1 node scripts/corpus-atlas/merge-digests.mjs --domain uap 2>
 Flags: `--domain nde|uap` (required), `--in <dir>` (default `research/corpus-atlas/digests`),
 `--out <dir>` (default `research/corpus-atlas/merged`), `--group-size N` (20), `--limit N`
 (first N groups only; numbering unaffected), `--model <id>` (default `gpt-5.6-luna`, falls
-back to `gpt-4o-mini` after the primary's retries are exhausted), `--concurrency N` (3),
+back to `gpt-6-luna` after the primary's retries are exhausted), `--concurrency N` (3),
 `--force` (regenerate existing sections), `--dry-run`, `--help`.
 
 Outputs:

@@ -1,6 +1,7 @@
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // Initialize OpenAI client
 // Note: In server-side contexts, we can instantiate this here.
@@ -114,35 +115,59 @@ export type GreysonAnalysisResult = {
     breakdown: GreysonBreakdown;
 };
 
+/** Greyson bands, as stated in GREYSON_ANALYSIS_PROMPT. */
+export function classifyGreysonScore(total: number): string {
+    if (total <= 6) return 'Not NDE';
+    if (total <= 12) return 'Mild NDE';
+    if (total <= 20) return 'Moderate NDE';
+    return 'Deep NDE';
+}
+
 /**
- * Analyzes the text transcript using the Greyson NDE Scale via OpenAI gpt-4o-mini.
+ * The Greyson total is by definition the sum of its 16 item scores, but the
+ * model's own `total_score` often disagrees with its breakdown (stored
+ * gpt-4o-mini rows: 17 of a 20-video sample, one by 18 points; gpt-6-luna at
+ * reasoning effort 'none': 15 of 20). Recompute the total and its band from
+ * the items, as analyzeCvndeScore() already does, when all 16 items carry a
+ * 0-2 score. Otherwise the model's values are kept unchanged.
+ */
+export function reconcileGreysonTotal(result: GreysonAnalysisResult): GreysonAnalysisResult {
+    const scores = Object.values(result.breakdown ?? {}).flatMap((cat) =>
+        Object.values((cat ?? {}) as Record<string, GreysonItem>).map((item) => item?.score),
+    );
+    const valid = scores.length === 16 && scores.every((x) => x === 0 || x === 1 || x === 2);
+    if (!valid) return result;
+    const total = scores.reduce<number>((sum, x) => sum + x, 0);
+    return { ...result, total_score: total, classification: classifyGreysonScore(total) };
+}
+
+/**
+ * Analyzes the text transcript using the Greyson NDE Scale via OpenAI (openAIModel(): gpt-6-luna from 2026-12; gpt-4o-mini before).
  * @param subtitles The text content to analyze
  * @returns A structured Greyson Analysis result or null on failure.
  */
 export async function analyzeGreysonScore(subtitles: string): Promise<GreysonAnalysisResult | null> {
     if (!subtitles) return null;
 
-    // Truncate to avoid token limits if necessary, though 4o-mini handles 128k context.
+    // Truncate to avoid token limits if necessary; the model handles far more context.
     // A safe limit of 50k chars covers most hour-long videos.
     const truncatedSubtitles = subtitles.slice(0, 50000);
 
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            ...openAIChatParams({ temperature: 0.1 }), // Low temperature for deterministic/consistent scoring
             messages: [
                 { role: "system", content: GREYSON_ANALYSIS_PROMPT },
                 { role: "user", content: `Input Text:\n${truncatedSubtitles}` }
             ],
             response_format: { type: "json_object" },
-            temperature: 0.1, // Low temperature for deterministic/consistent scoring
         });
 
         const content = completion.choices[0].message.content;
         if (!content) return null;
 
-        const result = JSON.parse(content) as GreysonAnalysisResult;
-        return result;
+        return reconcileGreysonTotal(JSON.parse(content) as GreysonAnalysisResult);
 
     } catch (error) {
         console.error("Error in analyzeGreysonScore:", error);

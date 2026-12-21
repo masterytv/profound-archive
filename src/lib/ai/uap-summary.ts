@@ -7,11 +7,12 @@
  * Output: 80-150 word summary structured as Context → Encounter → Impact.
  * Grade 8 reading level, factual and objective tone.
  *
- * Uses gpt-4o-mini + OpenAI JSON mode (~$0.001/call).
+ * Uses openAIModel() (gpt-6-luna; gpt-4o-mini before 2026-12) + OpenAI JSON mode.
  */
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // Lazy OpenAI client initialization
 const getOpenAIClient = () => {
@@ -79,13 +80,12 @@ export async function generateUapSummary(subtitles: string): Promise<UapSummaryR
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            ...openAIChatParams({ temperature: 0.3 }), // Slightly higher for more natural writing
             messages: [
                 { role: "system", content: UAP_SUMMARY_PROMPT },
                 { role: "user", content: `Analyze this UAP encounter transcript and return ONLY a JSON object with the summary:\n\n${truncatedSubtitles}` }
             ],
             response_format: { type: "json_object" },
-            temperature: 0.3, // Slightly higher for more natural writing
         });
 
         const content = completion.choices[0].message.content;
