@@ -72,3 +72,11 @@ for a Greyson + cvNDE pair was 5.7 s on gpt-6-luna and 9.2 s on gpt-4o-mini.
 20 videos per domain is a small sample, there is no human-scored reference to say which
 model is closer to the truth, and the stored NDE sample is skewed toward high scorers
 (gpt-4o-mini put 19 of 20 in the top band).
+
+## Decision (2026-12-21)
+
+No corpus re-score: Tom decided it costs too much. The corpus stays in two cohorts, told apart
+by the model columns (`nde_vids.analysis_ai_model_used`, `uap_analysis.analysis_model`,
+`uap_vids.classifier_model`). Rows scored before the switch keep their gpt-4o-mini / gpt-4o
+scores and labels; rows scored after carry `gpt-6-luna`. Any analysis that pools Greyson totals
+or bands across the switch should group or adjust by that column.
