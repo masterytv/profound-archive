@@ -3,7 +3,7 @@ import { splitSections, assembleText, storySlug, publicDisplayName, slugify, res
 import { libraryFormats, needsNarration } from '@/lib/share/library';
 import { storyNeedsCrisisHold } from '@/lib/share/crisis';
 import { hashToken, newToken, sameHash } from '@/lib/share/tokens';
-import { formatTranscript } from '@/lib/share/assemblyai';
+import { formatTranscript, transcriptionRequest } from '@/lib/share/assemblyai';
 import { normalizeExtracted } from '@/lib/share/extract';
 
 describe('share text helpers', () => {
@@ -111,6 +111,16 @@ describe('transcripts and extracted text', () => {
     it('labels speakers only when there are several', () => {
         expect(formatTranscript('a b', [{ speaker: 'A', text: 'Hello.' }, { speaker: 'B', text: 'Hi.' }])).toBe('Speaker A: Hello.\n\nSpeaker B: Hi.');
         expect(formatTranscript('Hello there.', [{ speaker: 'A', text: 'Hello there.' }])).toBe('Hello there.');
+    });
+    it('names AssemblyAI-STT-3.7 with Universal-2 behind it, and keeps filler words out', () => {
+        const auto = transcriptionRequest({ audioUrl: 'https://a/x.mp3', webhookUrl: 'https://b/hook' });
+        expect(auto.speech_models).toEqual(['assemblyai-stt-3-7', 'universal-2']);
+        expect(auto.disfluencies).toBe(false);
+        expect(auto).toMatchObject({ language_detection: true, speaker_labels: true });
+        expect(auto).not.toHaveProperty('webhook_auth_header_value');
+        const given = transcriptionRequest({ audioUrl: 'u', webhookUrl: 'w', language: 'es', secret: 's' });
+        expect(given).toMatchObject({ language_code: 'es', webhook_auth_header_value: 's', disfluencies: false });
+        expect(given).not.toHaveProperty('language_detection');
     });
     it('normalizes extracted text', () => {
         expect(normalizeExtracted('a\r\n\r\n\r\n\r\nb  \n\u0000c')).toBe('a\n\nb\nc');
