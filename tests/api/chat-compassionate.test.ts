@@ -95,7 +95,7 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
         expect(h.embeddingsCreate).not.toHaveBeenCalled();
     });
 
-    it('happy path: embeds input, retrieves context via nde_chatbot_match, calls gpt-5.6-luna, returns { output }', async () => {
+    it('happy path: embeds input, retrieves context via nde_chatbot_match, calls gpt-6-luna, returns { output }', async () => {
         const res = await post({ sessionId: 's-1', chatInput: 'I saw a light' });
         expect(res.status).toBe(200);
         expect(await res.json()).toEqual({ output: 'A compassionate reply.' });
@@ -111,7 +111,7 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
         });
 
         const completionArgs = h.completionsCreate.mock.calls[0][0];
-        expect(completionArgs.model).toBe('gpt-5.6-luna');
+        expect(completionArgs.model).toBe('gpt-6-luna');
         // Luna rejects temperature 0.7 unless reasoning effort is 'none' (live 400,
         // 2026-12-21); without it every primary call failed over to the fallback.
         expect(completionArgs.reasoning_effort).toBe('none');
@@ -190,7 +190,7 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
             ],
         });
         h.completionsCreate.mockRejectedValueOnce(
-            Object.assign(new Error('The model `gpt-5.6-luna` does not exist'), {
+            Object.assign(new Error('The model `gpt-6-luna` does not exist'), {
                 status: 404,
                 code: 'model_not_found',
             })
@@ -201,7 +201,7 @@ describe('POST /api/chat-compassionate (current behavior)', () => {
         expect(await res.json()).toEqual({ output: 'A compassionate reply from Claude.' });
 
         expect(h.completionsCreate).toHaveBeenCalledTimes(1);
-        expect(h.completionsCreate.mock.calls[0][0].model).toBe('gpt-5.6-luna');
+        expect(h.completionsCreate.mock.calls[0][0].model).toBe('gpt-6-luna');
         expect(h.claudeChat).toHaveBeenCalledTimes(1);
 
         // The retry answers from the identical prompt, context and history.
