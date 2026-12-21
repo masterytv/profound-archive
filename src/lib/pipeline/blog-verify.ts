@@ -6,7 +6,7 @@
  * blog article pipeline without changing voice or tone.
  *
  * 3 stages:
- * 1. Claim extraction + fact-checking (GPT-4o-mini + Tavily search)
+ * 1. Claim extraction + fact-checking (OpenAI openAIModel() + Tavily search)
  * 2. Link validation (health + relevance + fix/strip)
  * 3. Correction pass (Claude via claudeChat(), Sonnet 5.5 by default — surgical fact fixes only)
  */
@@ -14,6 +14,7 @@
 import OpenAI from 'openai';
 import { wrapAiClient } from '../ai/usage-tracker';
 import { claudeChat } from '../ai/claude';
+import { openAIChatParams } from '../ai/openai-model';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -52,8 +53,8 @@ interface VerifyResult {
 // ─── Clients ──────────────────────────────────────────────────────────────────
 
 /**
- * Direct OpenAI, for the gpt-4o-mini claim extraction / fact-check passes and
- * the gpt-4o link-relevance check. The Claude correction pass goes through
+ * Direct OpenAI, for the claim extraction / fact-check passes and the
+ * link-relevance check (all openAIModel(); gpt-4o-mini / gpt-4o before 2026-12). The Claude correction pass goes through
  * claudeChat(). All three used to be routed via OpenRouter, whose key is retired.
  */
 function getOpenAI() {
@@ -132,11 +133,11 @@ async function extractAndVerifyClaims(
     const tavilyKey = process.env.TAVILY_API_KEY;
     if (!tavilyKey) throw new Error('Missing TAVILY_API_KEY');
 
-    // ── Step 1a: Extract claims with GPT-4o-mini ──
+    // ── Step 1a: Extract claims (openAIModel()) ──
     console.log('    [verify] Extracting factual claims...');
 
     const extractResponse = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+        ...openAIChatParams({ temperature: 0, maxTokens: 12000 }),
         messages: [
             {
                 role: 'system',
@@ -151,12 +152,10 @@ Return a JSON array. Be exhaustive — extract at least 20 claims.`,
             },
             { role: 'user', content: article },
         ],
-        max_tokens: 12000,
-        temperature: 0,
     });
 
     let claimsRaw = extractResponse.choices[0]?.message?.content ?? '[]';
-    // Strip markdown code fences (GPT-4o-mini wraps JSON in ```json...```)
+    // Strip markdown code fences (the model may wrap JSON in ```json...```)
     claimsRaw = claimsRaw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim();
     if (!claimsRaw.startsWith('[')) claimsRaw = '[' + claimsRaw;
 
@@ -207,7 +206,7 @@ Return a JSON array. Be exhaustive — extract at least 20 claims.`,
 
     // Use Claude to analyze the evidence against each claim
     const verifyResponse = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+        ...openAIChatParams({ temperature: 0.1, maxTokens: 12000 }),
         messages: [
             { role: 'system', content: 'You are a meticulous fact-checker. Use the provided search evidence to verify each claim. Return valid JSON.' },
             {
@@ -221,8 +220,6 @@ Return a JSON array. Be exhaustive — extract at least 20 claims.`,
 SEARCH EVIDENCE:\n${tavilyEvidence}\n\nCLAIMS:\n${claimsList}\n\nReturn JSON array: [{"claim_number": N, "status": "correct"|"incorrect"|"partially_correct"|"unverifiable", "correction": null or corrected info, "source_title": "...", "source_url": "...", "source_type": "...", "notes": "..."}]`,
             },
         ],
-        temperature: 0.1,
-        max_tokens: 12000,
     });
 
     const verifyText = verifyResponse.choices[0]?.message?.content ?? '';
@@ -490,7 +487,7 @@ async function validateLinks(
             }
         }
 
-        // ── LLM relevance check for remaining links (GPT-4o for better accuracy) ──
+        // ── LLM relevance check for remaining links (openAIModel(); was gpt-4o for accuracy) ──
         const linksForLlmCheck = linksWithMeta.filter(l => {
             const resultEntry = results.find(r => r.url === l.url);
             // Skip links already flagged by deterministic check
@@ -500,8 +497,9 @@ async function validateLinks(
         if (linksForLlmCheck.length > 0) {
             try {
                 const relResponse = await openai.chat.completions.create({
-                    // GPT-4o (not mini) — mini failed to catch "puberty" vs "cardiac arrest"
-                    model: 'gpt-4o',
+                    // Was GPT-4o (not mini): mini failed to catch "puberty" vs "cardiac arrest".
+                    // Now gpt-6-luna, OpenAI's named replacement for both.
+                    ...openAIChatParams({ temperature: 0, maxTokens: 2000 }),
                     messages: [
                         { role: 'system', content: 'You are a citation accuracy checker. For each link, determine if the page content is actually about the topic claimed in the anchor text. Be STRICT: if the page title is about a completely different subject than what the link text claims, mark it irrelevant. Return JSON only.' },
                         {
@@ -509,8 +507,6 @@ async function validateLinks(
                             content: `Check if each link's page content matches the claim it's attached to.\n\nLINKS:\n${linksForLlmCheck.map((l, i) => `[${i + 1}] CLAIM: "${l.text}"\n    URL: ${l.url}\n    PAGE TITLE: "${l.pageTitle}"\n    ${l.pageAuthors ? `AUTHORS: ${l.pageAuthors}` : ''}\n    ${l.pageSource ? `JOURNAL: ${l.pageSource}` : ''}\n    ${l.pageDescription ? `DESCRIPTION: ${l.pageDescription}` : ''}`).join('\n\n')}\n\nReturn JSON: [{"index": N, "verdict": "relevant|irrelevant|uncertain", "reason": "..."}]`,
                         },
                     ],
-                    temperature: 0,
-                    max_tokens: 2000,
                 });
 
                 const relText = relResponse.choices[0]?.message?.content ?? '';

@@ -17,8 +17,16 @@ const GPT_56_SOL: ModelPrice = { inputPerM: 5, outputPerM: 30 };
 const GPT_56_TERRA: ModelPrice = { inputPerM: 2, outputPerM: 12 };
 const GPT_56_LUNA: ModelPrice = { inputPerM: 0.2, outputPerM: 1.2 };
 const GPT_55: ModelPrice = { inputPerM: 5, outputPerM: 30 };
+// gpt-6-luna (model page, checked 2026-12-21): $0.10 input / $0.01 cached input /
+// $0.125 cache writes / $0.50 output per 1M. Cached reads are 0.1x and cache
+// writes 1.25x the input rate, the same factors as CACHE_READ_FACTOR and
+// CACHE_WRITE_FACTOR below, so estimateCost() prices them from inputPerM.
+// Reasoning tokens bill as output and are included in completion_tokens.
+// Prompts over 272K input tokens bill at 2x input / 1.5x output; no call here
+// comes near that (the longest analysis input is ~50K chars).
+const GPT_6_LUNA: ModelPrice = { inputPerM: 0.1, outputPerM: 0.5 };
 
-// As of 2026-09. Update when providers change pricing.
+// As of 2026-12. Update when providers change pricing.
 export const MODEL_PRICES: Record<string, ModelPrice> = {
     // OpenRouter (Anthropic)
     'anthropic/claude-sonnet-4-5': { inputPerM: 3, outputPerM: 15 },
@@ -32,6 +40,12 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
     'openai/gpt-4o': { inputPerM: 2.5, outputPerM: 10 },
     'openai/gpt-4o-mini': { inputPerM: 0.15, outputPerM: 0.6 },
     // Direct OpenAI
+    // gpt-6-luna: default OpenAI chat model from 2026-12 (src/lib/ai/openai-model.ts),
+    // OpenAI's named replacement for gpt-4o / gpt-4o-mini / gpt-4.1 / gpt-4.1-mini.
+    // One key is enough: the id has no '.', so a dated snapshot
+    // (gpt-6-luna-YYYYMMDD) normalizes straight back to it.
+    'gpt-6-luna': GPT_6_LUNA,
+    // RETIRED by OpenAI on 2027-01-14. Kept so historical api_usage_log rows still price.
     'gpt-4o': { inputPerM: 2.5, outputPerM: 10 },
     'gpt-4o-mini': { inputPerM: 0.15, outputPerM: 0.6 },
     // GPT-5.6 family (GA 2026-07-09). Sol/Terra/Luna are durable capability
@@ -95,6 +109,8 @@ export function estimateQuotaCost(provider: string, quantity: number): { costUsd
  * Providers don't echo back the string you sent. The Anthropic API answers a
  * request for `claude-sonnet-4-5` with `claude-sonnet-4-5-20250929`, and
  * OpenRouter used to answer with `anthropic/claude-sonnet-4.5` (dot, not dash).
+ * OpenAI answers a gpt-4o-mini request with `gpt-4o-mini-2024-07-18` (until
+ * 2026-12 that missed too, so every analysis-pass call logged $0.00).
  * Every one of those missed the table and logged $0.00 — which is precisely why
  * a runaway pipeline could burn a monthly limit without showing up on the
  * usage dashboard. Lookups try the exact string first, then this.
@@ -103,6 +119,7 @@ export function normalizeModelKey(model: string): string {
     return model
         .replace(/^[a-z0-9-]+\//, '') // provider prefix: anthropic/, openai/
         .replace(/-\d{8}$/, '')       // dated snapshot: -20250929
+        .replace(/-\d{4}-\d{2}-\d{2}$/, '') // OpenAI dated snapshot: gpt-4o-mini-2024-07-18
         .replace(/\./g, '-');         // claude-sonnet-4.5 -> claude-sonnet-4-5
 }
 
@@ -111,13 +128,13 @@ export interface TokenUsage {
     prompt_tokens?: number | null;
     completion_tokens?: number | null;
     total_tokens?: number | null;
-    /** Of prompt_tokens: written to Anthropic's prompt cache (5-minute TTL), billed at 1.25x input. */
+    /** Of prompt_tokens: written to the prompt cache (Anthropic 5-minute TTL; OpenAI gpt-6-luna), billed at 1.25x input. */
     cache_write_tokens?: number | null;
-    /** Of prompt_tokens: read from Anthropic's prompt cache, billed at 0.1x input. */
+    /** Of prompt_tokens: read from the prompt cache, billed at 0.1x input. */
     cache_read_tokens?: number | null;
 }
 
-/** Anthropic prompt-caching multipliers on the input price (5-minute writes; reads). */
+/** Prompt-caching multipliers (Anthropic; also OpenAI gpt-6-luna) on the input price (5-minute writes; reads). */
 export const CACHE_WRITE_FACTOR = 1.25;
 export const CACHE_READ_FACTOR = 0.1;
 

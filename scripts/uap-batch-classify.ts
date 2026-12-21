@@ -4,7 +4,7 @@
  * Copy-Modify from: scripts/analyze_greyson_batch.ts (batch pattern)
  * Classifier: src/lib/ai/classify-uap.ts
  * 
- * Classifies all unclassified uap_vids using gpt-4o-mini.
+ * Classifies all unclassified uap_vids with classifyUapContent() (model: openAIModel()).
  * - Processes in batches of 10 with 1s delay between batches
  * - Resume support: skips already-classified rows
  * - Tier 3 gate: marks out_of_scope videos immediately
@@ -19,6 +19,7 @@ import { createClient } from '@supabase/supabase-js';
 import { classifyUapContent } from '../src/lib/ai/classify-uap';
 import * as dotenv from 'dotenv';
 import path from 'path';
+import { openAIModel } from '../src/lib/ai/openai-model';
 
 dotenv.config({ path: path.join(process.cwd(), '.env.local') });
 
@@ -124,7 +125,7 @@ async function main() {
             experiencer_name: classification.experiencer_name,
             intake_status: intakeStatus,
             classified_at: new Date().toISOString(),
-            classifier_model: 'gpt-4o-mini',
+            classifier_model: openAIModel(),
           })
           .eq('video_id', video.video_id);
 

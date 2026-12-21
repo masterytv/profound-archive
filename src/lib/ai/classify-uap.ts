@@ -6,7 +6,7 @@
  * - Tier 2 (Research & Intelligence): Retold encounters, disclosure, research, journalism
  * - Tier 3 (out_of_scope): Cryptids, ghost hunting, entertainment, clickbait
  * 
- * Uses gpt-4o with structured CoT (chain-of-thought) prompting.
+ * Uses openAIModel() (gpt-6-luna from 2026-12; gpt-4o before) with structured CoT (chain-of-thought) prompting.
  * The model must reason about speaker role and pronoun targets BEFORE
  * outputting a tier classification. Few-shot examples inoculate against
  * common misclassification patterns (journalist-as-experiencer trap).
@@ -20,6 +20,7 @@
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -327,7 +328,7 @@ export async function classifyUapContent(
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: 'gpt-4o',
+      ...openAIChatParams({ temperature: 0.1, maxTokens: 500 }),
       messages: [
         { role: 'system', content: UAP_CLASSIFICATION_PROMPT },
         ...FEW_SHOT_EXAMPLES,
@@ -341,8 +342,6 @@ export async function classifyUapContent(
         },
       ],
       response_format: { type: 'json_object' },
-      temperature: 0.1,
-      max_tokens: 500,
     });
 
     const content = completion.choices[0].message.content;

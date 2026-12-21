@@ -24,6 +24,7 @@ import { analyzeUapTransformationScore } from '@/lib/ai/uap-transformation';
 import { generateUapSummary } from '@/lib/ai/uap-summary';
 import { addTimestampsToProgramIntel, addTimestampsToPhenomenology } from '@/lib/ai/match-quote-timestamp';
 import { computeVideoStats, mergeEncounterStats } from '@/lib/pipeline/compute-video-stats';
+import { openAIModel } from '@/lib/ai/openai-model';
 
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
@@ -121,7 +122,7 @@ export async function POST(request: Request) {
       await supabase.from('uap_analysis').upsert({
         video_id: videoId,
         program_intel_breakdown: programIntelResult,
-        analysis_model: 'gpt-4o-mini',
+        analysis_model: openAIModel(),
         analyzed_at: new Date().toISOString(),
       }, { onConflict: 'video_id' });
       results.intel = true;
@@ -191,7 +192,7 @@ export async function POST(request: Request) {
           const transformationResult = runTriad ? analysisResults[4] : null;
 
           const updateRow: Record<string, any> = {
-            analysis_model: 'gpt-4o-mini',
+            analysis_model: openAIModel(),
             analyzed_at: new Date().toISOString(),
           };
 

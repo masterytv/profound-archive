@@ -403,7 +403,7 @@ export default function MethodologyPage() {
           <div className="space-y-3 text-sm">
             <div className="flex items-start gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-600 dark:bg-amber-400 mt-1.5 shrink-0" />
-              <span><strong className="text-foreground">AI Model:</strong> Analysis is performed by GPT-4o-mini with calibrated prompts. Results are deterministic but not infallible — AI may misinterpret ambiguous testimony.</span>
+              <span><strong className="text-foreground">AI Model:</strong> Analysis is performed by OpenAI&apos;s GPT-6 Luna with calibrated prompts (since December 2026; videos analyzed earlier were scored by GPT-4o-mini, and their content classification by GPT-4o). Each record stores the model that analyzed it, and scores from the two models differ, so they are not pooled without accounting for the model. Results are consistent at low temperature but not infallible — AI may misinterpret ambiguous testimony.</span>
             </div>
             <div className="flex items-start gap-2">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-600 dark:bg-amber-400 mt-1.5 shrink-0" />

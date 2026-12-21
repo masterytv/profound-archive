@@ -31,9 +31,10 @@
 4. Fetches recent chat history from `nde_chat_logs`.
 5. Constructs prompt with context and history.
 6. Calls OpenAI `gpt-5.6-luna` (or `COMPASSIONATE_CHAT_MODEL`). If that call throws
-   for any reason, it retries once on `gpt-4o-mini` (or `COMPASSIONATE_CHAT_FALLBACK_MODEL`)
-   and logs the primary model's status/code, so a model-availability problem degrades to a
-   cheaper answer rather than a 500. A 500 body now carries `code` alongside `error`.
+   for any reason, it retries once on Claude (`CLAUDE_MODEL`, or `COMPASSIONATE_CHAT_FALLBACK_MODEL`;
+   a non-`claude-*` value is sent to OpenAI) and logs the primary model's status/code, so a
+   model-availability problem, or an OpenAI-wide one, degrades to another provider's answer
+   rather than a 500. (Was `gpt-4o-mini` until 2026-12.) A 500 body now carries `code` alongside `error`.
 7. Logs user message and bot response to `nde_chat_logs`.
 
 **File:** `src/app/api/chat-compassionate/route.ts`

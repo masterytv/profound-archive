@@ -1,6 +1,7 @@
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // Lazy initialization to avoid build-time errors (see LEARNINGS.md)
 const getOpenAIClient = () => {
@@ -115,27 +116,26 @@ export function classifyTransformationScore(score: number): string {
 }
 
 /**
- * Analyzes a transcript using the NDE Transformation Index via OpenAI GPT-4o-mini.
+ * Analyzes a transcript using the NDE Transformation Index via OpenAI (openAIModel(): gpt-6-luna from 2026-12; gpt-4o-mini before).
  * @param subtitles The subtitles_punctuated text content to analyze
  * @returns A structured TransformationAnalysisResult or null on failure.
  */
 export async function analyzeTransformationScore(subtitles: string): Promise<TransformationAnalysisResult | null> {
     if (!subtitles) return null;
 
-    // Truncate to avoid token limits. GPT-4o-mini handles 128k context,
+    // Truncate to avoid token limits. The model handles far more context,
     // but 50k chars covers most hour-long videos and keeps costs reasonable.
     const truncatedSubtitles = subtitles.slice(0, 50000);
 
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            ...openAIChatParams({ temperature: 0.1 }), // Low temperature for deterministic/consistent scoring
             messages: [
                 { role: "system", content: TRANSFORMATION_ANALYSIS_PROMPT },
                 { role: "user", content: `Analyze the following NDE account transcript:\n\n${truncatedSubtitles}` }
             ],
             response_format: { type: "json_object" },
-            temperature: 0.1, // Low temperature for deterministic/consistent scoring
         });
 
         const content = completion.choices[0].message.content;

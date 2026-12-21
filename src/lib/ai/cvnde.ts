@@ -1,6 +1,7 @@
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
+import { openAIChatParams } from './openai-model';
 
 // Lazy OpenAI client initialization
 const getOpenAIClient = () => {
@@ -138,13 +139,12 @@ export async function analyzeCvndeScore(subtitles: string): Promise<CvndeAnalysi
     try {
         const openai = getOpenAIClient();
         const completion = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            ...openAIChatParams({ temperature: 0.1 }), // Low for consistent scoring
             messages: [
                 { role: "system", content: CVNDE_ANALYSIS_PROMPT },
                 { role: "user", content: `Analyze this NDE transcript for veridical perception claims:\n\n${truncatedSubtitles}` }
             ],
             response_format: { type: "json_object" },
-            temperature: 0.1, // Low for consistent scoring
         });
 
         const content = completion.choices[0].message.content;

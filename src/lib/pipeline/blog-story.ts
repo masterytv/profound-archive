@@ -29,6 +29,7 @@ import { wrapAiClient } from '../ai/usage-tracker';
 import { claudeChat } from '../ai/claude';
 import { SEO_REFRESH_PROMPT } from './blog-prompts';
 import { generateFalImage } from './fal-image';
+import { openAIChatParams } from '../ai/openai-model';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -69,7 +70,7 @@ function getSupabaseAdmin() {
 }
 
 /**
- * Direct OpenAI, for the small gpt-4o-mini SEO pass. Claude calls go through
+ * Direct OpenAI, for the small OpenAI SEO pass (openAIModel()). Claude calls go through
  * claudeChat(); the Anthropic SDK's default 10-minute timeout is more generous
  * than the 6 minutes this client used to allow for 24K-token drafts.
  */
@@ -434,13 +435,11 @@ async function applyVoicePass(draft: StoryDraft): Promise<StoryDraft> {
     // Refresh SEO fields. json_object replaces the '{' prefill: OpenAI has
     // native JSON mode, and the prefill only worked because OpenRouter passed it through.
     const seoResponse = await getOpenAI().chat.completions.create({
-        model: 'gpt-4o-mini',
+        ...openAIChatParams({ temperature: 0.2, maxTokens: 400 }),
         messages: [
             { role: 'user', content: `${SEO_REFRESH_PROMPT}\n\nTITLE: ${draft.title}\n\nARTICLE BODY:\n${revisedBody.slice(0, 3000)}` },
         ],
         response_format: { type: 'json_object' },
-        max_tokens: 400,
-        temperature: 0.2,
     });
 
     let seoFields = { lead_paragraph: draft.lead_paragraph, seo_description: draft.seo_description };

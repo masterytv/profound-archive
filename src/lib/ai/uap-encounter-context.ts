@@ -11,12 +11,13 @@
  * This data feeds Epic 6.6 (Event Timeline Infrastructure) and enables
  * geographic clustering, witness credibility signals, and event linkage.
  *
- * Single gpt-4o-mini call, ~$0.001/video.
+ * Single openAIModel() call (gpt-6-luna; gpt-4o-mini before 2026-12).
  */
 
 import OpenAI from 'openai';
 import { wrapAiClient } from './usage-tracker';
 import { z } from 'zod';
+import { openAIChatParams } from './openai-model';
 
 // ─── Lazy OpenAI init (avoids build-time env errors — see LEARNINGS.md) ──────
 
@@ -248,7 +249,7 @@ export async function analyzeUapEncounterContext(subtitles: string): Promise<Uap
   try {
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+      ...openAIChatParams({ temperature: 0.2 }),
       messages: [
         { role: "system", content: UAP_ENCOUNTER_CONTEXT_PROMPT },
         {
@@ -257,7 +258,6 @@ export async function analyzeUapEncounterContext(subtitles: string): Promise<Uap
         },
       ],
       response_format: { type: "json_object" },
-      temperature: 0.2,
     });
 
     const content = completion.choices[0].message.content;

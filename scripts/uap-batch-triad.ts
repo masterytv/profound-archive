@@ -33,6 +33,7 @@ import {
   analyzeUapTransformationScore,
   classifyFullTransformationScore,
 } from '../src/lib/ai/uap-transformation';
+import { openAIModel } from '../src/lib/ai/openai-model';
 
 // ─── Environment ────────────────────────────────────────────────────────────
 
@@ -125,7 +126,7 @@ async function analyzeOneVideo(video: {
   // Build the upsert row (only include successful analyses)
   const analysisRow: Record<string, unknown> = {
     video_id: video.video_id,
-    analysis_model: 'gpt-4o-mini',
+    analysis_model: openAIModel(),
     analyzed_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };

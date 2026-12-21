@@ -20,7 +20,7 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 import { estimateCost, MODEL_PRICES, normalizeModelKey } from '@/lib/ai/pricing';
-import { logUsage, trackedChat } from '@/lib/ai/usage-tracker';
+import { logUsage, trackedChat, withOpenAICacheTokens } from '@/lib/ai/usage-tracker';
 import { getBudgetStatus } from '@/lib/ai/budget';
 
 beforeEach(() => {
@@ -89,6 +89,23 @@ describe('estimateCost', () => {
         expect(estimateCost('gpt-5.6-sol-20260709', { prompt_tokens: 0, completion_tokens: 1_000_000 }).costUsd).toBe(30);
     });
 
+    it('prices gpt-6-luna, the default OpenAI model from 2026-12', () => {
+        // $0.10 in / $0.50 out per 1M (model page, 2026-12-21).
+        expect(estimateCost('gpt-6-luna', { prompt_tokens: 1_000_000, completion_tokens: 0 }).costUsd).toBe(0.1);
+        expect(estimateCost('gpt-6-luna', { prompt_tokens: 0, completion_tokens: 1_000_000 }).costUsd).toBe(0.5);
+        // A dated snapshot normalizes back to the bare id.
+        expect(estimateCost('gpt-6-luna-20261201', { prompt_tokens: 1_000_000, completion_tokens: 0 }).costUsd).toBe(0.1);
+        // Cached input is $0.01/M: 0.1x input, the shared CACHE_READ_FACTOR.
+        expect(
+            estimateCost('gpt-6-luna', { prompt_tokens: 1_000_000, completion_tokens: 0, cache_read_tokens: 1_000_000 }).costUsd,
+        ).toBe(0.01);
+    });
+
+    it('keeps the retired gpt-4o family priced for historical rows', () => {
+        expect(estimateCost('gpt-4o-mini', { prompt_tokens: 1_000_000, completion_tokens: 0 }).costUsd).toBe(0.15);
+        expect(estimateCost('gpt-4o', { prompt_tokens: 0, completion_tokens: 1_000_000 }).costUsd).toBe(10);
+    });
+
     it('prices the batch-era models', () => {
         expect(estimateCost('claude-haiku-4-5', { prompt_tokens: 1_000_000, completion_tokens: 0 }).costUsd).toBe(1);
         expect(estimateCost('claude-sonnet-5', { prompt_tokens: 0, completion_tokens: 1_000_000 }).costUsd).toBe(15);
@@ -117,9 +134,34 @@ describe('normalizeModelKey', () => {
         ['anthropic/claude-sonnet-4.5', 'claude-sonnet-4-5'],
         ['openai/gpt-4o-mini', 'gpt-4o-mini'],
         ['gpt-4o', 'gpt-4o'],
+        // OpenAI echoes dashed dated snapshots; these logged $0.00 until 2026-12.
+        ['gpt-4o-mini-2024-07-18', 'gpt-4o-mini'],
+        ['gpt-4o-2024-08-06', 'gpt-4o'],
         ['text-embedding-3-small', 'text-embedding-3-small'],
     ])('%s -> %s', (input, expected) => {
         expect(normalizeModelKey(input)).toBe(expected);
+    });
+});
+
+describe('withOpenAICacheTokens', () => {
+    const usage = {
+        prompt_tokens: 1000,
+        completion_tokens: 10,
+        prompt_tokens_details: { cached_tokens: 800, cache_write_tokens: 100 },
+    };
+
+    it('copies OpenAI cache counts into the price-table fields', () => {
+        expect(withOpenAICacheTokens(usage, 'gpt-6-luna')).toMatchObject({ cache_read_tokens: 800, cache_write_tokens: 100 });
+    });
+
+    it('leaves legacy gpt-4o usage alone (their cache discount is 0.5x, not 0.1x)', () => {
+        expect(withOpenAICacheTokens(usage, 'gpt-4o-mini')).toBe(usage);
+    });
+
+    it('passes through usage without details', () => {
+        const plain = { prompt_tokens: 5, completion_tokens: 1 };
+        expect(withOpenAICacheTokens(plain, 'gpt-6-luna')).toBe(plain);
+        expect(withOpenAICacheTokens(undefined, 'gpt-6-luna')).toBeUndefined();
     });
 });
 

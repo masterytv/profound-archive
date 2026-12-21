@@ -60,14 +60,24 @@ env:
     secret: projects/432036554831/secrets/OPENAI_API_KEY/versions/2
 
   # Compassionate-chat generation model. Both are optional — the route defaults
-  # to gpt-5.6-luna with a gpt-4o-mini retry when that call fails. Set
-  # COMPASSIONATE_CHAT_MODEL to switch the primary model (e.g. if this org loses
-  # entitlement to a model, or one is retired) without touching route code.
-  # gpt-5.6-terra ($2/$12 per 1M) is the quality step up from Luna.
+  # to gpt-5.6-luna with a Claude retry (CLAUDE_MODEL, via ANTHROPIC_API_KEY
+  # below) when that call fails. Set COMPASSIONATE_CHAT_MODEL to switch the
+  # primary model (e.g. if this org loses entitlement to a model, or one is
+  # retired) without touching route code. gpt-5.6-terra ($2/$12 per 1M) is the
+  # quality step up from Luna. A claude-* fallback stays on Anthropic; any other
+  # id is sent to OpenAI. Do NOT set either to gpt-4o-mini: OpenAI shuts it off
+  # on 2027-01-14.
   # - variable: COMPASSIONATE_CHAT_MODEL
-  #   value: "gpt-4o-mini"
+  #   value: "gpt-6-luna"
   # - variable: COMPASSIONATE_CHAT_FALLBACK_MODEL
-  #   value: "gpt-4o-mini"
+  #   value: "claude-sonnet-5-5"
+
+  # OpenAI chat model for every other OpenAI call (analysis passes, UAP chat,
+  # HyDE, blog SEO / fact-check). Optional — defaults to gpt-6-luna
+  # (src/lib/ai/openai-model.ts). It is also written into analysis_model /
+  # analysis_ai_model_used, so a change here is a research-methodology change.
+  # - variable: OPENAI_MODEL
+  #   value: "gpt-6-luna"
 
   # Anthropic — Claude drafting for the blog pipeline and questions-autogen.
   # Replaced OPENROUTER_API_KEY (2026-08-04): same models at the same token
