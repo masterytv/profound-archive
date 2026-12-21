@@ -10,6 +10,29 @@ export function assemblyConfigured(): boolean {
     return Boolean(process.env.ASSEMBLYAI_API_KEY);
 }
 
+/**
+ * The models, named rather than left to AssemblyAI's default (which moved from
+ * Universal-3.5 Pro to AssemblyAI-STT-3.7 on 2026-12-08; Universal-3 Pro retires
+ * 2027-02-01, Universal-3.5 Pro 2027-03-01). Universal-2 stays second so a language
+ * STT-3.7 doesn't know is still transcribed, also under language detection.
+ */
+export const SPEECH_MODELS = ['assemblyai-stt-3-7', 'universal-2'] as const;
+
+/** The request body (pure). `disfluencies: false`: STT-3.7 keeps "um", repeats and false starts unless told not to. */
+export function transcriptionRequest(args: { audioUrl: string; webhookUrl: string; language?: string; secret?: string }) {
+    return {
+        audio_url: args.audioUrl,
+        webhook_url: args.webhookUrl,
+        ...(args.secret ? { webhook_auth_header_name: 'x-share-webhook-secret', webhook_auth_header_value: args.secret } : {}),
+        speech_models: [...SPEECH_MODELS],
+        disfluencies: false,
+        speaker_labels: true,
+        punctuate: true,
+        format_text: true,
+        ...(args.language && args.language !== 'auto' ? { language_code: args.language } : { language_detection: true }),
+    };
+}
+
 export async function submitTranscription(args: { audioUrl: string; webhookUrl: string; language?: string }): Promise<string> {
     const key = process.env.ASSEMBLYAI_API_KEY;
     if (!key) throw new Error('ASSEMBLYAI_API_KEY is not set');
@@ -17,15 +40,7 @@ export async function submitTranscription(args: { audioUrl: string; webhookUrl: 
     const res = await fetch(`${API}/transcript`, {
         method: 'POST',
         headers: { authorization: key, 'content-type': 'application/json' },
-        body: JSON.stringify({
-            audio_url: args.audioUrl,
-            webhook_url: args.webhookUrl,
-            ...(secret ? { webhook_auth_header_name: 'x-share-webhook-secret', webhook_auth_header_value: secret } : {}),
-            speaker_labels: true,
-            punctuate: true,
-            format_text: true,
-            ...(args.language && args.language !== 'auto' ? { language_code: args.language } : { language_detection: true }),
-        }),
+        body: JSON.stringify(transcriptionRequest({ ...args, secret })),
     });
     const body = (await res.json().catch(() => null)) as { id?: string; error?: string } | null;
     if (!res.ok || !body?.id) throw new Error(`AssemblyAI ${res.status}: ${body?.error ?? 'submit failed'}`);
