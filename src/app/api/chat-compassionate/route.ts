@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { wrapAiClient } from '@/lib/ai/usage-tracker';
-import { openAIChatParams } from '@/lib/ai/openai-model';
+import { openAIChatParams, openAIModel } from '@/lib/ai/openai-model';
 import { BLOG_CLAUDE_MODEL, claudeChat } from '@/lib/ai/claude';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
@@ -14,13 +14,17 @@ const RATE_LIMIT = { name: 'chat-compassionate', windowMs: 60_000, max: 10 };
 
 // Generation model, overridable per environment without a code change.
 //
-// `gpt-5.6-luna` replaced `gpt-5-chat-latest` (2026-09): OpenAI has been
+// Defaults to the app-wide OpenAI model (openAIModel(): gpt-6-luna, or
+// OPENAI_MODEL), so the chat moves with every other OpenAI call. It ran
+// gpt-5.6-luna until 2026-12-21. COMPASSIONATE_CHAT_MODEL still overrides it.
+//
+// `gpt-5.6-luna` had replaced `gpt-5-chat-latest` (2026-09): OpenAI has been
 // retiring the `*-chat-latest` aliases (gpt-5.2/5.3 went on 2026-08-10) and the
 // old model was the most expensive in the repo. Luna is ~22x cheaper per
 // message on this route's prompt shape, and benchmarks above the previous
 // generation's flagship, so it is both the cheaper and the better answer.
 //
-// Luna is a reasoning model and rejects `temperature: 0.7` with a 400 unless
+// Luna (5.6 and 6) is a reasoning model and rejects `temperature: 0.7` with a 400 unless
 // `reasoning_effort` is 'none' (verified by live call, 2026-12-21). Before that
 // was set, every primary call failed and every reply came from the fallback.
 // openAIChatParams() sends effort 'none', which keeps the 0.7 temperature and
@@ -38,7 +42,7 @@ const RATE_LIMIT = { name: 'chat-compassionate', windowMs: 60_000, max: 10 };
 //
 // COMPASSIONATE_CHAT_FALLBACK_MODEL overrides it: a `claude-*` id stays on
 // Anthropic, anything else is sent to OpenAI.
-const PRIMARY_MODEL = process.env.COMPASSIONATE_CHAT_MODEL || 'gpt-5.6-luna';
+const PRIMARY_MODEL = process.env.COMPASSIONATE_CHAT_MODEL || openAIModel();
 const FALLBACK_MODEL = process.env.COMPASSIONATE_CHAT_FALLBACK_MODEL || BLOG_CLAUDE_MODEL;
 const TEMPERATURE = 0.7; // Slightly creative but grounded
 const FALLBACK_MAX_TOKENS = 1200;
