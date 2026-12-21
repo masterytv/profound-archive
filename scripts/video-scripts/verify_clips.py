@@ -26,7 +26,12 @@ def lines(vid):
         rows = json.load(urllib.request.urlopen(req, timeout=180))
         rs = rows[0]['raw_timestamped_subtitles'] if rows else None
         rs = json.loads(rs) if isinstance(rs, str) else rs
-        _cache[vid] = (rs or {}).get('data') or []
+        # Two stored shapes: {"data": [{start, end, text}, ...]} or a bare list of
+        # {start, duration, text} lines (e.g. 4ut9YjkelM8). check() reads 'end', so derive it.
+        _cache[vid] = rs if isinstance(rs, list) else ((rs or {}).get('data') or [])
+        for ln in _cache[vid]:
+            if 'end' not in ln and 'duration' in ln:
+                ln['end'] = float(ln['start']) + float(ln['duration'])
     return _cache[vid]
 
 def words(s):
