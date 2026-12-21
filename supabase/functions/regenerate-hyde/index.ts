@@ -7,6 +7,7 @@
 //      generateHyde() in src/lib/questions/question-utils.ts.
 //   2. A service-role bearer check: v5 ran with verify_jwt = false and no check
 //      of its own, so the URL alone could rewrite every row on our OpenAI key.
+//      Accepts the legacy service_role JWT or a new-style sb_secret_ key.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import OpenAI from "https://esm.sh/openai@4";
@@ -43,6 +44,23 @@ function safeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
   return diff === 0;
+}
+
+/**
+ * True when the bearer token is this project's service-role key: the legacy JWT
+ * in SUPABASE_SERVICE_ROLE_KEY, or a new-style secret key (sb_secret_...), which
+ * the runtime env may not hold. A secret key is vetted by Supabase Auth's admin
+ * endpoint, which only a secret / service-role key can read.
+ */
+async function isServiceKey(token: string): Promise<boolean> {
+  if (!token) return false;
+  if (SERVICE_ROLE_KEY && safeEqual(token, SERVICE_ROLE_KEY)) return true;
+  if (!token.startsWith('sb_secret_')) return false;
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/admin/users?per_page=1`, {
+    headers: { apikey: token, Authorization: `Bearer ${token}` },
+  });
+  await res.body?.cancel();
+  return res.ok;
 }
 
 async function generateHyde(openai: OpenAI, question: string): Promise<string> {
@@ -87,7 +105,7 @@ Deno.serve(async (req: Request) => {
 
   const auth = req.headers.get('authorization') ?? '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!token || !SERVICE_ROLE_KEY || !safeEqual(token, SERVICE_ROLE_KEY)) {
+  if (!(await isServiceKey(token))) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
   }
 
